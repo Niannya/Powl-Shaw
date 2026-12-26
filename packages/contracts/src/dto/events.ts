@@ -175,10 +175,9 @@ export type EventSubmissionDto =
       resultLabel: string | null;
     };
 
-/** The caller filters and stably shuffles blind rows by the required hash, never by time. */
 export function toEventSubmissionDto(
   row: EventSubmissionRow,
-  work: EventListingWork & { title: string; isRevealed: boolean },
+  work: EventListingWork & { title: string; isRevealed?: boolean },
   audience: EventListingAudience,
 ): EventSubmissionDto | null {
   const access = listingAccess(work.visibility, audience);
@@ -193,7 +192,7 @@ export function toEventSubmissionDto(
     kind: "work",
     workSlug: work.slug,
     title: work.title,
-    advancementStatus: work.isRevealed ? row.advancement_status : "none",
-    resultLabel: work.isRevealed ? row.manual_result_label : null,
+    advancementStatus: row.advancement_status,
+    resultLabel: row.manual_result_label,
   };
 }

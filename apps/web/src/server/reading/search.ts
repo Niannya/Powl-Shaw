@@ -181,41 +181,54 @@ export async function searchReadingBook(
     return { ok: true, scope: "bubbles", spoilerFiltered: false, textHits: [], bubbleHits };
   }
 
-  const chaptersRes = await client.execute({
-    sql: `SELECT c.chapter_index, c.title, c.sanitized_html
+  const needleLower = q.toLowerCase();
+  const textHits: ReadingTextSearchHitDto[] = [];
+  const batchSize = 16;
+  let afterIndex = 0;
+  while (textHits.length < safeLimit) {
+    const chaptersRes = await client.execute({
+      sql: `SELECT c.chapter_index, c.title, c.sanitized_html
             FROM reading_chapters c
             JOIN reading_books b ON b.id = c.book_id
             JOIN users viewer ON viewer.id = ?
             LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
-           WHERE c.book_id = ? AND ${readingBodySql()}
+           WHERE c.book_id = ? AND c.chapter_index > ? AND ${readingBodySql()}
              AND (? = 0 OR c.chapter_index <= ?)
-           ORDER BY c.chapter_index ASC`,
-    args: [actorId, book.id, maxChapterCap, maxChapterCap],
-  });
-  const needleLower = q.toLowerCase();
-  const textHits: ReadingTextSearchHitDto[] = [];
-  for (const row of chaptersRes.rows) {
-    const chIdx = n(row["chapter_index"]);
-    const title = s(row["title"]);
-    const plain = stripHtmlToPlain(s(row["sanitized_html"])).normalize("NFKC");
-    const hit = buildSnippet(plain, needleLower);
-    if (hit) {
-      textHits.push({
-        chapterIndex: chIdx,
-        chapterTitle: title,
-        snippet: hit.snippet,
-        matchOffset: hit.matchOffset,
-      });
-    } else if (title.normalize("NFKC").toLowerCase().includes(needleLower)) {
-      textHits.push({
-        chapterIndex: chIdx,
-        chapterTitle: title,
-        snippet: plain.slice(0, 68) + (plain.length > 68 ? "…" : ""),
-        matchOffset: 0,
-      });
+           ORDER BY c.chapter_index ASC LIMIT ?`,
+      args: [actorId, book.id, afterIndex, maxChapterCap, maxChapterCap, batchSize],
+    });
+    for (const row of chaptersRes.rows) {
+      const chIdx = n(row["chapter_index"]);
+      const title = s(row["title"]);
+      const plain = stripHtmlToPlain(s(row["sanitized_html"])).normalize("NFKC");
+      const hit = buildSnippet(plain, needleLower);
+      if (hit) {
+        textHits.push({
+          chapterIndex: chIdx,
+          chapterTitle: title,
+          snippet: hit.snippet,
+          matchOffset: hit.matchOffset,
+        });
+      } else if (title.normalize("NFKC").toLowerCase().includes(needleLower)) {
+        textHits.push({
+          chapterIndex: chIdx,
+          chapterTitle: title,
+          snippet: plain.slice(0, 68) + (plain.length > 68 ? "…" : ""),
+          matchOffset: 0,
+        });
+      }
+      if (textHits.length >= safeLimit) break;
     }
-    if (textHits.length >= safeLimit) break;
+    if (chaptersRes.rows.length < batchSize) break;
+    afterIndex = n(chaptersRes.rows.at(-1)!["chapter_index"]);
+    if (maxChapterCap && afterIndex >= maxChapterCap) break;
   }
 
+  if (textHits.length) {
+    // An empty later batch can also mean that access was revoked during the scan.
+    const latest = await findReaderBook(client, bookSlug, actorId);
+    if (!latest || latest.id !== book.id) return { ok: false, code: "not_found", status: 404 };
+    if (!latest.canRead) return { ok: false, code: "not_enrolled", status: 403 };
+  }
   return { ok: true, scope: "text", spoilerFiltered: false, textHits, bubbleHits: [] };
 }

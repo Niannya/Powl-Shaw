@@ -1,6 +1,13 @@
 use super::*;
 use serde_json::Value;
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookRevisions {
+    pub remote_revision: u64,
+    pub installed_revision: u64,
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
@@ -15,7 +22,9 @@ impl Partition {
     pub fn progress(&self, id: &str) -> Result<Progress> {
         let (current,furthest,round)=self.db.query_row(
  "SELECT current_locator,furthest_locator,coalesce(reading_round,1) FROM local_books b
- LEFT JOIN reading_progress p ON p.book_id=b.id WHERE b.id=? AND status!='taken_down' AND availability!='quarantine'",[id],
+ LEFT JOIN reading_progress p ON p.book_id=b.id WHERE b.id=? AND status!='taken_down' AND availability!='quarantine'
+ AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book' AND b.enrolled=1
+ AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)))",[id],
  |r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,u64>(2)?)))?;
         let completed_chapter_keys=self.db.prepare_cached(
  "SELECT chapter_key FROM chapter_completions WHERE book_id=? AND reading_round=? ORDER BY chapter_key"
@@ -44,10 +53,17 @@ impl Partition {
         for sql in [
             "DELETE FROM reading_progress WHERE book_id=?",
             "DELETE FROM chapter_completions WHERE book_id=?",
-            "DELETE FROM reading_sessions WHERE book_id=?",
-            "UPDATE local_books SET last_opened_at=NULL WHERE id=?",
         ] {
             tx.execute(sql, [id])?;
+        }
+        ensure!(
+            tx.execute(
+                "UPDATE local_books SET last_opened_at=NULL WHERE id=?",
+                [id]
+            )? == 1
+        );
+        if tx.table_exists(None, "client_settings")? {
+            tx.execute("DELETE FROM client_settings WHERE key='finished:'||?", [id])?;
         }
         tx.commit()?;
         Ok(())
@@ -63,6 +79,23 @@ impl Partition {
             .execute("DELETE FROM reading_sessions WHERE id=?", [session])?;
         Ok(())
     }
+    pub fn book_revisions(&self, reference: &str) -> Result<Option<BookRevisions>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT remote_revision,installed_revision FROM local_books
+                 WHERE source_kind='reading_book' AND coalesce(remote_ref,id)=?",
+                [reference],
+                |row| {
+                    Ok(BookRevisions {
+                        remote_revision: row.get(0)?,
+                        installed_revision: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     pub fn set_enrollment(
         &self,
         reference: &str,
@@ -71,7 +104,12 @@ impl Partition {
         revision: u64,
     ) -> Result<()> {
         ensure!(self.scope != "device" && matches!(status, "active" | "recruiting" | "concluded"));
-        self.db.execute("UPDATE local_books SET enrolled=?,status=?,content_revision=? WHERE source_kind='reading_book' AND coalesce(remote_ref,id)=? AND status!='taken_down' AND content_revision<=?",params![enrolled,status,revision,reference,revision])?;
+        self.db.execute(
+            "UPDATE local_books SET enrolled=?1,status=?2,remote_revision=?3
+             WHERE source_kind='reading_book' AND coalesce(remote_ref,id)=?4
+             AND status!='taken_down' AND remote_revision<=?3",
+            params![enrolled, status, revision, reference],
+        )?;
         Ok(())
     }
 }

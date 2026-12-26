@@ -359,7 +359,7 @@ export async function listAdminReadingChapters(
   bookSlug: string,
 ): Promise<AdminReadingChapterItemDto[] | null> {
   const bookRes = await client.execute({
-    sql: "SELECT id FROM reading_books WHERE slug = ? LIMIT 1",
+    sql: `SELECT b.id FROM reading_books b WHERE b.slug = ? AND ${readingLiveSql} LIMIT 1`,
     args: [bookSlug],
   });
   const book = bookRes.rows[0];
@@ -370,8 +370,9 @@ export async function listAdminReadingChapters(
                  substr(c.sanitized_html, 1, 800) AS sanitized_html_head,
                  (SELECT COUNT(*) FROM margin_bubbles m
                    WHERE m.target_type = 'book_chapter' AND m.target_id = c.id) AS bubble_count
-            FROM reading_chapters c
-           WHERE c.book_id = ?
+             FROM reading_chapters c
+             JOIN reading_books b ON b.id = c.book_id AND ${readingLiveSql}
+            WHERE c.book_id = ?
            ORDER BY c.chapter_index ASC`,
     args: [bookId],
   });

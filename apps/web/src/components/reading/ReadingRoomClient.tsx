@@ -2,7 +2,15 @@
 
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -52,6 +60,131 @@ import type { ReadingBookmarkDto } from "@/server/reading/bookmarks";
 
 const GUIDE_DISMISSED_KEY = "ps-reading-guide-dismissed";
 
+function createBubblePreference(slug: string) {
+  const key = `ps-hide-bubbles:${slug}`;
+  const listeners = new Set<() => void>();
+  let fallback: boolean | undefined;
+  function getSnapshot() {
+    if (fallback !== undefined) return fallback;
+    try {
+      return window.localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  }
+  return {
+    getSnapshot,
+    getServerSnapshot: () => false,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === key || event.key === null) listener();
+      };
+      window.addEventListener("storage", onStorage);
+      return () => {
+        listeners.delete(listener);
+        window.removeEventListener("storage", onStorage);
+      };
+    },
+    toggle() {
+      const hidden = !getSnapshot();
+      try {
+        if (hidden) window.localStorage.setItem(key, "1");
+        else window.localStorage.removeItem(key);
+        fallback = undefined;
+      } catch {
+        // Keep the toggle usable when persistence is disabled.
+        fallback = hidden;
+      }
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function createLatestGet<T>(url: string, apply: (value: T) => void) {
+  let generation = 0;
+  let controller: AbortController | undefined;
+  let active = false;
+  function cancel() {
+    generation++;
+    controller?.abort();
+    controller = undefined;
+  }
+  return {
+    connect() {
+      active = true;
+      return () => {
+        active = false;
+        cancel();
+      };
+    },
+    cancel,
+    async refresh() {
+      if (!active) return;
+      cancel();
+      const id = generation;
+      controller = new AbortController();
+      try {
+        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+        if (!res.ok || id !== generation) return;
+        const data = (await res.json()) as T;
+        if (id === generation) apply(data);
+      } catch {
+        // A cancellation or transient failure leaves the previous data intact.
+      } finally {
+        if (id === generation) controller = undefined;
+      }
+    },
+  };
+}
+
+function useLatestGet<T>(url: string, apply: (value: T) => void) {
+  const resource = useMemo(() => createLatestGet(url, apply), [url, apply]);
+  useLayoutEffect(() => resource.connect(), [resource]);
+  return resource;
+}
+
+function createScrollFrame(measure: () => void) {
+  let frame: number | undefined;
+  function run() {
+    frame = undefined;
+    measure();
+  }
+  return {
+    schedule() {
+      frame ??= window.requestAnimationFrame(run);
+    },
+    finish() {
+      if (frame === undefined) return;
+      window.cancelAnimationFrame(frame);
+      run();
+    },
+  };
+}
+
+function positionAtProbe(paragraphs: readonly HTMLElement[], last: number, probe: number) {
+  let low = 0;
+  let high = paragraphs.length;
+  let index = Math.max(0, Math.min(last, high - 1));
+  let current: DOMRect | undefined;
+  // Walk adjacent blocks for ordinary scrolling, then bisect the remaining range on jumps.
+  for (let reads = 0; low < high; reads++) {
+    if (reads >= 4) index = Math.floor((low + high) / 2);
+    const rect = paragraphs[index]!.getBoundingClientRect();
+    if (rect.top <= probe) {
+      current = rect;
+      low = index + 1;
+      index = low;
+    } else {
+      high = index;
+      index = high - 1;
+    }
+  }
+  if (!current) return { paragraph: 0, ratio: 0 };
+  const ratio = Math.round(((probe - current.top) / Math.max(current.height, 1)) * 1000) / 1000;
+  return { paragraph: low - 1, ratio: Math.min(1, Math.max(0, ratio)) };
+}
+
 export interface ReadingRoomClientProps {
   readonly initialWorkbench: ReadingWorkbenchDto;
   readonly ownAuthors: readonly PublicAuthorLinkDto[];
@@ -92,23 +225,15 @@ export function ReadingRoomClient({
   const [notesOpen, setNotesOpen] = useState<boolean>(false);
   // D93 2026-12-24 revision: co-reading chapters default to showing others' shared annotations directly;
   // persist per-book manual hide/show preference in localStorage across chapter changes.
-  const bubblePrefKey = `ps-hide-bubbles:${initialWorkbench.book.slug}`;
-  const [bubblesVisible, setBubblesVisible] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      return window.localStorage.getItem(bubblePrefKey) !== "1";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      if (bubblesVisible) window.localStorage.removeItem(bubblePrefKey);
-      else window.localStorage.setItem(bubblePrefKey, "1");
-    } catch {
-      // Ignore storage quota errors in restricted browsing contexts.
-    }
-  }, [bubblePrefKey, bubblesVisible]);
+  const bubblePreference = useMemo(
+    () => createBubblePreference(initialWorkbench.book.slug),
+    [initialWorkbench.book.slug],
+  );
+  const bubblesVisible = !useSyncExternalStore(
+    bubblePreference.subscribe,
+    bubblePreference.getSnapshot,
+    bubblePreference.getServerSnapshot,
+  );
   const [focusedParagraphIndex, setFocusedParagraphIndex] = useState<number | null>(null);
   const [pendingAnchor, setPendingAnchor] = useState<CapturedSelectionAnchor | null>(null);
   const [composeMode, setComposeMode] = useState<"quote" | "chapter_note">("quote");
@@ -193,6 +318,15 @@ export function ReadingRoomClient({
     return map;
   }, [rebound]);
 
+  const paragraphCache = useRef<readonly HTMLElement[] | null>(null);
+  useLayoutEffect(() => {
+    paragraphCache.current = null;
+  }, [currentChapter.chapterIndex, currentChapter.sanitizedHtml]);
+  const getParagraphs = useCallback(() => {
+    if (!proseRef.current) return [];
+    return (paragraphCache.current ??= collectProseParagraphs(proseRef.current));
+  }, []);
+
   const measureCurrentPosition = useCallback((): {
     readonly paragraph: number;
     readonly ratio: number;
@@ -204,28 +338,9 @@ export function ReadingRoomClient({
     if (window.scrollY < 16) {
       return { paragraph: 0, ratio: 0 };
     }
-    const paragraphs = collectProseParagraphs(proseEl);
-    if (paragraphs.length === 0) return { paragraph: 0, ratio: 0 };
     const viewportProbe = Math.min(window.innerHeight * 0.28, 220);
-    let currentIdx = 0;
-    let currentRatio = 0;
-    for (let i = 0; i < paragraphs.length; i += 1) {
-      const rect = paragraphs[i]?.getBoundingClientRect();
-      if (rect && rect.top <= viewportProbe) {
-        currentIdx = i;
-        currentRatio = Math.min(
-          1,
-          Math.max(
-            0,
-            Math.round(((viewportProbe - rect.top) / Math.max(rect.height, 1)) * 1000) / 1000,
-          ),
-        );
-      } else {
-        break;
-      }
-    }
-    return { paragraph: currentIdx, ratio: currentRatio };
-  }, []);
+    return positionAtProbe(getParagraphs(), scrollParagraphRef.current, viewportProbe);
+  }, [getParagraphs]);
 
   const measureCurrentParagraph = useCallback(
     (): number => measureCurrentPosition().paragraph,
@@ -265,19 +380,10 @@ export function ReadingRoomClient({
   ]);
   const offlineSaveSlot = useOfflineReadingSync(offlineChapterPayload);
 
-  const refreshWorkbench = useCallback(async () => {
-    try {
-      const res = await fetch(
-        `/api/reading/${encodeURIComponent(book.slug)}/workbench?chapter=${currentChapter.chapterIndex}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const fresh = (await res.json()) as ReadingWorkbenchDto;
-      setWorkbench(fresh);
-    } catch {
-      // Preserve current state on transient network error
-    }
-  }, [book.slug, currentChapter.chapterIndex]);
+  const { refresh: refreshWorkbench, cancel: cancelWorkbench } = useLatestGet<ReadingWorkbenchDto>(
+    `/api/reading/${encodeURIComponent(book.slug)}/workbench?chapter=${currentChapter.chapterIndex}`,
+    setWorkbench,
+  );
 
   const buildProgressPayload = useCallback(
     (overrides?: {
@@ -344,8 +450,10 @@ export function ReadingRoomClient({
     return postReadingProgress({ ...payload, readingIntervals });
   }, []);
 
-  useEffect(() => {
+  // Layout cleanup can still measure the outgoing chapter before React detaches its DOM.
+  useLayoutEffect(() => {
     let timer: number | undefined;
+    let leaving = false;
     suppressExitSaveRef.current = false;
     dirtyRef.current = false;
     const save = () => {
@@ -361,7 +469,7 @@ export function ReadingRoomClient({
         accountScope,
       );
     };
-    const onScroll = () => {
+    const scrollFrame = createScrollFrame(() => {
       if (restoringRef.current || suppressExitSaveRef.current) return;
       const { paragraph, ratio } = measureCurrentPosition();
       if (
@@ -371,15 +479,20 @@ export function ReadingRoomClient({
         return;
       scrollParagraphRef.current = paragraph;
       scrollRatioRef.current = ratio;
-      setActiveParagraphIndex(paragraph);
       dirtyRef.current = true;
+      if (leaving) return;
+      setActiveParagraphIndex(paragraph);
       window.clearTimeout(timer);
       timer = window.setTimeout(save, 650);
+    });
+    const onScroll = () => {
+      if (!restoringRef.current && !suppressExitSaveRef.current) scrollFrame.schedule();
     };
     const flush = (
       readingIntervals: NonNullable<ReadingProgressPayload["readingIntervals"]>,
       exit: boolean,
     ) => {
+      if (exit) scrollFrame.finish();
       const position = dirtyRef.current && !restoringRef.current && !suppressExitSaveRef.current;
       if (!position && !readingIntervals.length) return;
       if (position) {
@@ -397,13 +510,28 @@ export function ReadingRoomClient({
         : null;
     trackerRef.current = tracker;
     window.addEventListener("scroll", onScroll, { passive: true });
-    if (!tracker) window.addEventListener("pagehide", save);
+    // The tracker already calls flush on visibilitychange, pagehide and stop.
+    const saveOnExit = (event: Event) => {
+      if (event.type === "visibilitychange" && document.visibilityState !== "hidden") return;
+      scrollFrame.finish();
+      if (!dirtyRef.current && event.type !== "pagehide") return;
+      window.clearTimeout(timer);
+      save();
+      dirtyRef.current = false;
+    };
+    if (!tracker) {
+      window.addEventListener("pagehide", saveOnExit);
+      document.addEventListener("visibilitychange", saveOnExit);
+    }
     return () => {
+      leaving = true;
+      scrollFrame.finish();
       window.clearTimeout(timer);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("pagehide", save);
-      if (!tracker && dirtyRef.current) save();
+      window.removeEventListener("pagehide", saveOnExit);
+      document.removeEventListener("visibilitychange", saveOnExit);
       tracker?.stop();
+      if (dirtyRef.current) save();
       trackerRef.current = null;
     };
   }, [
@@ -429,9 +557,10 @@ export function ReadingRoomClient({
     const frameId = window.requestAnimationFrame(() => {
       if (cancelled) return;
       const result = rebindChapterBubbles(proseEl, bubbles);
+      paragraphCache.current = result.paragraphs;
       setRebound(result);
 
-      if (!bubblesVisible) {
+      if (!bubblesVisible || bubblePreference.getSnapshot()) {
         clearBubbleQuoteHighlights();
         setDropHosts([]);
         return;
@@ -463,7 +592,13 @@ export function ReadingRoomClient({
         entry.host.remove();
       }
     };
-  }, [bubbles, bubblesVisible, currentChapter.sanitizedHtml, focusedParagraphIndex]);
+  }, [
+    bubblePreference,
+    bubbles,
+    bubblesVisible,
+    currentChapter.sanitizedHtml,
+    focusedParagraphIndex,
+  ]);
 
   const isCurrentChapterCompleted = viewerEnrollment.completedChapterIndices.includes(
     currentChapter.chapterIndex,
@@ -565,6 +700,7 @@ export function ReadingRoomClient({
         setBannerNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
         return;
       }
+      cancelWorkbench();
       setWorkbench((previous) => ({
         ...previous,
         viewerEnrollment: {
@@ -619,32 +755,17 @@ export function ReadingRoomClient({
   };
 
   // Load cross-device bookmarks and onboarding guide preference.
-  const refreshBookmarks = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/reading/${encodeURIComponent(book.slug)}/bookmarks`, {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { bookmarks?: readonly ReadingBookmarkDto[] };
-      setBookmarks(data.bookmarks ?? []);
-    } catch {
-      // Offline / transient network error keeps existing state
-    }
-  }, [book.slug]);
+  const applyBookmarks = useCallback((data: { bookmarks?: readonly ReadingBookmarkDto[] }) => {
+    setBookmarks(data.bookmarks ?? []);
+  }, []);
+  const { refresh: refreshBookmarks } = useLatestGet(
+    `/api/reading/${encodeURIComponent(book.slug)}/bookmarks`,
+    applyBookmarks,
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    void fetch(`/api/reading/${encodeURIComponent(book.slug)}/bookmarks`, { cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { bookmarks?: readonly ReadingBookmarkDto[] };
-        if (!cancelled) setBookmarks(data.bookmarks ?? []);
-      })
-      .catch(() => {
-        // Offline / transient network error keeps existing state
-      });
+    void refreshBookmarks();
     const frame = window.requestAnimationFrame(() => {
-      if (cancelled) return;
       try {
         if (window.localStorage.getItem(GUIDE_DISMISSED_KEY) !== "1") {
           setGuideVisible(true);
@@ -653,17 +774,14 @@ export function ReadingRoomClient({
         // Ignore storage access errors
       }
     });
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(frame);
-    };
-  }, [book.slug]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [refreshBookmarks]);
 
   const scrollToParagraph = useCallback(
     (paragraphIndex: number, scrollRatio = 0, instant = false) => {
       const proseEl = proseRef.current;
       if (!proseEl) return;
-      const paragraphs = collectProseParagraphs(proseEl);
+      const paragraphs = getParagraphs();
       const target =
         paragraphs[Math.min(Math.max(0, paragraphIndex), Math.max(0, paragraphs.length - 1))];
       if (!target) return;
@@ -683,7 +801,7 @@ export function ReadingRoomClient({
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
     },
-    [],
+    [getParagraphs],
   );
 
   useEffect(() => {
@@ -861,8 +979,7 @@ export function ReadingRoomClient({
     setBookmarkBusy(true);
     setBannerNotice(null);
     try {
-      const proseEl = proseRef.current;
-      const paragraphs = proseEl ? collectProseParagraphs(proseEl) : [];
+      const paragraphs = getParagraphs();
       const liveIdx = measureCurrentParagraph();
       scrollParagraphRef.current = liveIdx;
       setActiveParagraphIndex(liveIdx);
@@ -914,6 +1031,7 @@ export function ReadingRoomClient({
     bookmarkBusy,
     bookmarks,
     currentChapter.chapterIndex,
+    getParagraphs,
     measureCurrentParagraph,
     p5.bookmarkAddedNotice,
     p5.bookmarkOfflineError,
@@ -985,7 +1103,7 @@ export function ReadingRoomClient({
       bubblesToggle: {
         label: bubblesVisible ? p5.workBubblesToggleOn : p5.workBubblesToggleOff,
         pressed: bubblesVisible,
-        onClick: () => setBubblesVisible((prev) => !prev),
+        onClick: bubblePreference.toggle,
       },
       notesTrigger: {
         label: `${p5.quoteDrawerTabLabel} (${quoteBubblesCount})`,
@@ -1035,6 +1153,7 @@ export function ReadingRoomClient({
       book.slug,
       book.title,
       bookmarkBusy,
+      bubblePreference,
       bubblesVisible,
       currentChapter.chapterIndex,
       currentChapter.title,

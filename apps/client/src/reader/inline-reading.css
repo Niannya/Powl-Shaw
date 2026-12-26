@@ -1,0 +1,72 @@
+.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose {
+  color: var(--ink-secondary);
+}
+
+.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose mark {
+  color: var(--ink-primary);
+}
+
+.reader-paragraph[data-no-indent] p,
+.reader-paragraph[data-poetry] p {
+  text-indent: 0;
+}
+
+.inline-note-host {
+  display: contents;
+}
+
+.inline-note-trigger {
+  z-index: 3;
+}
+
+.inline-note-control {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+/* The label is the original glyph. Its native control and popover stay out
+   of the paragraph's UTF-16 text stream. */
+.inline-note-anchor {
+  cursor: pointer;
+  text-decoration: underline dotted var(--accent-vermilion);
+  text-underline-offset: 0.16em;
+}
+
+.inline-note-anchor[data-note-focus] {
+  outline: 2px solid var(--accent-vermilion);
+  outline-offset: 2px;
+}
+
+.inline-note-popover {
+  position: fixed;
+  z-index: 80;
+  margin: 0;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  background: var(--bg-sheet);
+  color: var(--ink-primary);
+  box-shadow: 0 10px 30px color-mix(in oklab, var(--ink-primary) 18%, transparent);
+  font: 500 15px/1.7 var(--font-body-serif);
+}
+
+.inline-note-popover p {
+  margin: 0.35em 0 0.7em;
+  text-indent: 0;
+}
+
+.inline-note-popover--sheet {
+  border-radius: 14px 14px 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-track[data-reading-focus="true"] .reader-paragraph {
+    transition: none;
+  }
+}

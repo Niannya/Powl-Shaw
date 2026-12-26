@@ -4,6 +4,8 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { cacheTag, type SalonChannel } from "@powlshaw/contracts";
 import { getDatabase } from "@/server/db";
+import { mergePendingTags } from "@/server/cache/pending-tags";
+import type { LibsqlClient } from "@/server/db";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import {
   createSalonPost,
@@ -21,6 +23,24 @@ async function requireSessionActor() {
   const handle = await getDatabase();
   const actor = await getSessionActor(handle.client, token);
   return { handle, actor };
+}
+
+async function isPublicPost(client: LibsqlClient, postId: string) {
+  const result = await client.execute({
+    sql: "SELECT 1 FROM salon_posts WHERE id=? AND visibility='public' AND deleted_at IS NULL",
+    args: [postId],
+  });
+  return result.rows.length > 0;
+}
+
+async function invalidateFeed(client: LibsqlClient) {
+  const tag = cacheTag.feed();
+  try {
+    await mergePendingTags(client, [tag]);
+  } catch {
+    // The post has already committed. Still expire it on this request.
+  }
+  revalidateTag(tag, { expire: 0 });
 }
 
 function invalidateSalonCaches(
@@ -84,6 +104,7 @@ export async function createSalonPostAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
+  if (input.visibility !== "members_only") await invalidateFeed(handle.client);
   invalidateSalonCaches(input.channel, result.postRef);
   return { ok: true, postRef: result.postRef };
 }
@@ -160,6 +181,8 @@ export async function updateSalonPostAction(input: {
   const { handle, actor } = await requireSessionActor();
   if (!actor) return { ok: false, code: "unauthorized" };
 
+  const touchesFeed =
+    input.visibility === "public" || (await isPublicPost(handle.client, input.postId));
   const result = await updateSalonPost(handle.client, {
     actor,
     postId: input.postId,
@@ -178,6 +201,7 @@ export async function updateSalonPostAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
+  if (touchesFeed) await invalidateFeed(handle.client);
   invalidateSalonCaches(input.channel, result.postId, false, true);
   return { ok: true, postId: result.postId };
 }
@@ -189,6 +213,7 @@ export async function deleteSalonPostAction(input: {
   const { handle, actor } = await requireSessionActor();
   if (!actor) return { ok: false, code: "unauthorized" };
 
+  const touchesFeed = await isPublicPost(handle.client, input.postId);
   const result = await deleteSalonPost(handle.client, {
     actor,
     postId: input.postId,
@@ -200,6 +225,7 @@ export async function deleteSalonPostAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
+  if (touchesFeed) await invalidateFeed(handle.client);
   invalidateSalonCaches(input.channel, input.postId, false, true);
   return { ok: true, mode: result.mode };
 }

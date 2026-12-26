@@ -1,7 +1,15 @@
 "use client";
 
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -54,6 +62,18 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
   const [revealedIds, setRevealedIds] = useState<ReadonlySet<string>>(new Set());
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const responseVersionRef = useRef(0);
+  const listboxId = useId();
+  const trimmedQuery = query.trim();
+  const currentResponse = response?.query === trimmedQuery ? response : null;
+  const clearCachedResults = useCallback(() => {
+    responseVersionRef.current += 1;
+    setResponse(null);
+    setActiveIndex(-1);
+    setErrorText(null);
+    setShowLoadingText(false);
+    setRevealedIds(new Set());
+  }, []);
 
   const groupLabels: Readonly<Record<SearchPublicGroupKey, string>> = useMemo(
     () => ({
@@ -73,50 +93,70 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
     }
   }, [open]);
 
+  useEffect(() => {
+    window.addEventListener("ps-search-close", clearCachedResults);
+    window.addEventListener("ps-auth-change", clearCachedResults);
+    return () => {
+      window.removeEventListener("ps-search-close", clearCachedResults);
+      window.removeEventListener("ps-auth-change", clearCachedResults);
+    };
+  }, [clearCachedResults]);
+
   const handleClose = () => {
-    setActiveIndex(-1);
+    clearCachedResults();
     onClose();
   };
 
   const handleQueryChange = (nextVal: string) => {
     setQuery(nextVal);
-    setActiveIndex(-1);
-    if (Array.from(nextVal.trim()).length < 2) {
-      setResponse(null);
-      setErrorText(null);
-      setShowLoadingText(false);
-    }
+    clearCachedResults();
   };
 
   // Debounced live query to `GET /api/search?q=...` with 400ms delayed pure-typography loading notice
   useEffect(() => {
-    if (!open) return;
-    const trimmed = query.trim();
-    if (Array.from(trimmed).length < 2) return;
+    if (!open || Array.from(trimmedQuery).length < 2) return;
 
     const controller = new AbortController();
+    const responseVersion = responseVersionRef.current;
     let loadingTimer: number | null = null;
     const debounceTimer = window.setTimeout(async () => {
       loadingTimer = window.setTimeout(() => setShowLoadingText(true), 400);
       setErrorText(null);
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmedQuery)}`, {
           signal: controller.signal,
         });
+        if (controller.signal.aborted || responseVersion !== responseVersionRef.current) return;
         if (!res.ok) {
+          clearCachedResults();
           setErrorText(catalog.errors.unexpectedErrorDescription);
           return;
         }
         const data = (await res.json()) as SearchResponseDto;
-        if (controller.signal.aborted) return;
+        if (
+          controller.signal.aborted ||
+          responseVersion !== responseVersionRef.current ||
+          data.query !== trimmedQuery
+        ) {
+          return;
+        }
         setResponse(data);
         setActiveIndex(data.totalCount > 0 ? 0 : -1);
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          controller.signal.aborted ||
+          responseVersion !== responseVersionRef.current ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        clearCachedResults();
         setErrorText(catalog.errors.serviceUnavailableTitle);
       } finally {
         if (loadingTimer !== null) window.clearTimeout(loadingTimer);
-        setShowLoadingText(false);
+        if (!controller.signal.aborted && responseVersion === responseVersionRef.current) {
+          setShowLoadingText(false);
+        }
       }
     }, 380);
 
@@ -128,15 +168,16 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
   }, [
     catalog.errors.serviceUnavailableTitle,
     catalog.errors.unexpectedErrorDescription,
+    clearCachedResults,
     open,
-    query,
+    trimmedQuery,
   ]);
 
   const flatEntries = useMemo<readonly FlatResultEntry[]>(() => {
-    if (!response) return [];
+    if (!currentResponse) return [];
     const list: FlatResultEntry[] = [];
     for (const groupKey of SEARCH_PUBLIC_GROUPS) {
-      const hits = response.groups[groupKey] ?? [];
+      const hits = currentResponse.groups[groupKey] ?? [];
       hits.forEach((hit, idx) => {
         list.push({
           key: `${groupKey}:${hit.href}:${idx}`,
@@ -145,8 +186,8 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         });
       });
     }
-    if (response.myBubbles && response.myBubbles.length > 0) {
-      response.myBubbles.forEach((hit, idx) => {
+    if (currentResponse.myBubbles && currentResponse.myBubbles.length > 0) {
+      currentResponse.myBubbles.forEach((hit, idx) => {
         list.push({
           key: `myBubbles:${hit.href}:${idx}`,
           groupLabel: modalCopy.groupMyBubbles,
@@ -155,45 +196,44 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
       });
     }
     return list;
-  }, [groupLabels, modalCopy.groupMyBubbles, response]);
+  }, [groupLabels, modalCopy.groupMyBubbles, currentResponse]);
 
-  const trimmedQuery = query.trim();
+  const active = flatEntries[activeIndex];
+  const optionId = (index: number) => `${listboxId}-option-${index}`;
+  const optionProps = (index: number, label: string) => ({
+    id: optionId(index),
+    role: "option" as const,
+    tabIndex: -1,
+    "aria-label": label,
+    "aria-selected": index === activeIndex,
+    "aria-posinset": index + 1,
+    "aria-setsize": flatEntries.length,
+    // Scrolling can fire mouseenter under a stationary pointer.
+    onMouseMove: () => setActiveIndex(index),
+  });
   const searchHref = trimmedQuery ? `/search?q=${encodeURIComponent(trimmedQuery)}` : "/search";
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown") {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (flatEntries.length === 0) return;
       event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % flatEntries.length);
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      if (flatEntries.length === 0) return;
-      event.preventDefault();
-      setActiveIndex((prev) => (prev <= 0 ? flatEntries.length - 1 : prev - 1));
+      const count = flatEntries.length;
+      const nextIndex =
+        event.key === "ArrowDown"
+          ? (activeIndex + 1) % count
+          : (Math.max(activeIndex, 0) + count - 1) % count;
+      setActiveIndex(nextIndex);
+      document.getElementById(optionId(nextIndex))?.scrollIntoView({ block: "nearest" });
       return;
     }
     if (event.key === "Enter") {
-      if (event.nativeEvent.isComposing) return;
       event.preventDefault();
-      const trimmed = query.trim();
-      const responseMatchesCurrentQuery = response !== null && response.query.trim() === trimmed;
-      const active =
-        responseMatchesCurrentQuery && activeIndex >= 0 ? flatEntries[activeIndex] : null;
-      if (active) {
-        onClose();
-        router.push(active.hit.href);
-        return;
-      }
-      onClose();
-      router.push(searchHref);
+      handleClose();
+      router.push(active?.hit.href ?? searchHref);
       return;
     }
     if (event.key === "ArrowRight" || (event.key === " " && activeIndex >= 0)) {
-      const responseMatchesCurrentQuery =
-        response !== null && response.query.trim() === query.trim();
-      const active =
-        responseMatchesCurrentQuery && activeIndex >= 0 ? flatEntries[activeIndex] : null;
       if (active && active.hit.isSpoilerZone && !revealedIds.has(active.key)) {
         event.preventDefault();
         setRevealedIds((prev) => new Set(prev).add(active.key));
@@ -218,7 +258,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           role="search"
           onSubmit={(event) => {
             event.preventDefault();
-            onClose();
+            handleClose();
             router.push(searchHref);
           }}
           className="flex items-center gap-2 border-b border-[var(--border-control)] focus-within:border-b-2 focus-within:border-[var(--ink-primary)]"
@@ -227,6 +267,11 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           <input
             ref={inputRef}
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={flatEntries.length > 0}
+            aria-controls={flatEntries.length > 0 ? listboxId : undefined}
+            aria-activedescendant={active ? optionId(activeIndex) : undefined}
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -266,7 +311,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
                 <Link
                   key={item.href}
                   href={item.href}
-                  onClick={onClose}
+                  onClick={handleClose}
                   className="inline-flex min-h-[36px] items-center border border-[var(--border-hair)] bg-[var(--bg-page)] px-3 font-[family-name:var(--font-body-serif)] text-[0.875rem] text-[var(--ink-primary)] no-underline transition-colors hover:border-[var(--ink-primary)] max-sm:min-h-[44px]"
                 >
                   {item.label}
@@ -277,22 +322,41 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         ) : null}
 
         {/* Grouped Live Results */}
-        {trimmedQuery && response ? (
+        {trimmedQuery && currentResponse ? (
           flatEntries.length === 0 ? (
             <p className="m-0 py-3 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-muted)]">
               {formatSiteCopy(catalog.empty.searchNoResultsTemplate, { query: trimmedQuery })}
             </p>
           ) : (
-            <div className="flex max-h-[52vh] flex-col gap-4 overflow-y-auto pr-1">
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label={modalCopy.dialogTitle}
+              onClickCapture={(event) => {
+                if (currentResponse.query !== inputRef.current?.value.trim()) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
+              className="flex max-h-[52vh] flex-col gap-4 overflow-y-auto pr-1"
+            >
               {SEARCH_PUBLIC_GROUPS.map((groupKey) => {
-                const hits = response.groups[groupKey] ?? [];
+                const hits = currentResponse.groups[groupKey] ?? [];
                 if (hits.length === 0) return null;
                 return (
-                  <div key={groupKey} className="flex flex-col gap-1">
-                    <div className="border-b border-[var(--border-hair)] pb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--ink-muted)]">
+                  <div
+                    key={groupKey}
+                    role="group"
+                    aria-label={groupLabels[groupKey]}
+                    className="flex flex-col gap-1"
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="border-b border-[var(--border-hair)] pb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--ink-muted)]"
+                    >
                       {groupLabels[groupKey]}
                     </div>
-                    <ul className="m-0 flex list-none flex-col p-0">
+                    <ul role="none" className="m-0 flex list-none flex-col p-0">
                       {hits.map((hit, idx) => {
                         const entryKey = `${groupKey}:${hit.href}:${idx}`;
                         const flatIdx = flatEntries.findIndex((e) => e.key === entryKey);
@@ -301,13 +365,14 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
                         return (
                           <li
                             key={entryKey}
+                            role="none"
                             className="border-b border-[var(--row-rule-l3)] last:border-b-0"
                           >
                             {isRevealed ? (
                               <Link
+                                {...optionProps(flatIdx, hit.title)}
                                 href={hit.href}
-                                onClick={onClose}
-                                onMouseEnter={() => setActiveIndex(flatIdx)}
+                                onClick={handleClose}
                                 className={`flex flex-col gap-0.5 px-2 py-2 no-underline transition-colors ${
                                   isActive
                                     ? "bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
@@ -332,10 +397,13 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
                               </Link>
                             ) : (
                               <button
+                                {...optionProps(flatIdx, modalCopy.spoilerFoldLabel)}
                                 type="button"
-                                onClick={() =>
-                                  setRevealedIds((prev) => new Set(prev).add(entryKey))
-                                }
+                                onClick={() => {
+                                  setActiveIndex(flatIdx);
+                                  setRevealedIds((prev) => new Set(prev).add(entryKey));
+                                  inputRef.current?.focus({ preventScroll: true });
+                                }}
                                 className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border-0 px-2 py-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] ${
                                   isActive
                                     ? "bg-[var(--bg-whisper)]"
@@ -353,25 +421,33 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
                 );
               })}
 
-              {response.myBubbles && response.myBubbles.length > 0 ? (
-                <div className="flex flex-col gap-1">
-                  <div className="border-b border-[var(--border-hair)] pb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--accent-vermilion-ink)]">
+              {currentResponse.myBubbles && currentResponse.myBubbles.length > 0 ? (
+                <div
+                  role="group"
+                  aria-label={modalCopy.groupMyBubbles}
+                  className="flex flex-col gap-1"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="border-b border-[var(--border-hair)] pb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--accent-vermilion-ink)]"
+                  >
                     {modalCopy.groupMyBubbles}
                   </div>
-                  <ul className="m-0 flex list-none flex-col p-0">
-                    {response.myBubbles.map((hit, idx) => {
+                  <ul role="none" className="m-0 flex list-none flex-col p-0">
+                    {currentResponse.myBubbles.map((hit, idx) => {
                       const entryKey = `myBubbles:${hit.href}:${idx}`;
                       const flatIdx = flatEntries.findIndex((e) => e.key === entryKey);
                       const isActive = flatIdx === activeIndex;
                       return (
                         <li
                           key={entryKey}
+                          role="none"
                           className="border-b border-[var(--row-rule-l3)] last:border-b-0"
                         >
                           <Link
+                            {...optionProps(flatIdx, hit.title)}
                             href={hit.href}
-                            onClick={onClose}
-                            onMouseEnter={() => setActiveIndex(flatIdx)}
+                            onClick={handleClose}
                             className={`flex flex-col gap-0.5 px-2 py-2 no-underline ${
                               isActive ? "bg-[var(--bg-whisper)]" : "hover:bg-[var(--bg-whisper)]"
                             }`}
@@ -404,7 +480,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           </p>
           <Link
             href={searchHref}
-            onClick={onClose}
+            onClick={handleClose}
             className="font-[family-name:var(--font-body-serif)] text-[0.875rem] text-[var(--accent-vermilion-ink)] underline decoration-[var(--accent-vermilion-ink)] underline-offset-[0.22em]"
           >
             {trimmedQuery

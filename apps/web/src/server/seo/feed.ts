@@ -11,6 +11,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { getDatabase } from "../db/index.ts";
 import { penProfileSlug, loadPenProfileSlugs } from "../auth/profile-links.ts";
+import { filterVisibleSalonQuotes, salonNoteHref } from "../queries/salon.ts";
 import { resolveSiteOrigin } from "./sitemap.ts";
 import { plainText, readNullableString, readString, toWorkRow } from "../works/adjacent.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
@@ -213,34 +214,44 @@ interface SalonFeedRow {
 }
 
 export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Promise<string> {
-  const result = await client.execute({
-    sql: `SELECT p.id, p.title, p.body_html, CASE WHEN p.author_id IS NOT NULL THEN a.display_name ELSE COALESCE(NULLIF(u.profile_nickname,''),p.display_name) END AS display_name, p.channel, p.created_at
+  const rows: SalonFeedRow[] = [];
+  let cursor: string[] = [];
+  while (rows.length < FEED_ITEM_LIMIT) {
+    const result = await client.execute({
+      sql: `SELECT p.id, p.title, p.body_html, CASE WHEN p.author_id IS NOT NULL THEN a.display_name ELSE COALESCE(NULLIF(u.profile_nickname,''),p.display_name) END AS display_name, p.channel, p.created_at,
+                 p.source_work_id, w.slug AS source_work_slug, p.source_ref_json
             FROM salon_posts p
+            LEFT JOIN works w ON w.id = p.source_work_id
             LEFT JOIN authors a ON a.id = p.author_id AND a.claimed_by_user_id IS NOT NULL
             LEFT JOIN users u ON p.author_id IS NULL AND p.user_id = u.id
                  AND u.status='active' AND u.is_active=1 AND u.public_profile_slug IS NOT NULL
            WHERE p.visibility = 'public' AND p.deleted_at IS NULL AND p.is_collapsed=0
-             AND (p.source_work_id IS NULL OR EXISTS (SELECT 1 FROM works w WHERE w.id=p.source_work_id AND w.visibility='published'))
+             AND (p.source_work_id IS NULL OR w.visibility='published')
              AND (p.source_ref_json IS NULL OR CASE WHEN json_valid(p.source_ref_json) THEN
                COALESCE(json_extract(p.source_ref_json,'$.d22AudienceRestricted'),0)=0
                AND COALESCE(json_extract(p.source_ref_json,'$.targetType'),'') <> 'book_chapter'
                AND (p.source_work_id IS NOT NULL OR COALESCE(json_extract(p.source_ref_json,'$.targetType'),'') NOT IN ('work','work_chapter'))
              ELSE 0 END)
+             ${cursor.length ? "AND (p.created_at, p.id) < (?, ?)" : ""}
            ORDER BY p.created_at DESC, p.id DESC
            LIMIT ?`,
-    args: [FEED_ITEM_LIMIT],
-  });
-  const rows: SalonFeedRow[] = result.rows.map((row) => {
-    const record = row as Record<string, unknown>;
-    return {
-      id: readString(record, "id"),
-      title: readNullableString(record, "title"),
-      body_html: readString(record, "body_html"),
-      display_name: readNullableString(record, "display_name"),
-      channel: readString(record, "channel"),
-      created_at: readString(record, "created_at"),
-    };
-  });
+      args: [...cursor, FEED_ITEM_LIMIT],
+    });
+    for (const record of await filterVisibleSalonQuotes(client, result.rows, "id")) {
+      rows.push({
+        id: readString(record, "id"),
+        title: readNullableString(record, "title"),
+        body_html: readString(record, "body_html"),
+        display_name: readNullableString(record, "display_name"),
+        channel: readString(record, "channel"),
+        created_at: readString(record, "created_at"),
+      });
+      if (rows.length === FEED_ITEM_LIMIT) break;
+    }
+    const last = result.rows.at(-1);
+    if (!last || result.rows.length < FEED_ITEM_LIMIT) break;
+    cursor = [readString(last, "created_at"), readString(last, "id")];
+  }
   const stripSpoilers = (raw: string): string =>
     raw
       .replace(/<span\b[^>]*(?:ps-block-heimu|data-heimu)[^>]*>[\s\S]*?<\/span>/gi, "")
@@ -248,14 +259,13 @@ export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Prom
   const items: FeedItemInput[] = rows.map((row) => {
     const excerpt = truncate(plainText(stripSpoilers(row.body_html)).trim(), FEED_EXCERPT_CHARS);
     const title = row.title?.trim() || truncate(excerpt, 40) || "展厅随笔";
-    // `08 §1` exposes no `/salon/notes/[id]` page: notes permalinks are the
-    // `#note-<postId>` anchors on the notes stream (the same contract `/search`
-    // hands out), while threads keep the `/salon/threads/<id>` page.
-    const link =
-      row.channel === "threads" ? `/salon/threads/${row.id}` : `/salon/notes#note-${row.id}`;
+    const thread = row.channel === "threads";
+    const originalPath = thread ? `/salon/threads/${row.id}` : `/salon/notes#note-${row.id}`;
     return {
       title,
-      link,
+      link: thread ? originalPath : salonNoteHref(row.id, row.created_at),
+      // Feed readers identify existing entries by the original absolute URL.
+      guid: absoluteUrl(siteUrl, originalPath),
       description: excerpt,
       pubDate: row.created_at,
       authorLabel: row.display_name,
@@ -301,7 +311,7 @@ export async function loadAuthorFeed(
     const ownerId = readString(acc, "id");
     const nickname = readString(acc, "profile_nickname") || slug;
     const parseHiddenSet = (raw: unknown): Set<string> | null => {
-      if (raw === null || raw === undefined || String(raw).trim() === "") return new Set<string>();
+      if (raw === null || raw === undefined) return new Set<string>();
       try {
         const arr = JSON.parse(String(raw));
         return Array.isArray(arr) && arr.every((x) => typeof x === "string") ? new Set(arr) : null;
@@ -327,15 +337,14 @@ export async function loadAuthorFeed(
                 JOIN work_authors wa ON wa.work_id = w.id
                WHERE wa.author_id IN (${ph})
                  AND w.visibility = 'published'
+                 AND NOT EXISTS (SELECT 1 FROM json_each(?) h WHERE h.value = w.id)
                ORDER BY (w.initial_published_at IS NULL) ASC,
                         w.initial_published_at DESC,
                         w.slug ASC
                LIMIT ?`,
-        args: [...visiblePenIds, FEED_ITEM_LIMIT],
+        args: [...visiblePenIds, JSON.stringify([...hiddenWorks]), FEED_ITEM_LIMIT],
       });
-      works = worksRes.rows
-        .map((row) => toFeedWorkRow(row as Record<string, unknown>))
-        .filter((w) => !hiddenWorks.has(w.id));
+      works = worksRes.rows.map((row) => toFeedWorkRow(row as Record<string, unknown>));
     }
     return renderRssFeed({
       title: `${nickname} · 破晓`,

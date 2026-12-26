@@ -1,6 +1,8 @@
 mod commands;
+mod media;
 mod native;
 mod reader;
+mod reading_sync;
 mod remote;
 mod sync;
 use ps_reader_host::ReaderHost;
@@ -32,7 +34,12 @@ async fn dispatch(
     {
         return Err("invalid_input".into());
     }
-    if webview.label() != "main" || args.to_string().len() > 8 * 1024 * 1024 {
+    let limit = match name {
+        "media_save_png" => 23 << 20,
+        "fonts_import_custom" => 44 << 20,
+        _ => 8 << 20,
+    };
+    if webview.label() != "main" || args.to_string().len() > limit {
         return Err("invalid_input".into());
     }
     let app = webview.app_handle().clone();
@@ -44,6 +51,14 @@ async fn dispatch(
         if name == "back_intercept_set" {
             return native::back_intercept(&app, args["enabled"].as_bool().unwrap_or(false));
         }
+        if name == "volume_turn_set" {
+            return native::volume_turn(
+                &app,
+                args["enabled"]
+                    .as_bool()
+                    .ok_or_else(|| anyhow::anyhow!("enabled"))?,
+            );
+        }
         let state = app.state::<State>();
         let mut guard = state.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
         if guard.is_none() {
@@ -54,11 +69,31 @@ async fn dispatch(
     .await
     .map_err(|_| "task_failed")?
     .map_err(|e| {
-        if let Some(status) = e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()) {
-            return format!("http_{}", status.as_u16());
+        eprintln!("[powlshaw:{name}] {e:#}");
+        if matches!(
+            name,
+            "library_import_bytes"
+                | "library_import_picker"
+                | "library_import_folder"
+                | "library_relink_file"
+        ) {
+            return native::import_error_code(&e).into();
+        }
+        if let Some(err) = e.downcast_ref::<reqwest::Error>() {
+            if let Some(status) = err.status() {
+                return format!("http_{}", status.as_u16());
+            }
+            if err.is_timeout() {
+                return "timeout".into();
+            }
+            return "network_error".into();
         }
         if let Some(code) = e.downcast_ref::<remote::ApiError>() {
             return code.to_string();
+        }
+        let msg = e.to_string();
+        if msg.contains("Vault") || msg.contains("keyring") || msg.contains("credential") {
+            return "vault_error".into();
         }
         format!("{name}_failed")
     })
@@ -93,26 +128,34 @@ pub fn run() {
             .build(),
     );
     register(builder)
-        .register_uri_scheme_protocol("psreader", |ctx, request| {
-            let state = ctx.app_handle().state::<State>();
-            let mut response = tauri::http::Response::builder();
-            if request.method() == "GET"
-                && let Ok(r) = state.host.handle(&request.uri().to_string())
-            {
-                for (k, v) in r.headers {
-                    response = response.header(k, v)
-                }
-                response
-                    .header("Content-Type", r.body.mime)
-                    .body(r.body.bytes)
-                    .unwrap()
-            } else {
-                response
-                    .status(404)
-                    .header("Cache-Control", "no-store")
-                    .body(Vec::new())
-                    .unwrap()
-            }
+        .register_asynchronous_uri_scheme_protocol("psreader", |ctx, request, responder| {
+            let host = ctx.app_handle().state::<State>().host.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = {
+                    let mut response = tauri::http::Response::builder();
+                    if request.method() == "GET"
+                        && let Ok(r) = host.handle(&request.uri().to_string())
+                    {
+                        for (k, v) in r.headers {
+                            response = response.header(k, v)
+                        }
+                        if r.body.mime.starts_with("font/") {
+                            response = response.header("Access-Control-Allow-Origin", "*");
+                        }
+                        response
+                            .header("Content-Type", r.body.mime)
+                            .body(r.body.bytes)
+                            .unwrap()
+                    } else {
+                        response
+                            .status(404)
+                            .header("Cache-Control", "no-store")
+                            .body(Vec::new())
+                            .unwrap()
+                    }
+                };
+                responder.respond(result);
+            });
         })
         .setup(|app| {
             let app = app.handle().clone();
@@ -132,7 +175,7 @@ pub fn run() {
                     if let Ok(mut g) = app.state::<State>().client.lock()
                         && let Some(c) = g.as_mut()
                     {
-                        c.refresh_subscription(&app);
+                        c.foreground(&app);
                     }
                 });
             }

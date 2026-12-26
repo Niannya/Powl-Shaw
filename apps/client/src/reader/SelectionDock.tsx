@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "@/components/primitives";
 import {
   HIGHLIGHT_STYLES,
@@ -31,15 +31,11 @@ export interface SelectionDockProps {
   readonly onOpenDictionary: () => void;
   readonly onShareToCircle: () => void;
   readonly onSendToSalon?: () => void;
+  readonly onDismiss?: () => void;
+  readonly selectionKey?: string;
 }
 
-/**
- * V3 Redesigned Proximity Minimal 2-Row Floating Capsule (`D7`, total height ~84px):
- * - Row 1 (40px): 4 tactile color dots (`朱砂/青瓷/琥珀/烟灰`) + checkmark state + delete icon (when highlighted).
- *   Long-pressing any color dot pops a tiny 3-style pill (`底色/直线/波浪`) — zero 12-button sprawl!
- * - Row 2 (44px): 4-5 crisp plain-language actions (`复制 / 写笔记(批注) / 书摘图 / 查词 / 更多`).
- * - Overlap chips appear seamlessly at top when tapping overlapping highlight slices.
- */
+// Two rows of 44px controls, a divider and two borders.
 export function SelectionDock({
   position,
   isDark,
@@ -56,36 +52,95 @@ export function SelectionDock({
   onOpenDictionary,
   onShareToCircle,
   onSendToSalon,
+  onDismiss,
+  selectionKey,
 }: SelectionDockProps) {
   const [stylePickerColor, setStylePickerColor] = useState<HighlightColor | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const pressTimerRef = useRef<number | null>(null);
+  const pressPointerIdRef = useRef<number | null>(null);
+  const longPressedRef = useRef(false);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+
+  // The core solver uses an 84px reference. Anchor the measured rows to the same edge.
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const place = () => {
+      const height = dock.offsetHeight;
+      const y = position.placement === "top" ? position.y + 84 - height : position.y;
+      dock.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 12))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [position]);
 
   const activeColor = activeMark?.color ?? null;
   const activeStyle = activeMark?.style ?? preferredStyle;
 
-  const startLongPress = (color: HighlightColor) => {
+  useEffect(() => {
+    setStylePickerColor(null);
+    setMoreOpen(false);
+    setDeleteConfirmOpen(false);
+    if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+    pressTimerRef.current = null;
+    pressPointerIdRef.current = null;
+    longPressedRef.current = false;
+  }, [selectionKey]);
+
+  const startLongPress = (color: HighlightColor, pointerId: number) => {
+    // A primary pointer owns the gesture. Starting a new primary gesture must
+    // retire any stale timer before it receives the new pointer id.
+    cancelLongPress(undefined, true);
+    pressPointerIdRef.current = pointerId;
+    longPressedRef.current = false;
     pressTimerRef.current = window.setTimeout(() => {
+      longPressedRef.current = true;
       setStylePickerColor(color);
     }, 380);
   };
 
-  const cancelLongPress = () => {
+  const cancelLongPress = (pointerId?: number, resetClick = false) => {
+    if (pointerId !== undefined && pressPointerIdRef.current !== pointerId) return;
     if (pressTimerRef.current !== null) {
       window.clearTimeout(pressTimerRef.current);
       pressTimerRef.current = null;
     }
+    pressPointerIdRef.current = null;
+    if (resetClick) longPressedRef.current = false;
   };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onDismiss?.();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!dockRef.current?.contains(event.target as Node)) onDismiss?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+      pressPointerIdRef.current = null;
+    };
+  }, [onDismiss]);
 
   return (
     <div
       role="toolbar"
-      aria-label="选区操作胶囊"
-      className="fixed z-50 w-[min(332px,calc(100vw-24px))]"
+      aria-label="选区操作"
+      className="reader-selection fixed z-50 w-[min(332px,calc(100vw-24px))]"
       style={{
         left: `${Math.round(position.x)}px`,
         top: `${Math.round(position.y)}px`,
       }}
+      ref={dockRef}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Overlapping highlight slice disambiguation strip */}
@@ -98,8 +153,12 @@ export function SelectionDock({
               <button
                 key={mark.id}
                 type="button"
+                aria-label={`${swatch?.label ?? `划线 ${idx + 1}`}，第 ${idx + 1} 个重叠划线${
+                  mark.note ? "，含笔记" : ""
+                }`}
+                aria-pressed={selected}
                 onClick={() => onSelectOverlapMark(mark)}
-                className={`ps-ui-label inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] cursor-pointer ${
+                className={`ps-ui-label inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] cursor-pointer ${
                   selected
                     ? "border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-xs"
                     : "border-[var(--ps-border-card)] bg-[var(--ps-surface-mist)] text-[var(--ink-secondary)]"
@@ -119,10 +178,37 @@ export function SelectionDock({
         </div>
       ) : null}
 
+      {deleteConfirmOpen ? (
+        <div className="ps-surface-mist mb-1.5 rounded-[12px] border border-[var(--ps-border-card-strong)] px-3 py-2 shadow-[var(--ps-shadow-float)]">
+          <p className="ps-ui-label m-0 text-[13px] text-[var(--ink-primary)]">
+            删除划线和笔记？{isCoReading ? "讨论中的公开批注仍会保留。" : ""}
+          </p>
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeleteConfirmOpen(false)}
+              className="ps-ui-label min-h-11 rounded-[9px] border border-[var(--ps-border-card)] bg-transparent px-3 py-2 text-[12px] text-[var(--ink-secondary)] cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteConfirmOpen(false);
+                onDeleteHighlight();
+              }}
+              className="ps-ui-label min-h-11 rounded-[9px] border border-[var(--accent-vermilion-ink)] bg-transparent px-3 py-2 text-[12px] text-[var(--accent-vermilion-ink)] cursor-pointer"
+            >
+              删除划线和笔记
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {/* Long-press line style mini-pill (only shown on long press of a swatch) */}
       {stylePickerColor ? (
         <div className="ps-surface-mist mb-1.5 inline-flex items-center gap-1 rounded-full border border-[var(--ps-border-card-strong)] px-2 py-1 shadow-[var(--ps-shadow-float)]">
-          <span className="ps-ui-label px-1.5 text-[11px] text-[var(--ink-muted)]">线型</span>
+          <span className="ps-ui-label px-1.5 text-[12px] text-[var(--ink-secondary)]">线型</span>
           {HIGHLIGHT_STYLES.map((opt) => (
             <button
               key={opt.style}
@@ -131,7 +217,7 @@ export function SelectionDock({
                 onPickHighlight(stylePickerColor, opt.style);
                 setStylePickerColor(null);
               }}
-              className={`ps-ui-label rounded-full border-0 px-2.5 py-1 text-[11.5px] cursor-pointer ${
+              className={`ps-ui-label rounded-full border-0 px-2.5 py-1 text-[12px] cursor-pointer ${
                 activeStyle === opt.style
                   ? "bg-[var(--ink-primary)] text-[var(--bg-sheet)]"
                   : "bg-transparent text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
@@ -143,12 +229,12 @@ export function SelectionDock({
         </div>
       ) : null}
 
-      {/* Main 84px 2-Row Capsule */}
+      {/* Main controls */}
       <div className="ps-surface-mist ps-dock-capsule relative rounded-[14px] border border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)]">
         {/* Directional Caret Pointer */}
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute h-2.5 w-2.5 rotate-45 border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] ${
+          className={`pointer-events-none absolute h-2.5 w-2.5 rotate-45 border-[var(--ps-border-card-strong)] bg-[var(--ps-surface-mist)] ${
             position.placement === "top"
               ? "-bottom-[5.5px] border-r border-b"
               : "-top-[5.5px] border-t border-l"
@@ -156,9 +242,9 @@ export function SelectionDock({
           style={{ left: `${Math.round(position.arrowOffsetX)}px` }}
         />
 
-        {/* Row 1 (40px): 4 Color Swatches + Delete when highlighted */}
-        <div className="flex h-[40px] items-center justify-between px-3">
-          <div className="flex items-center gap-3">
+        {/* Row 1 (44px): 4 Color Swatches + Delete when highlighted */}
+        <div className="flex h-[44px] items-center justify-between px-2">
+          <div className="flex items-center gap-1.5">
             {HIGHLIGHT_SWATCHES.map((swatch) => {
               const isSelected = activeColor === swatch.color;
               const hex = isDark ? swatch.nightHex : swatch.dayHex;
@@ -168,11 +254,21 @@ export function SelectionDock({
                   type="button"
                   aria-label={`${swatch.label}划线（长按切线型）`}
                   aria-pressed={isSelected}
-                  onPointerDown={() => startLongPress(swatch.color)}
-                  onPointerUp={cancelLongPress}
-                  onPointerLeave={cancelLongPress}
-                  onClick={() => onPickHighlight(swatch.color, activeStyle)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 cursor-pointer"
+                  onPointerDown={(event) => {
+                    if (event.isPrimary) startLongPress(swatch.color, event.pointerId);
+                  }}
+                  onPointerUp={(event) => cancelLongPress(event.pointerId)}
+                  onPointerCancel={(event) => cancelLongPress(event.pointerId, true)}
+                  onPointerLeave={(event) => cancelLongPress(event.pointerId, true)}
+                  onLostPointerCapture={(event) => cancelLongPress(event.pointerId, true)}
+                  onClick={() => {
+                    if (longPressedRef.current) {
+                      longPressedRef.current = false;
+                      return;
+                    }
+                    onPickHighlight(swatch.color, activeStyle);
+                  }}
+                  className="flex h-11 w-11 items-center justify-center rounded-full border-0 bg-transparent p-0 cursor-pointer"
                 >
                   <span
                     className={`flex h-[22px] w-[22px] items-center justify-center rounded-full transition-transform ${
@@ -182,7 +278,13 @@ export function SelectionDock({
                     }`}
                     style={{ backgroundColor: hex }}
                   >
-                    {isSelected ? <Icon name="check" size={12} className="text-white" /> : null}
+                    {isSelected ? (
+                      <Icon
+                        name="check"
+                        size={12}
+                        className={isDark ? "text-black" : "text-white"}
+                      />
+                    ) : null}
                   </span>
                 </button>
               );
@@ -190,17 +292,31 @@ export function SelectionDock({
           </div>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="选择线型"
+              aria-expanded={Boolean(stylePickerColor)}
+              onClick={() => setStylePickerColor(activeColor ?? HIGHLIGHT_SWATCHES[0]!.color)}
+              className="ps-ui-label flex h-11 min-w-11 items-center justify-center rounded-full border border-[var(--ps-border-card)] bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+            >
+              线型
+            </button>
             {activeMark ? (
               <button
                 type="button"
                 aria-label="删除划线"
-                onClick={onDeleteHighlight}
-                className="flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
+                onClick={() => {
+                  if (activeMark.note.trim()) setDeleteConfirmOpen(true);
+                  else onDeleteHighlight();
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
               >
                 <Icon name="trash" size={15} />
               </button>
             ) : (
-              <span className="ps-ui-label text-[10.5px] text-[var(--ink-muted)]">长按换线型</span>
+              <span className="ps-ui-label text-[12px] text-[var(--ink-secondary)]">
+                长按换线型
+              </span>
             )}
           </div>
         </div>

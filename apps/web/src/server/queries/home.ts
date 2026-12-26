@@ -44,6 +44,7 @@ import {
 import { publicCommentRef } from "../works/comments.ts";
 import { loadWorkCreditsByWorkIds, type WorkCredit } from "../works/credits.ts";
 import { isPublicWorkSlug } from "../works/ids.ts";
+import { filterVisibleSalonQuotes, salonNoteHref } from "./salon.ts";
 import { loadPublicWorkTags } from "./search-directory.ts";
 
 type RowRecord = Record<string, unknown>;
@@ -452,13 +453,16 @@ function safeParentsSql(
 }
 
 // Keyset pagination fills the rail even when a whole batch contains unusable HTML.
+type RecentCommentCandidate = HomeRecentCommentDto & { readonly threadReplyId?: string };
+
 async function recentFrom(
   client: LibsqlClient,
   sql: string,
   alias: string,
-  project: (row: RowRecord, excerpt: string) => HomeRecentCommentDto | null,
-): Promise<HomeRecentCommentDto[]> {
-  const items: HomeRecentCommentDto[] = [];
+  project: (row: RowRecord, excerpt: string) => RecentCommentCandidate | null,
+  filterPage?: (rows: readonly RowRecord[]) => Promise<readonly RowRecord[]>,
+): Promise<RecentCommentCandidate[]> {
+  const items: RecentCommentCandidate[] = [];
   let cursor: string[] = [];
   while (items.length < RECENT_COMMENTS_LIMIT) {
     const result = await client.execute({
@@ -467,7 +471,8 @@ async function recentFrom(
         ORDER BY ${alias}.created_at DESC, ${alias}.id DESC LIMIT ?`,
       args: [...cursor, RECENT_COMMENTS_FETCH_LIMIT],
     });
-    for (const row of result.rows) {
+    const visibleRows = filterPage ? await filterPage(result.rows) : result.rows;
+    for (const row of visibleRows) {
       const content = readString(row, "content");
       if (HEIMU_SPOILER_PATTERN.test(content)) continue;
       const excerpt = toPlainCommentExcerpt(content);
@@ -522,12 +527,10 @@ export async function loadRecentComments(client: LibsqlClient): Promise<HomeRece
       `SELECT r.id, r.post_id, r.content_html AS content, r.created_at,
                    CASE WHEN r.author_id IS NOT NULL THEN a.display_name ELSE u.profile_nickname END AS display_name,
                    p.channel, p.title, p.prefix_tag, p.created_at AS post_created_at,
-                   CASE WHEN p.channel = 'threads' THEN (
-                     SELECT COUNT(*) FROM salon_replies prior
-                      WHERE prior.post_id = r.post_id AND (prior.created_at,prior.id) <= (r.created_at,r.id)
-                   ) END AS floor_number
+              p.source_work_id, w.slug AS source_work_slug, p.source_ref_json
               FROM salon_replies r
               JOIN salon_posts p ON p.id = r.post_id
+              LEFT JOIN works w ON w.id = p.source_work_id
               LEFT JOIN users u ON r.author_id IS NULL AND u.id=r.user_id AND u.status='active' AND u.is_active=1
               LEFT JOIN authors a ON a.id=r.author_id AND a.claimed_by_user_id IS NOT NULL
              WHERE p.deleted_at IS NULL AND p.visibility = 'public' AND p.is_collapsed = 0
@@ -536,7 +539,7 @@ export async function loadRecentComments(client: LibsqlClient): Promise<HomeRece
                  AND COALESCE(json_extract(p.source_ref_json,'$.targetType'),'') <> 'book_chapter'
                  AND (p.source_work_id IS NOT NULL OR COALESCE(json_extract(p.source_ref_json,'$.targetType'),'') NOT IN ('work','work_chapter'))
                ELSE 0 END)
-               AND (p.source_work_id IS NULL OR EXISTS (SELECT 1 FROM works w WHERE w.id=p.source_work_id AND w.visibility='published'))
+               AND (p.source_work_id IS NULL OR w.visibility='published')
                AND NOT ${hasSpoilerSql("p.body_html")} AND NOT ${hasSpoilerSql("p.body_markdown")}
                AND ${safeParentsSql("salon_replies", "parent_reply_id", "content_html", "r")}`,
       "r",
@@ -546,24 +549,21 @@ export async function loadRecentComments(client: LibsqlClient): Promise<HomeRece
         if (!rawId || !postId) return null;
         const title = readString(row, "title").trim();
         if (HEIMU_SPOILER_PATTERN.test(title)) return null;
-        const floor = String(readNumber(row, "floor_number")).padStart(2, "0");
-        const postMonth = readString(row, "post_created_at").slice(0, 7);
-        const monthQuery = /^\d{4}-\d{2}$/.test(postMonth)
-          ? `?month=${encodeURIComponent(postMonth)}`
-          : "";
+        const isThread = row["channel"] === "threads";
         return {
           id: `salon-${rawId}`,
           source: "salon",
           authorName: sanitizeHomeAuthorLabel(readString(row, "display_name")),
           excerpt,
           targetTitle: title || readString(row, "prefix_tag").trim() || "展厅随记",
-          href:
-            row["channel"] === "notes"
-              ? `/salon/notes${monthQuery}#note-${encodeURIComponent(postId)}`
-              : `/salon/threads/${encodeURIComponent(postId)}#floor-${floor}`,
+          href: isThread
+            ? `/salon/threads/${encodeURIComponent(postId)}`
+            : salonNoteHref(postId, readString(row, "post_created_at")),
+          ...(isThread ? { threadReplyId: rawId } : {}),
           createdAt: readString(row, "created_at"),
         };
       },
+      (rows) => filterVisibleSalonQuotes(client, rows, "post_id"),
     ),
     // A postscript's stored alias is its only public identity, even for a signed-in reviewer;
     // omit unclaimed historical author pen names.
@@ -610,9 +610,28 @@ export async function loadRecentComments(client: LibsqlClient): Promise<HomeRece
       },
     ),
   ]);
-  return [...work, ...salon, ...review]
+  const selected = [...work, ...salon, ...review]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
     .slice(0, RECENT_COMMENTS_LIMIT);
+  const threadIds = selected.flatMap((item) => (item.threadReplyId ? [item.threadReplyId] : []));
+  if (threadIds.length === 0) return selected;
+
+  const result = await client.execute({
+    sql: `SELECT r.id, (
+            SELECT COUNT(*) FROM salon_replies prior
+             WHERE prior.post_id = r.post_id AND (prior.created_at, prior.id) <= (r.created_at, r.id)
+          ) AS floor_number
+          FROM json_each(?) selected
+          CROSS JOIN salon_replies r ON r.id = selected.value`,
+    args: [JSON.stringify(threadIds)],
+  });
+  const floors = new Map(
+    result.rows.map((row) => [readString(row, "id"), readNumber(row, "floor_number")]),
+  );
+  return selected.map(({ threadReplyId, ...item }) => {
+    const floor = threadReplyId && floors.get(threadReplyId);
+    return floor ? { ...item, href: `${item.href}#floor-${String(floor).padStart(2, "0")}` } : item;
+  });
 }
 
 export interface PublicBulletinArchiveItem {

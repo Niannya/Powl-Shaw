@@ -69,7 +69,11 @@ export default async function EditorialLayout({ children }: Readonly<{ children:
       >
         <AccountHeader navigation={navigation} currentReadingBooks={currentReadingBooks} />
       </Suspense>
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-[var(--spacing-1)] pb-[var(--spacing-2)] sm:px-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-[var(--spacing-1)] pb-[var(--spacing-2)] sm:px-6"
+      >
         {children}
       </main>
       <Colophon

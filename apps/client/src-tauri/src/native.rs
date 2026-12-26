@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use ps_keystore::KeyStore;
 use serde_json::Value as V;
-#[cfg(mobile)]
 use serde_json::json;
 use std::{
     fs::File,
+    io::Write,
     path::{Path, PathBuf},
 };
 use tauri::{AppHandle, Manager};
@@ -131,6 +131,7 @@ pub fn init(app: &AppHandle) -> Result<(PathBuf, Vault)> {
             }
         }
     }
+    crate::media::prune_abandoned_drops(&root.join("personal"));
     Ok((root, vault))
 }
 pub fn back_intercept(app: &AppHandle, enabled: bool) -> Result<V> {
@@ -138,6 +139,33 @@ pub fn back_intercept(app: &AppHandle, enabled: bool) -> Result<V> {
     call(app, "backIntercept", json!({"enabled": enabled}))?;
     #[cfg(not(target_os = "android"))]
     let _ = (app, enabled);
+    Ok(V::Null)
+}
+
+pub fn open_external_url(app: &AppHandle, url: &str) -> Result<V> {
+    ensure!(
+        url.starts_with("https://")
+            && !url.chars().any(|c| c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '\'' | '"' | '<' | '>'))
+            && (url.starts_with("https://powlshaw.com/")
+                || url.starts_with("https://github.com/Tzimtzum414/PowlShaw/"))
+    );
+    #[cfg(not(mobile))]
+    let _ = app;
+    #[cfg(mobile)]
+    {
+        return call(app, "openUrl", json!({"key": url}));
+    }
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg(url).spawn()?;
+    #[cfg(target_os = "linux")]
+    std::process::Command::new("xdg-open").arg(url).spawn()?;
+    #[cfg(not(mobile))]
     Ok(V::Null)
 }
 
@@ -172,34 +200,214 @@ pub fn descriptor(app: &AppHandle, uri: &str, op: &str) -> Result<File> {
     // The private Kotlin bridge transfers ownership using ParcelFileDescriptor.detachFd().
     Ok(unsafe { File::from_raw_fd(fd) })
 }
-pub fn backup_file(app: &AppHandle, name: &str) -> Result<File> {
+pub fn pick_backup(app: &AppHandle) -> Result<Option<File>> {
     #[cfg(target_os = "android")]
     {
-        let pick = call(app, "pick", json!({"save":name}))?;
-        descriptor(
+        let pick = call(
             app,
-            pick["files"][0]["uri"].as_str().context("cancelled")?,
-            "wt",
-        )
+            "pick",
+            json!({"multiple":false,"folder":false,"persist":false}),
+        )?;
+        let Some(uri) = pick["files"][0]["uri"].as_str() else {
+            return Ok(None);
+        };
+        descriptor(app, uri, "r").map(Some)
     }
     #[cfg(not(target_os = "android"))]
     {
-        let file = app
+        let dialog = app.dialog().file();
+        #[cfg(desktop)]
+        let dialog = dialog.add_filter("PowlShaw", &["psv3", "psbak", "zip"]);
+        #[cfg(target_os = "ios")]
+        let dialog = dialog.set_file_access_mode(tauri_plugin_dialog::FileAccessMode::Copy);
+        let Some(file) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        Ok(Some(File::open(file.into_path()?)?))
+    }
+}
+
+// Journal::export borrows the writer. Only the owner's explicit flush after a
+// successful export publishes it. Dropping an unfinished export removes staging.
+pub struct BackupFile {
+    file: File,
+    publish: Option<Box<dyn FnOnce() -> Result<()>>>,
+    verified: Option<std::fs::Metadata>,
+}
+
+impl Write for &mut BackupFile {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.publish.is_none() {
+            return Err(std::io::Error::other("backup already closed"));
+        }
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl BackupFile {
+    #[cfg(desktop)]
+    fn beside(destination: PathBuf) -> Result<Self> {
+        let parent = destination.parent().context("backup directory")?;
+        let (file, stage) = tempfile::NamedTempFile::new_in(parent)?.into_parts();
+        Ok(Self {
+            file,
+            verified: None,
+            publish: Some(Box::new(move || {
+                stage.persist(destination)?;
+                Ok(())
+            })),
+        })
+    }
+
+    pub fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        match &self.verified {
+            Some(metadata) => Ok(metadata.clone()),
+            None => self.file.metadata(),
+        }
+    }
+
+    pub fn flush(&mut self) -> Result<()> {
+        use std::io::{BufReader, Read, Seek};
+        let publish = self.publish.take().context("backup already closed")?;
+        self.file.flush()?;
+        self.file.sync_all()?;
+        let metadata = self.file.metadata()?;
+        ensure!(metadata.len() <= ps_sync_byos::MAX_BACKUP_EXPANDED);
+        self.file.rewind()?;
+        // Walk the PSV3 record boundaries, including both terminators. Skip
+        // large originals without reading a second copy into memory.
+        let mut reader = BufReader::new(&mut self.file);
+        let mut word = [0; 4];
+        reader.read_exact(&mut word)?;
+        ensure!(&word == b"PSV3", "invalid backup");
+        // Mirror Journal::restore's private record, metadata and book limits.
+        let mut records = 0;
+        let mut record_bytes = 0u64;
+        loop {
+            reader.read_exact(&mut word)?;
+            let len = u32::from_be_bytes(word);
+            if len == 0 {
+                break;
+            }
+            ensure!(len as usize <= ps_sync_byos::MAX_SEGMENT);
+            records += 1;
+            record_bytes += u64::from(len) + 4;
+            ensure!(records <= 100_000 && record_bytes <= 128 << 20);
+            reader.seek_relative(i64::from(len))?;
+        }
+        let mut books = 0;
+        loop {
+            let mut size = [0; 8];
+            reader.read_exact(&mut size)?;
+            let len = u64::from_be_bytes(size);
+            if len == 0 {
+                break;
+            }
+            books += 1;
+            ensure!(books <= 4096 && len <= ps_importer::MAX);
+            reader.seek_relative(len as i64)?;
+        }
+        ensure!(reader.read(&mut word)? == 0, "trailing backup data");
+        publish()?;
+        self.verified = Some(metadata);
+        Ok(())
+    }
+}
+
+pub fn backup_file(app: &AppHandle, name: &str) -> Result<BackupFile> {
+    #[cfg(desktop)]
+    {
+        let destination = app
             .dialog()
             .file()
             .set_file_name(name)
             .blocking_save_file()
-            .context("cancelled")?;
-        #[cfg(desktop)]
-        return Ok(File::create(file.into_path()?)?);
-        #[cfg(target_os = "ios")]
-        {
-            use tauri_plugin_fs::FsExt;
-            let mut opts = tauri_plugin_fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
-            Ok(app.fs().open(file, opts)?)
-        }
+            .context("cancelled")?
+            .into_path()?;
+        BackupFile::beside(destination)
     }
+    #[cfg(mobile)]
+    {
+        ensure!(Path::new(name).file_name().and_then(|s| s.to_str()) == Some(name));
+        let root = call(app, "root", json!({}))?;
+        let stage = tempfile::Builder::new()
+            .prefix(".backup-")
+            .tempdir_in(root["path"].as_str().context("storage")?)?;
+        let file = File::create_new(stage.path().join(name))?;
+        let app = app.clone();
+        let name = name.to_owned();
+        Ok(BackupFile {
+            file,
+            verified: None,
+            publish: Some(Box::new(move || {
+                call(
+                    &app,
+                    "exportBackup",
+                    json!({"path":stage.path().join(name)}),
+                )?;
+                Ok(())
+            })),
+        })
+    }
+}
+
+// The mobile picker stages a private copy on the partition's filesystem. Give
+// it a permanent name without replacing an existing original or copying it twice.
+fn keep_staged_copy(
+    p: &mut ps_db::Partition,
+    path: &Path,
+    id: &str,
+    fingerprint: &str,
+    size: u64,
+) -> Result<()> {
+    ensure!(p.scope == "device" && ps_db::safe_key(id));
+    ensure!(path.starts_with(&p.dir) && !path.is_symlink() && path.is_file());
+    ensure!(!p.dir.join("originals").is_symlink());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .sync_all()?;
+    let tx = p.db.transaction()?;
+    let format: String = tx.query_row(
+        "SELECT format FROM local_books WHERE id=? AND stable_identity=?
+         AND storage_mode='link' AND availability='ready'",
+        [id, fingerprint],
+        |row| row.get(0),
+    )?;
+    ensure!(ps_db::safe_key(&format));
+    let ext = if format == "FIXED_EPUB" {
+        "EPUB"
+    } else {
+        format.as_str()
+    };
+    let relative = format!("originals/{id}.{ext}");
+    let destination = p.dir.join(&relative);
+    tx.execute(
+        "INSERT INTO assets(id,book_id,kind,relative_path,size,digest,mime,state)
+         VALUES(?1,?1,'source_book',?2,?3,?4,'application/octet-stream','ready')",
+        rusqlite::params![id, relative, size, fingerprint],
+    )?;
+    ensure!(
+        tx.execute(
+            "UPDATE file_bindings SET uri=?,fingerprint=?,status='ready',permission_ref=NULL,
+             modified_ns=NULL WHERE book_id=?",
+            rusqlite::params![relative, fingerprint, id],
+        )? == 1
+    );
+    tx.execute(
+        "UPDATE local_books SET storage_mode='copy',file_size_bytes=?,local_file_released=0 WHERE id=?",
+        rusqlite::params![size, id],
+    )?;
+    std::fs::hard_link(path, &destination)?;
+    if let Err(error) = tx.commit() {
+        let _ = std::fs::remove_file(destination);
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 fn import_one(
@@ -207,22 +415,42 @@ fn import_one(
     path: &Path,
     link: bool,
     relink: Option<&str>,
+    mobile_uri: Option<&str>,
 ) -> Result<String> {
     use sha2::{Digest, Sha256};
     if let Some(id) = relink {
+        use std::io::Read;
+        ensure!(!path.is_symlink() && path.is_file());
         let mut digest = Sha256::new();
-        let size = std::io::copy(&mut File::open(path)?, &mut digest)?;
+        let size = std::io::copy(
+            &mut File::open(path)?.take(ps_importer::MAX + 1),
+            &mut digest,
+        )?;
+        ensure!(size <= ps_importer::MAX, "import_file_too_large");
         let fingerprint = format!("sha256:{:x}:{size}", digest.finalize());
-        ensure!(
-            p.db.query_row(
-                "SELECT stable_identity FROM local_books WHERE id=?",
-                [id],
-                |r| r.get::<_, String>(0)
-            )? == fingerprint
-        );
-        if p.db.execute("UPDATE file_bindings SET uri=?,status='ready',fingerprint=? WHERE book_id=? AND EXISTS(SELECT 1 FROM local_books WHERE id=? AND storage_mode='link' AND availability='ready')",rusqlite::params![path.to_str(),fingerprint,id,id])?==1{return Ok(id.into())}
+        let ready_link: bool = p.db.query_row(
+            "SELECT storage_mode='link' AND availability='ready' FROM local_books
+             WHERE id=? AND stable_identity=?",
+            [id, &fingerprint],
+            |row| row.get(0),
+        )?;
+        if ready_link {
+            if link {
+                let uri = mobile_uri
+                    .or_else(|| path.to_str())
+                    .context("path encoding")?;
+                ensure!(p.db.execute(
+                    "UPDATE file_bindings SET uri=?,status='ready',fingerprint=?,modified_ns=NULL
+                     WHERE book_id=?",
+                    rusqlite::params![uri, fingerprint, id],
+                )? == 1);
+            } else {
+                keep_staged_copy(p, path, id, &fingerprint, size)?;
+            }
+            return Ok(id.into());
+        }
     }
-    ps_importer::import(
+    let id = ps_importer::import(
         p,
         path,
         if link {
@@ -230,7 +458,67 @@ fn import_one(
         } else {
             ps_importer::Mode::Copy
         },
-    )
+    )?;
+    if link && let Some(uri) = mobile_uri {
+        let staged = path.canonicalize()?;
+        p.db.execute(
+            "UPDATE file_bindings SET uri=? WHERE book_id=? AND uri=?",
+            rusqlite::params![uri, id, staged.to_str()],
+        )?;
+    }
+    Ok(id)
+}
+
+// A picker copy is temporary. Keep only an originals/ binding, even when
+// reselecting a book linked by a previous build without a security bookmark.
+#[cfg(any(target_os = "ios", all(test, desktop)))]
+fn import_ios_copy(p: &mut ps_db::Partition, path: &Path, relink: Option<&str>) -> Result<String> {
+    use std::io::Read;
+    ensure!(path.is_absolute() && path.is_file() && !path.is_symlink());
+    let id = if let Some(id) = relink {
+        id.to_owned()
+    } else {
+        let id = ps_importer::import(p, path, ps_importer::Mode::Copy)?;
+        let copied: bool = p.db.query_row(
+            "SELECT storage_mode='copy' FROM local_books WHERE id=?",
+            [&id],
+            |row| row.get(0),
+        )?;
+        if copied {
+            return Ok(id);
+        }
+        id
+    };
+    let tmp = tempfile::tempdir_in(&p.dir)?;
+    let staged = tmp.path().join(path.file_name().context("filename")?);
+    ensure!(
+        std::io::copy(
+            &mut File::open(path)?.take(ps_importer::MAX + 1),
+            &mut File::create_new(&staged)?
+        )? <= ps_importer::MAX,
+        "import_file_too_large"
+    );
+    import_one(p, &staged, false, Some(&id), None)
+}
+
+pub(crate) fn import_error_code(error: &anyhow::Error) -> &'static str {
+    let message = format!("{error:#}");
+    if message.contains("import_directory_unsupported") {
+        "import_directory_unsupported"
+    } else if message.contains("import_file_too_large") {
+        "import_file_too_large"
+    } else if message.contains("permission")
+        || message.contains("Permission denied")
+        || error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        "import_permission_denied"
+    } else if message.contains("import_empty_file") {
+        "import_empty_file"
+    } else {
+        "import_unsupported_format"
+    }
 }
 pub fn pick(
     app: &AppHandle,
@@ -240,9 +528,17 @@ pub fn pick(
     relink: Option<&str>,
 ) -> Result<(Vec<String>, Option<String>)> {
     let mut ids = Vec::new();
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
+    let link = link || relink.is_some();
+    #[cfg(target_os = "ios")]
+    {
+        let _ = link;
+        ensure!(!folder, "import_directory_unsupported");
+    }
+    #[cfg(not(target_os = "android"))]
     {
         let dialog = app.dialog().file();
+        #[cfg(desktop)]
         if folder {
             let Some(path) = dialog.blocking_pick_folder() else {
                 return Ok((ids, None));
@@ -253,6 +549,9 @@ pub fn pick(
                 Some(root.to_string_lossy().into_owned()),
             ));
         }
+        #[cfg(target_os = "ios")]
+        let dialog = dialog.set_file_access_mode(tauri_plugin_dialog::FileAccessMode::Copy);
+        #[cfg(desktop)]
         let dialog = dialog.add_filter(
             "Books",
             &["epub", "md", "txt", "cbz", "zip", "mobi", "azw3"],
@@ -262,76 +561,262 @@ pub fn pick(
         } else {
             dialog.blocking_pick_files().unwrap_or_default()
         };
+        let mut first_error = None;
         for file in files {
-            ids.push(import_one(p, &file.into_path()?, link, relink)?);
+            // into_path decodes file:// URLs exactly once and preserves plain paths.
+            let result = file
+                .into_path()
+                .map_err(anyhow::Error::from)
+                .and_then(|path| {
+                    #[cfg(desktop)]
+                    {
+                        import_one(p, &path, link, relink, None)
+                    }
+                    #[cfg(target_os = "ios")]
+                    {
+                        import_ios_copy(p, &path, relink)
+                    }
+                });
+            match result {
+                Ok(id) => ids.push(id),
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if ids.is_empty()
+            && let Some(error) = first_error
+        {
+            anyhow::bail!(import_error_code(&error));
         }
         Ok((ids, None))
     }
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
     {
         use std::io::Read;
-        #[cfg(target_os = "android")]
         let selected = call(
             app,
             "pick",
             json!({"multiple":relink.is_none(),"folder":folder,"persist":link||folder}),
         )?;
-        #[cfg(target_os = "ios")]
-        let selected = {
-            let files = app
-                .dialog()
-                .file()
-                .blocking_pick_files()
-                .unwrap_or_default();
-            json!({"files":files.into_iter().map(|f|json!({"uri":f.to_string(),"name":f.to_string()})).collect::<Vec<_>>()})
+        let Some(items) = selected["files"].as_array() else {
+            return Ok((ids, selected["root"].as_str().map(str::to_owned)));
         };
-        for item in selected["files"].as_array().context("files")? {
-            let uri = item["uri"].as_str().context("uri")?;
-            let name = item["name"]
-                .as_str()
-                .context("name")?
-                .rsplit('/')
-                .next()
-                .context("name")?;
-            if name.contains(['\\', ':'])
-                || !matches!(
-                    name.rsplit('.')
-                        .next()
-                        .unwrap_or("")
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "epub" | "md" | "txt" | "cbz" | "zip" | "mobi" | "azw3"
-                )
-            {
-                continue;
+        let mut first_error = None;
+        for item in items {
+            let result = (|| -> Result<String> {
+                let uri = item["uri"].as_str().context("uri")?;
+                ensure!(
+                    !uri.contains(['\n', '\r', '\0']),
+                    "import_permission_denied"
+                );
+                let name = item["name"]
+                    .as_str()
+                    .unwrap_or("book.bin")
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("book.bin");
+                ensure!(!name.contains(['\\', ':']), "import_unsupported_format");
+                let file = descriptor(app, uri, "r")?;
+                let tmp = tempfile::tempdir_in(&p.dir)?;
+                let path = tmp.path().join(name);
+                ensure!(
+                    std::io::copy(
+                        &mut file.take(ps_importer::MAX + 1),
+                        &mut File::create(&path)?
+                    )? <= ps_importer::MAX,
+                    "import_file_too_large"
+                );
+                let persisted = item["persisted"].as_bool().unwrap_or(false);
+                import_one(p, &path, link && persisted, relink, Some(uri))
+            })();
+            match result {
+                Ok(id) => ids.push(id),
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
             }
-            #[cfg(target_os = "android")]
-            let file = descriptor(app, uri, "r")?;
-            #[cfg(target_os = "ios")]
-            let file = {
-                use tauri_plugin_fs::FsExt;
-                let mut opts = tauri_plugin_fs::OpenOptions::new();
-                opts.read(true);
-                app.fs()
-                    .open(tauri_plugin_fs::FilePath::Url(uri.parse()?), opts)?
-            };
-            let tmp = tempfile::tempdir_in(&p.dir)?;
-            let path = tmp.path().join(name);
-            ensure!(
-                std::io::copy(
-                    &mut file.take(ps_importer::MAX + 1),
-                    &mut File::create(&path)?
-                )? <= ps_importer::MAX
-            );
-            let id = import_one(p, &path, link, relink)?;
-            if link {
-                p.db.execute(
-                    "UPDATE file_bindings SET uri=? WHERE book_id=? AND uri=?",
-                    rusqlite::params![uri, id, path.to_str()],
-                )?;
-            }
-            ids.push(id);
+        }
+        if ids.is_empty()
+            && let Some(error) = first_error
+        {
+            anyhow::bail!(import_error_code(&error));
         }
         Ok((ids, selected["root"].as_str().map(str::to_owned)))
+    }
+}
+
+pub fn volume_turn(app: &AppHandle, enabled: bool) -> Result<V> {
+    #[cfg(target_os = "android")]
+    call(app, "volumeTurn", json!({"enabled":enabled}))?;
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, enabled);
+    Ok(V::Null)
+}
+
+pub fn save_png(app: &AppHandle, filename: &str, base64_png: &str) -> Result<V> {
+    let (name, bytes) = crate::media::png(filename, base64_png)?;
+    #[cfg(target_os = "android")]
+    {
+        drop(bytes);
+        call(
+            app,
+            "savePng",
+            json!({"filename":name,"base64Png":base64_png}),
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("PNG", &["png"])
+            .set_file_name(name)
+            .blocking_save_file()
+        else {
+            return Ok(json!({"saved":false}));
+        };
+        #[cfg(desktop)]
+        let (mut out, path) = {
+            let mut path = file.into_path()?;
+            let out = if path.extension().is_none() {
+                path.set_extension("png");
+                File::create_new(&path)?
+            } else {
+                ensure!(
+                    path.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+                );
+                File::create(&path)?
+            };
+            (out, path.to_string_lossy().into_owned())
+        };
+        #[cfg(target_os = "ios")]
+        let (mut out, path) = {
+            use tauri_plugin_fs::FsExt;
+            let path = file.to_string();
+            let mut opts = tauri_plugin_fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            (app.fs().open(file, opts)?, path)
+        };
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        Ok(json!({"saved":true,"path":path}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[cfg(desktop)]
+    #[test]
+    fn backup_only_replaces_the_destination_after_successful_export() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let destination = dir.path().join("old.psv3");
+        fs::write(&destination, b"previous backup")?;
+        let db = rusqlite::Connection::open_in_memory()?;
+        let journal = ps_sync_byos::Journal::open(&db)?;
+        let source = dir.path().join("missing.txt");
+        {
+            let mut out = BackupFile::beside(destination.clone())?;
+            assert!(journal.export(&mut out, &[&source]).is_err());
+        }
+        assert_eq!(fs::read(&destination)?, b"previous backup");
+        {
+            let mut out = BackupFile::beside(destination.clone())?;
+            journal.export(&mut out, &[])?;
+            out.file.set_len(15)?;
+            assert!(out.flush().is_err());
+        }
+        assert_eq!(fs::read(&destination)?, b"previous backup");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        fs::write(&source, b"book")?;
+        let mut out = BackupFile::beside(destination.clone())?;
+        journal.export(&mut out, &[&source])?;
+        Write::flush(&mut &mut out)?;
+        assert_eq!(fs::read(&destination)?, b"previous backup");
+        out.flush()?;
+        let mut expected = Vec::new();
+        journal.export(&mut expected, &[&source])?;
+        assert_eq!(fs::read(&destination)?, expected);
+        assert_eq!(out.metadata()?.len(), expected.len() as u64);
+        Ok(())
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn ios_picker_copies_new_and_previously_linked_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut p = ps_db::Partition::open(dir.path(), "device")?;
+        for (name, legacy) in [("new #1.txt", false), ("old %20.txt", true)] {
+            let path = dir.path().join(name);
+            fs::write(&path, name)?;
+            if legacy {
+                ps_importer::import(&mut p, &path, ps_importer::Mode::Link)?;
+            }
+            let url = tauri::Url::from_file_path(&path).unwrap();
+            let picked = tauri_plugin_dialog::FilePath::Url(url).into_path()?;
+            assert_eq!(picked, path);
+            let id = import_ios_copy(&mut p, &picked, None)?;
+            fs::remove_file(path)?;
+            let uri: String = p.db.query_row(
+                "SELECT uri FROM file_bindings JOIN local_books ON book_id=id
+                 WHERE id=? AND storage_mode='copy' AND permission_ref IS NULL",
+                [id],
+                |row| row.get(0),
+            )?;
+            assert!(uri.starts_with("originals/"));
+            assert_eq!(fs::read_to_string(p.dir.join(uri))?, name);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn relink_keeps_a_durable_copy_only_after_identity_and_storage_checks() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut p = ps_db::Partition::open(root.path(), "device")?;
+        let source = root.path().join("original.txt");
+        fs::write(&source, b"original text")?;
+        let id = ps_importer::import(&mut p, &source, ps_importer::Mode::Link)?;
+        let stage = tempfile::tempdir_in(&p.dir)?;
+        let path = stage.path().join("book.bin");
+        let uri = "content://books/42";
+        let binding = |p: &ps_db::Partition| -> Result<(String, String)> {
+            Ok(p.db.query_row(
+                "SELECT b.storage_mode,f.uri FROM local_books b JOIN file_bindings f
+                 ON b.id=f.book_id WHERE b.id=?",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        };
+        fs::copy(&source, &path)?;
+        import_one(&mut p, &path, true, Some(&id), Some(uri))?;
+        assert_eq!(binding(&p)?, ("link".into(), uri.into()));
+        fs::write(&path, b"different text")?;
+        assert!(import_one(&mut p, &path, false, Some(&id), Some(uri)).is_err());
+        assert_eq!(binding(&p)?, ("link".into(), uri.into()));
+        fs::copy(&source, &path)?;
+        let original = p.dir.join(format!("originals/{id}.TXT"));
+        fs::write(&original, b"existing file")?;
+        assert!(import_one(&mut p, &path, false, Some(&id), Some(uri)).is_err());
+        assert_eq!(fs::read(&original)?, b"existing file");
+        assert_eq!(binding(&p)?, ("link".into(), uri.into()));
+        fs::remove_file(&original)?;
+        assert_eq!(import_one(&mut p, &path, false, Some(&id), Some(uri))?, id);
+        stage.close()?;
+        let (mode, relative) = binding(&p)?;
+        assert_eq!(mode, "copy");
+        assert_eq!(p.dir.join(&relative), original);
+        assert_eq!(fs::read(&original)?, b"original text");
+        let asset: String = p.db.query_row(
+            "SELECT relative_path FROM assets WHERE book_id=? AND kind='source_book'",
+            [&id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(asset, relative);
+        Ok(())
     }
 }

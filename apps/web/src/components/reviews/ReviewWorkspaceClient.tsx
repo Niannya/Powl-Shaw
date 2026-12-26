@@ -235,8 +235,9 @@ export function ReviewWorkspaceClient({
         <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-2">
           <div className="flex flex-wrap items-center gap-4">
             {!isEventCompletelyEmpty ? (
-              <div role="tablist" aria-label={revCopy.eyebrow} className="flex items-center gap-1">
+              <div role="group" aria-label={revCopy.eyebrow} className="flex items-center gap-1">
                 <IndexTab
+                  mode="filter"
                   active={activeMode === "silk"}
                   className="ps-mode-silk"
                   onClick={() => setManualMode("silk")}
@@ -245,6 +246,7 @@ export function ReviewWorkspaceClient({
                   {revCopy.modeSilkCanvas}
                 </IndexTab>
                 <IndexTab
+                  mode="filter"
                   active={activeMode === "reader"}
                   className="ps-mode-reader"
                   onClick={() => setManualMode("reader")}

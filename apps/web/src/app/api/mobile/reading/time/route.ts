@@ -3,7 +3,16 @@ import { syncTime, timeInput } from "../../../../../server/mobile/sync";
 import { compatibleV3 } from "../../../../../server/mobile/v3-auth-reading";
 import { privateJson } from "../../../../../server/http/private-response";
 
-export const POST = compatibleV3("POST reading/time", legacy);
+const handle = compatibleV3("POST reading/time", legacy);
+
+export async function POST(request: Request) {
+  try {
+    return await handle(request);
+  } catch {
+    return privateJson({ error: "internal_error" }, 500);
+  }
+}
+
 async function legacy(request: Request) {
   return withDevice(request, async (client, userId) => {
     const input = timeInput.safeParse(await request.json().catch(() => null));

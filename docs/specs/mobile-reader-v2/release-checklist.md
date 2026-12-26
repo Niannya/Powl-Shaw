@@ -1,3 +1,5 @@
+> **V2.3 历史档案**　本页记录 `v0.3.0` 发布时的基线（迁移 `0015`，63 张表）。当前 `main` 基线（迁移 `0016`，65 张表）请参阅 [AGENTS.md](../../../AGENTS.md) 和 [V3 客户端规格](../client-v3/)。
+
 # PowlShaw App V2（`v0.3.0` / Build `300`）发布检查清单（`release-checklist.md`）
 
 > 本清单配合 `.github/workflows/mobile-release.yml` 与 `.github/workflows/disaster-backup.yml` 使用，严格区分发版前全仓门禁、生产库 `0015` 五步安全上线与双端 CI 验签。

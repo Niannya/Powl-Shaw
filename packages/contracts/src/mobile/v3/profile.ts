@@ -10,6 +10,9 @@ const fields = {
 export const profileGetInput = empty;
 export const profileOutput = z.strictObject({
   ...fields,
+  username: z.string().min(1).optional(),
+  role: z.enum(["member", "curator", "admin"]).optional(),
+  authorSlug: z.string().nullable().optional(),
   avatarUrl: imageUrl.nullable(),
   revision,
 });

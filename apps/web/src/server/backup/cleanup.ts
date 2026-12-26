@@ -1,7 +1,7 @@
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import type { StorageProvider } from "../storage/types";
 import { pruneExpiredCodes } from "../mobile/session";
-import { pruneMobileHistory } from "../mobile/sync";
+import { pruneExpiredMobileReceipts, pruneMobileChanges } from "../mobile/sync";
 import { runUploadJobGc } from "../uploads/gc";
 import {
   backupDateKey,
@@ -110,18 +110,61 @@ async function pruneStagedMedia(
         objectErrors += 1;
       }
     }
-    if (ids.length > 0) {
-      const placeholders = ids.map(() => "?").join(", ");
-      const result = await client.execute({
-        sql: `DELETE FROM media_assets WHERE id IN (${placeholders})`,
-        args: ids,
-      });
-      deleted += result.rowsAffected;
-    }
     batches += 1;
+    if (!ids.length) break;
+    const placeholders = ids.map(() => "?").join(", ");
+    const result = await client.execute({
+      sql: `DELETE FROM media_assets WHERE status='staged' AND created_at < ? AND id IN (${placeholders})`,
+      args: [cutoff, ...ids],
+    });
+    deleted += result.rowsAffected;
+    if (!result.rowsAffected) break;
     if (pending.rows.length < batchSize) break;
   }
   return { deleted, batches, objectErrors };
+}
+
+// Visit at most 64 recipients per run. Each lookup skips the previous user's
+// entire index range, even if that account has a very large unread inbox.
+async function pruneReadNotificationCap(client: LibsqlClient, batchSize: number, now: Date) {
+  const recipients = await client.execute(`
+    WITH RECURSIVE page(id) AS (
+      SELECT COALESCE((SELECT json_extract(value_json,'$') FROM site_settings
+                       WHERE key='cleanup.notification_cursor'), '')
+      UNION ALL
+      SELECT (SELECT recipient_user_id FROM notifications
+               WHERE recipient_user_id > page.id ORDER BY recipient_user_id LIMIT 1)
+        FROM page WHERE id IS NOT NULL LIMIT 66
+    )
+    SELECT id FROM page WHERE id IS NOT NULL ORDER BY id LIMIT 65 OFFSET 1`);
+  const ids = recipients.rows.slice(0, 64).map((row) => String(row["id"]));
+  let cursor = recipients.rows.length > 64 ? ids.at(-1)! : "";
+  let deleted = 0;
+  if (ids.length) {
+    const result = await client.execute({
+      sql: `DELETE FROM notifications WHERE rowid IN (
+              SELECT rowid FROM (
+                SELECT rowid, row_number() OVER (
+                  PARTITION BY recipient_user_id ORDER BY created_at DESC, id DESC
+                ) AS rn FROM notifications INDEXED BY idx_notifications_user_created
+                WHERE recipient_user_id IN (SELECT value FROM json_each(?)) AND read_at IS NOT NULL
+              ) WHERE rn > 1000 LIMIT ?
+            ) RETURNING recipient_user_id`,
+      args: [JSON.stringify(ids), batchSize],
+    });
+    deleted = result.rows.length;
+    if (deleted === batchSize) {
+      const touched = new Set(result.rows.map((row) => String(row["recipient_user_id"])));
+      const last = ids.findLast((id) => touched.has(id))!;
+      if (last !== ids.at(-1)) cursor = last;
+    }
+  }
+  await client.execute({
+    sql: `INSERT INTO site_settings(key,value_json,updated_at) VALUES('cleanup.notification_cursor',?,?)
+          ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`,
+    args: [JSON.stringify(cursor), now.toISOString()],
+  });
+  return deleted;
 }
 
 /**
@@ -156,7 +199,7 @@ export async function runCleanupExpired(input: CleanupInput): Promise<CleanupRes
   ) {
     throw new Error("cleanup_requires_same_day_backup");
   }
-  const batchSize = input.batchSize ?? 500;
+  const batchSize = Math.max(1, Math.min(500, Math.trunc(input.batchSize ?? 500) || 500));
   const expectation = await snapshotExpectation(input.client);
   const gate = await verifyDailyBackup({
     provider: input.gateProvider ?? input.provider,
@@ -179,8 +222,18 @@ export async function runCleanupExpired(input: CleanupInput): Promise<CleanupRes
   const verifiedAt = now.toISOString();
   const deleted: Record<string, number> = {};
   deleted["mobile_session_codes"] = await pruneExpiredCodes(input.client, now);
-  Object.assign(deleted, await pruneMobileHistory(input.client, now));
-  let batches = 4;
+  const receipts = await pruneExpiredMobileReceipts(input.client, now, {
+    maxBatches: 16,
+    maxMs: 5000,
+  });
+  deleted["mobile_mutation_receipts"] = receipts.deleted;
+  deleted["mobile_changes"] = await pruneMobileChanges(input.client, now);
+  await input.client.execute({
+    sql: `INSERT INTO site_settings(key,value_json,updated_at) VALUES('cleanup.mobile_receipts',?,?)
+          ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`,
+    args: [JSON.stringify(receipts), verifiedAt],
+  });
+  let batches = 2 + receipts.batches;
 
   const sessions = await deleteBatched(
     input.client,
@@ -202,11 +255,24 @@ export async function runCleanupExpired(input: CleanupInput): Promise<CleanupRes
   deleted["invite_codes"] = invites.deleted;
   batches += invites.batches;
 
-  const reset = await input.client.execute({
-    sql: "UPDATE users SET reset_token_hash = NULL, reset_expires_at = NULL WHERE reset_expires_at IS NOT NULL AND reset_expires_at < ?",
-    args: [isoFrom(now)],
-  });
-  deleted["reset_tokens"] = reset.rowsAffected;
+  deleted["reset_tokens"] = 0;
+  let lastUser = "";
+  for (let batch = 0; batch < MAX_BATCH_LOOPS; batch++) {
+    const reset = await input.client.execute({
+      sql: `UPDATE users SET reset_token_hash=NULL, reset_expires_at=NULL
+            WHERE id IN (SELECT id FROM users WHERE id > ? AND reset_expires_at < ? ORDER BY id LIMIT ?)
+            RETURNING id`,
+      args: [lastUser, isoFrom(now), batchSize],
+    });
+    batches++;
+    // The local libSQL driver reports zero rowsAffected on RETURNING statements.
+    deleted["reset_tokens"] += reset.rows.length;
+    if (reset.rows.length < batchSize) break;
+    lastUser = reset.rows
+      .map((row) => String(row["id"]))
+      .sort()
+      .at(-1)!;
+  }
 
   const authLimits = await deleteBatched(
     input.client,
@@ -238,15 +304,8 @@ export async function runCleanupExpired(input: CleanupInput): Promise<CleanupRes
   deleted["notifications_read_180d"] = readOld.deleted;
   batches += readOld.batches;
 
-  const perUserOld = await deleteBatched(
-    input.client,
-    "notifications",
-    "rowid IN (SELECT rowid FROM (SELECT rowid, row_number() OVER (PARTITION BY recipient_user_id ORDER BY created_at DESC, id DESC) AS rn FROM notifications WHERE read_at IS NOT NULL) WHERE rn > 1000)",
-    [],
-    batchSize,
-  );
-  deleted["notifications_read_cap"] = perUserOld.deleted;
-  batches += perUserOld.batches;
+  deleted["notifications_read_cap"] = await pruneReadNotificationCap(input.client, batchSize, now);
+  batches++;
 
   const unreadOld = await deleteBatched(
     input.client,

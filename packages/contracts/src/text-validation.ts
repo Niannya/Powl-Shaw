@@ -14,7 +14,7 @@ export const DISALLOWED_NAME_CHAR_RE =
 
 /** Characters that contribute no visible glyph on their own (whitespace + format/filler/variation). */
 export const NON_VISIBLE_CHAR_RE =
-  /[\s\p{Cc}\p{Cf}\p{Cs}\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0100}-\u{E01EF}]/gu;
+  /[\s\p{Cc}\p{Cf}\p{Cs}\p{Variation_Selector}\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFEFF\uFFA0]/gu;
 
 /** Returns true when `value` contains at least one visible non-whitespace character. */
 export function hasVisibleText(value: string): boolean {

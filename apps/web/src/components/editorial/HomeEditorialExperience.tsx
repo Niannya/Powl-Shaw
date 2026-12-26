@@ -115,6 +115,14 @@ export function HomeEditorialExperience({
         : homeCopy.mainEventEyebrow;
   const coverNumeral = cover.kind === "main_event" ? cover.numeral : "10";
   const coverTitle = homeCopy.offseasonTitle;
+  const renderedCoverTitle = coverTitle.startsWith("破晓·") ? (
+    <>
+      <span className="whitespace-nowrap">破晓·</span>
+      {coverTitle.slice("破晓·".length)}
+    </>
+  ) : (
+    coverTitle
+  );
   const directoryHref = cover.kind === "special_event" ? navigation.special : navigation.main;
   const reviewsHref = cover.eventSlug
     ? `/reviews/${encodeURIComponent(cover.eventSlug)}`
@@ -197,7 +205,7 @@ export function HomeEditorialExperience({
                 tabIndex={-1}
                 className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,2.8vw,2.25rem)] leading-[1.3] font-normal tracking-[0.03em] text-balance text-[var(--ink-primary)] outline-none"
               >
-                {coverTitle}
+                {renderedCoverTitle}
               </h1>
 
               {/* Keywords (hidden cleanly when DB event has no keywords) */}
@@ -275,6 +283,7 @@ export function HomeEditorialExperience({
               <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--shadow-sheet-subtle)]">
                 {recentWorks.map((work, idx) => {
                   const bylineText = formatBylineText(work);
+                  const motifTag = work.motifTag.trim();
                   return (
                     <div
                       key={work.slug}
@@ -302,9 +311,9 @@ export function HomeEditorialExperience({
                         </div>
 
                         <div className="col-start-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 [overflow-wrap:anywhere] sm:col-start-3 sm:row-start-1 sm:justify-end sm:text-right">
-                          {work.motifTag ? (
+                          {motifTag.length > 0 && motifTag !== work.title ? (
                             <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
-                              {work.motifTag}
+                              {motifTag}
                             </span>
                           ) : null}
                           {bylineText ? (

@@ -105,8 +105,8 @@ export default async function DeskBookshelfPage({
                     aria-current={active ? "page" : undefined}
                     className={
                       active
-                        ? "inline-flex min-h-[42px] items-center gap-1.5 border-b-2 border-b-[var(--accent-vermilion)] font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline"
-                        : "inline-flex min-h-[42px] items-center gap-1.5 border-b-2 border-b-transparent font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] no-underline hover:text-[var(--ink-primary)]"
+                        ? "ps-tap-44 inline-flex min-h-[42px] items-center gap-1.5 border-b-2 border-b-[var(--accent-vermilion)] font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline"
+                        : "ps-tap-44 inline-flex min-h-[42px] items-center gap-1.5 border-b-2 border-b-transparent font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] no-underline hover:text-[var(--ink-primary)]"
                     }
                   >
                     {option.label}

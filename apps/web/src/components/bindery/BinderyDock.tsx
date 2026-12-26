@@ -16,6 +16,25 @@ import {
 } from "@/lib/ui/saddle-stitch-pdf";
 import { PDFDocument } from "pdf-lib";
 
+// Keep the reader's restore controls above the dock as actions wrap or notices appear.
+function reserveBookDockSpace(dock: HTMLElement | null) {
+  const book = dock?.closest<HTMLElement>('[data-shell="book"]');
+  if (!dock || !book) return;
+
+  const update = () => {
+    const { height } = dock.getBoundingClientRect();
+    // Reuse the dock's CSS bottom expression so nav and safe-area changes stay live.
+    book.style.setProperty("--book-dock-offset", `calc(${dock.style.bottom} + ${height}px)`);
+  };
+  update();
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+  observer?.observe(dock, { box: "border-box" });
+  return () => {
+    observer?.disconnect();
+    book.style.removeProperty("--book-dock-offset");
+  };
+}
+
 /**
  * Shared Sitewide Floating `订书机` Bindery Dock (`09 §3 R2`, `D21`, `D50`, `D75`):
  * - Mounted once in `(editorial)` and `(book)` shells so `/powlshaw`, `/events`, `/authors/[slug]`,
@@ -121,12 +140,13 @@ export function BinderyDock() {
     <>
       {collapsed ? (
         <button
+          ref={reserveBookDockSpace}
           type="button"
           data-component="bindery-dock-pill"
           onClick={() => setCollapsed(false)}
           className="fixed right-3 z-[106] inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] shadow-[var(--shadow-popover)] hover:bg-[var(--bg-whisper)]"
           style={{
-            bottom: "calc(0.75rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom))",
+            bottom: "calc(0.75rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom, 0px))",
           }}
         >
           <Icon name="book-open" size={14} />
@@ -137,12 +157,13 @@ export function BinderyDock() {
         </button>
       ) : (
         <aside
+          ref={reserveBookDockSpace}
           aria-label={p3.staplerHeading}
           data-component="bindery-dock"
           className="fixed inset-x-0 z-[106] border-t border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-4 pt-3 shadow-[0_-8px_24px_color-mix(in_oklab,var(--ink-primary)_12%,transparent)]"
           style={{
             bottom: "var(--app-bottom-nav-h, 0px)",
-            paddingBottom: "calc(0.75rem + var(--safe-area-bottom))",
+            paddingBottom: "calc(0.75rem + var(--safe-area-bottom, 0px))",
           }}
         >
           <div className="mx-auto flex max-w-[1200px] flex-col gap-2">

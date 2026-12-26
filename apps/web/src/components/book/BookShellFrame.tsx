@@ -3,6 +3,7 @@
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -108,6 +109,63 @@ function writeHeaderHidden(hidden: boolean): void {
   for (const listener of headerHiddenListeners) listener();
 }
 
+function useBookScroll(pinnedHidden: boolean, keepVisible: boolean) {
+  const [retracted, setRetracted] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const lastScrollYRef = useRef(0);
+  const upwardDeltaRef = useRef(0);
+
+  // Read the latest focus and drawer state even when it changes mid-frame.
+  const measure = useEffectEvent(() => {
+    const y = window.scrollY;
+    const vh = window.innerHeight || 800;
+    const docH = Math.max(1, document.documentElement.scrollHeight - vh);
+    const hasOpenPopover = Boolean(
+      document.querySelector("[popover]:popover-open:not([data-selection-float-bar])"),
+    );
+    setScrollProgress(Math.min(1, Math.max(0, y / docH)));
+    const delta = y - lastScrollYRef.current;
+    lastScrollYRef.current = y;
+
+    if (pinnedHidden) {
+      upwardDeltaRef.current = 0;
+      return;
+    }
+    if (keepVisible || hasOpenPopover || y <= vh) {
+      upwardDeltaRef.current = 0;
+      setRetracted(false);
+      return;
+    }
+    if (delta > 4) {
+      upwardDeltaRef.current = 0;
+      setRetracted(true);
+    } else if (delta < 0) {
+      upwardDeltaRef.current += -delta;
+      if (upwardDeltaRef.current >= 48) {
+        setRetracted(false);
+        upwardDeltaRef.current = 0;
+      }
+    }
+  });
+
+  useEffect(() => {
+    let frame: number | undefined;
+    const onScroll = () => {
+      frame ??= window.requestAnimationFrame(() => {
+        frame = undefined;
+        measure();
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return { retracted, setRetracted, scrollProgress };
+}
+
 export interface BookShellFrameProps {
   children: ReactNode;
 }
@@ -151,13 +209,15 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
 
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
   const [desktopToolsOpen, setDesktopToolsOpen] = useState(false);
-  const [retracted, setRetracted] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
   const [headerHasFocus, setHeaderHasFocus] = useState(false);
   const pinnedHidden = useSyncExternalStore(
     subscribeHeaderHidden,
     readHeaderHidden,
     getServerHeaderHidden,
+  );
+  const { retracted, setRetracted, scrollProgress } = useBookScroll(
+    pinnedHidden,
+    toolsDrawerOpen || desktopToolsOpen || headerHasFocus,
   );
   const { paper, readingDayPaper, readingNightPaper, readingLeading, effectiveTheme } =
     useAppearanceState();
@@ -186,9 +246,6 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
     isDarkTheme ? appearanceCopy[item.darkLabel] : catalog.prologue[item.label];
   const activePagePaper = V6_PAPERS.find((item) => item.key === paper);
   const activePagePaperLabel = activePagePaper ? getPagePaperLabel(activePagePaper) : "";
-
-  const lastScrollYRef = useRef(0);
-  const upwardDeltaRef = useRef(0);
 
   useEffect(() => {
     const el = desktopToolsPopoverRef.current;
@@ -228,45 +285,6 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
       el.removeEventListener("toggle", onToggle);
     };
   }, [supportsAnchor]);
-
-  useEffect(() => {
-    const onScroll = () => {
-      const y = window.scrollY;
-      const vh = window.innerHeight || 800;
-      const docH = Math.max(1, document.documentElement.scrollHeight - vh);
-      setScrollProgress(Math.min(1, Math.max(0, y / docH)));
-
-      const delta = y - lastScrollYRef.current;
-      lastScrollYRef.current = y;
-
-      const hasOpenPopover = Boolean(
-        document.querySelector("[popover]:popover-open:not([data-selection-float-bar])"),
-      );
-      if (pinnedHidden) {
-        upwardDeltaRef.current = 0;
-        return;
-      }
-      if (toolsDrawerOpen || desktopToolsOpen || headerHasFocus || hasOpenPopover || y <= vh) {
-        upwardDeltaRef.current = 0;
-        setRetracted(false);
-        return;
-      }
-
-      if (delta > 4) {
-        upwardDeltaRef.current = 0;
-        setRetracted(true);
-      } else if (delta < 0) {
-        upwardDeltaRef.current += -delta;
-        if (upwardDeltaRef.current >= 48) {
-          setRetracted(false);
-          upwardDeltaRef.current = 0;
-        }
-      }
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [toolsDrawerOpen, desktopToolsOpen, headerHasFocus, pinnedHidden]);
 
   const closeDesktopTools = () => {
     try {
@@ -424,7 +442,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 event.preventDefault();
                 handleBack();
               }}
-              className="inline-flex min-h-[44px] min-w-[40px] shrink-0 items-center justify-center px-1 text-[var(--ink-primary)] no-underline"
+              className="inline-flex min-h-[44px] min-w-[40px] shrink-0 items-center justify-center px-1 text-[var(--ink-primary)] no-underline [@media(pointer:coarse)]:min-w-[44px]"
             >
               <span>[ {backCompactLabel} ]</span>
             </Link>
@@ -435,7 +453,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 aria-label={overrides.tocTrigger.ariaLabel ?? overrides.tocTrigger.label}
                 aria-pressed={overrides.tocTrigger.pressed}
                 onClick={overrides.tocTrigger.onClick}
-                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
+                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)] [@media(pointer:coarse)]:min-w-[44px]"
               >
                 <Icon name="menu" size={16} />
               </button>
@@ -453,7 +471,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 aria-label={overrides.quickShareAction.label}
                 title={overrides.quickShareAction.label}
                 onClick={overrides.quickShareAction.onClick}
-                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center gap-1 bg-transparent px-1 text-[var(--accent-vermilion-ink)]"
+                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center gap-1 bg-transparent px-1 text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-w-[44px]"
               >
                 <Icon name="image" size={15} />
                 <span className="max-[399px]:sr-only">
@@ -465,7 +483,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 type="button"
                 aria-label={overrides.notesTrigger.ariaLabel ?? overrides.notesTrigger.label}
                 onClick={overrides.notesTrigger.onClick}
-                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--accent-vermilion-ink)]"
+                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-w-[44px]"
               >
                 <span className="max-[399px]:hidden">
                   [ {overrides.notesTrigger.compactLabel ?? overrides.notesTrigger.label} ]
@@ -479,7 +497,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               aria-expanded={toolsDrawerOpen}
               aria-label={readerBar.mobileToolsTrigger}
               onClick={() => setToolsDrawerOpen(true)}
-              className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
+              className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)] [@media(pointer:coarse)]:min-w-[44px]"
             >
               <span>[ ⋯ ]</span>
             </button>
@@ -490,7 +508,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               aria-label={p5.headerHideAction}
               title={p5.headerHideAction}
               onClick={(event) => handleHideHeader(event.currentTarget)}
-              className="inline-flex min-h-[44px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center border-l border-[var(--border-hair)] bg-transparent pl-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              className="inline-flex min-h-[44px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center border-l border-[var(--border-hair)] bg-transparent pl-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-w-[44px]"
             >
               <Icon name="chevron-up" size={14} />
             </button>
@@ -527,7 +545,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     type="button"
                     aria-pressed={overrides.tocTrigger.pressed}
                     onClick={overrides.tocTrigger.onClick}
-                    className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap bg-transparent px-1 text-[var(--ink-primary)] underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                    className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap bg-transparent px-1 text-[var(--ink-primary)] underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center"
                   >
                     <Icon name="menu" size={14} />
                     <span>{overrides.tocTrigger.label}</span>
@@ -814,7 +832,10 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
       {/* Mobile & Coarse-Pointer Persistent Bottom-Edge Escape Badge when Header Auto-Collapses */}
       <div
         inert={!mobileEscapeVisible}
-        className={`ps-system-ui fixed right-3 bottom-[max(0.5rem,var(--safe-area-bottom))] z-[103] flex items-center gap-1 border border-[var(--border-control)] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-opacity duration-[150ms] sm:[@media(pointer:fine)]:hidden ${
+        style={{
+          bottom: "max(var(--safe-area-bottom, 0px), calc(var(--book-dock-offset, 0px) + 0.5rem))",
+        }}
+        className={`ps-system-ui fixed right-3 z-[103] flex items-center gap-1 border border-[var(--border-control)] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-opacity duration-[150ms] sm:[@media(pointer:fine)]:hidden ${
           mobileEscapeVisible ? "visible opacity-100" : "invisible pointer-events-none opacity-0"
         }`}
       >
@@ -840,7 +861,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
           type="button"
           aria-label={catalog.pages.salon.collapsedExpandAction}
           onClick={() => setRetracted(false)}
-          className="inline-flex min-h-[44px] cursor-pointer items-center border-l border-[var(--border-hair)] bg-transparent pr-1 pl-2 text-[var(--ink-secondary)]"
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center border-l border-[var(--border-hair)] bg-transparent pr-1 pl-2 text-[var(--ink-secondary)]"
         >
           [ ↑ ]
         </button>

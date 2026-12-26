@@ -13,6 +13,7 @@ import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -92,6 +93,69 @@ export interface WorkReadingClientProps {
   viewerAccountScope?: string | null;
 }
 
+function useWorkViewerState(
+  workSlug: string,
+  chapterSlug: string | null,
+  viewerAccountScope: string | null,
+  isLoggedIn: boolean,
+) {
+  const target = useMemo(
+    () => ({ workSlug, chapterSlug, viewerAccountScope, isLoggedIn }),
+    [workSlug, chapterSlug, viewerAccountScope, isLoggedIn],
+  );
+  const [viewer, setViewer] = useState<{
+    target: typeof target;
+    data: PrivateWorkViewerStateDto;
+  } | null>(null);
+  const active = useRef<{
+    target: typeof target;
+    request?: AbortController;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const owner: NonNullable<typeof active.current> = { target };
+    active.current = owner;
+    return () => {
+      active.current = null;
+      owner.request?.abort();
+    };
+  }, [target]);
+
+  const refreshWorkViewerState = useCallback(async () => {
+    // A mutation from the previous chapter can finish after navigation.
+    const owner = active.current;
+    if (!target.isLoggedIn || owner?.target !== target) return;
+    owner.request?.abort();
+    const controller = new AbortController();
+    owner.request = controller;
+    const { signal } = controller;
+    const query = target.chapterSlug
+      ? `?chapterSlug=${encodeURIComponent(target.chapterSlug)}`
+      : "";
+    const url = `/api/private/work-state/${encodeURIComponent(target.workSlug)}${query}`;
+    return fetch(url, { signal, cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok || signal.aborted) return;
+        const data = (await res.json()) as PrivateWorkViewerStateDto;
+        if (data && !signal.aborted) setViewer({ target, data });
+      })
+      .catch((error) => {
+        if (!signal.aborted) throw error;
+      });
+  }, [target]);
+
+  useEffect(() => {
+    void refreshWorkViewerState().catch(() => {
+      // Preserve the initial view when offline.
+    });
+  }, [refreshWorkViewerState]);
+
+  return {
+    effectiveViewerState: viewer?.target === target ? viewer.data : null,
+    refreshWorkViewerState,
+    viewerKey: JSON.stringify(target),
+  };
+}
+
 export function WorkReadingClient({
   view,
   canQuoteToPublicNotes = false,
@@ -112,7 +176,6 @@ export function WorkReadingClient({
   const isLoggedIn = useAuthCookie();
   const { effectiveStandardPaper, globalStandardPaper } = useReaderPrefs(view.work.slug);
 
-  const [viewerState, setViewerState] = useState<PrivateWorkViewerStateDto | null>(null);
   const [tocOpen, setTocOpen] = useState<boolean>(false);
   const [skinSourceOpen, setSkinSourceOpen] = useState<boolean>(false);
   const [copiedCss, setCopiedCss] = useState<boolean>(false);
@@ -217,34 +280,12 @@ export function WorkReadingClient({
   ]);
   const offlineSaveSlot = useOfflineReadingSync(offlinePayload);
 
-  const fetchViewerState = useCallback(
-    async (signal?: AbortSignal) => {
-      const query = chapterSlugParam ? `?chapterSlug=${encodeURIComponent(chapterSlugParam)}` : "";
-      const res = await fetch(
-        `/api/private/work-state/${encodeURIComponent(view.work.slug)}${query}`,
-        signal ? { signal, cache: "no-store" } : { cache: "no-store" },
-      );
-      if (!res.ok) return null;
-      return (await res.json()) as PrivateWorkViewerStateDto;
-    },
-    [chapterSlugParam, view.work.slug],
+  const { effectiveViewerState, refreshWorkViewerState, viewerKey } = useWorkViewerState(
+    view.work.slug,
+    chapterSlugParam,
+    viewerAccountScope,
+    isLoggedIn,
   );
-
-  // On-demand private viewer state: strictly ZERO requests when `ps_logged_in=1` is absent
-  useEffect(() => {
-    if (!isLoggedIn) return;
-    const controller = new AbortController();
-    void fetchViewerState(controller.signal)
-      .then((data) => {
-        if (data) setViewerState(data);
-      })
-      .catch(() => {
-        // Ignore abort or transient offline failures
-      });
-    return () => controller.abort();
-  }, [fetchViewerState, isLoggedIn]);
-
-  const effectiveViewerState = isLoggedIn ? viewerState : null;
   const workBubbles = useMemo(
     () => effectiveViewerState?.bubbles ?? [],
     [effectiveViewerState?.bubbles],
@@ -431,12 +472,6 @@ export function WorkReadingClient({
   const workBubbleTargetRef = chapterSlugParam
     ? `${view.work.slug}:${chapterSlugParam}`
     : view.work.slug;
-
-  const refreshWorkViewerState = useCallback(async () => {
-    if (!isLoggedIn) return;
-    const data = await fetchViewerState();
-    if (data) setViewerState(data);
-  }, [fetchViewerState, isLoggedIn]);
 
   const canTransferHighlightToNotes = isLoggedIn && canSharePublicly;
 
@@ -650,7 +685,9 @@ export function WorkReadingClient({
       </span>
     );
 
-  const kickerText = view.work.motifTag ? `破晓·${view.work.motifTag}` : "破晓";
+  const motifTag = view.work.motifTag.trim();
+  const kickerText =
+    motifTag.length > 0 && motifTag !== view.work.title ? `破晓·${motifTag}` : "破晓";
   const hasSidenotes = view.reading.sidenotes.length > 0;
   const useAncientSidenotesGrid =
     !effectiveStandardPaper && (effectivePreset === "ancient_sidenotes" || hasSidenotes);
@@ -712,11 +749,19 @@ export function WorkReadingClient({
         hideBack
         items={[
           ...(view.backlinks.volume
-            ? [{ label: view.backlinks.volume.title, href: view.backlinks.volume.href }]
+            ? [
+                {
+                  label: view.backlinks.volume.title,
+                  href: view.backlinks.volume.href,
+                },
+              ]
             : []),
           ...(view.currentChapter && chapterSlugParam
             ? [
-                { label: view.work.title, href: "/works/" + encodeURIComponent(view.work.slug) },
+                {
+                  label: view.work.title,
+                  href: "/works/" + encodeURIComponent(view.work.slug),
+                },
                 { label: view.currentChapter.title },
               ]
             : [{ label: view.work.title }]),
@@ -937,6 +982,7 @@ export function WorkReadingClient({
 
       {/* Four-Way Silent Intertextual Backlinks + Adjacent Volume Navigation & `✜ 随机串门` */}
       <WorkBacklinksBar
+        key={viewerKey}
         workSlug={view.work.slug}
         backlinks={view.backlinks}
         adjacentNavigation={view.adjacentNavigation}
@@ -1121,7 +1167,7 @@ export function WorkReadingClient({
                     rows={3}
                     maxLength={4000}
                     placeholder={p6Salon.quoteToNotesCommentPlaceholder}
-                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.8] text-[var(--ink-primary)] focus:border-[var(--zone-salon-accent)] focus:outline-none max-sm:text-[16px]"
+                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.8] text-[var(--ink-primary)] focus:border-[var(--zone-salon-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] max-sm:text-[16px]"
                   />
                 </label>
 

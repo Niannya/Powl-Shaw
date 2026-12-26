@@ -63,9 +63,15 @@ interface RawParagraph {
   readonly math: boolean;
 }
 
-function decodeEntry(bytes: Uint8Array | undefined): string | null {
+function decodeEntry(zip: Record<string, Uint8Array>, path: string): string | null {
+  const bytes = zip[path];
   if (!bytes) return null;
-  return new TextDecoder("utf-8").decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new ConversionError("unsupported_type", `DOCX 中的 ${path} 不是有效的 UTF-8`);
+  }
 }
 
 function unzipDocx(buffer: Uint8Array): Record<string, Uint8Array> {
@@ -267,7 +273,7 @@ function extractInlineImages(html: string, sourceId: string): DocxInlineImage[] 
 }
 
 function collectFootnotes(zip: Record<string, Uint8Array>): string[] {
-  const xml = decodeEntry(zip["word/footnotes.xml"]);
+  const xml = decodeEntry(zip, "word/footnotes.xml");
   if (xml === null) return [];
   const parsed = parseOrderedXml(xml);
   const notes: string[] = [];
@@ -289,7 +295,7 @@ function collectFootnotes(zip: Record<string, Uint8Array>): string[] {
 }
 
 function coreMetadataFindings(zip: Record<string, Uint8Array>, sourceId: string): PiiFinding[] {
-  const xml = decodeEntry(zip["docProps/core.xml"]);
+  const xml = decodeEntry(zip, "docProps/core.xml");
   if (xml === null) return [];
   const parsed = parseOrderedXml(xml);
   const findings: PiiFinding[] = [];
@@ -354,7 +360,7 @@ export async function convertDocx(
   options: DocxOptions,
 ): Promise<ConvertedDocument> {
   const zip = unzipDocx(buffer);
-  const documentXml = decodeEntry(zip["word/document.xml"]);
+  const documentXml = decodeEntry(zip, "word/document.xml");
   if (documentXml === null) {
     throw new ConversionError("unsupported_type", "DOCX 缺少 word/document.xml");
   }

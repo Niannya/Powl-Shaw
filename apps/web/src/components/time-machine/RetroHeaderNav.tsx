@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useClientPathname } from "@/lib/ui/client-pathname";
@@ -21,17 +21,22 @@ export function RetroHeaderNav({
   const pathname = useClientPathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<"main" | "special" | null>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+  const openMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenMenu(null);
-        setMobileOpen(false);
+      if (event.key !== "Escape" || (!openMenu && !mobileOpen)) return;
+      const trigger = openMenu ? openMenuTriggerRef.current : mobileTriggerRef.current;
+      if (trigger?.parentElement?.contains(document.activeElement)) {
+        trigger.focus();
       }
+      if (openMenu) setOpenMenu(null);
+      else setMobileOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [mobileOpen, openMenu]);
 
   const closeAll = () => {
     setOpenMenu(null);
@@ -60,10 +65,14 @@ export function RetroHeaderNav({
       <nav aria-label={navCopy.ariaLabel} className="wp-nav-bar">
         <div className="wp-container wp-nav-inner">
           <button
+            ref={mobileTriggerRef}
             type="button"
             aria-expanded={mobileOpen}
             aria-controls="wp-primary-nav-list"
-            onClick={() => setMobileOpen((prev) => !prev)}
+            onClick={() => {
+              setOpenMenu(null);
+              setMobileOpen((prev) => !prev);
+            }}
             className="wp-mobile-menu-btn"
           >
             <span aria-hidden="true">{mobileOpen ? "✕" : "☰"}</span>
@@ -93,6 +102,7 @@ export function RetroHeaderNav({
                 onMouseLeave={() => setOpenMenu(null)}
               >
                 <button
+                  ref={openMenu === "main" ? openMenuTriggerRef : null}
                   type="button"
                   aria-expanded={openMenu === "main"}
                   onClick={() => setOpenMenu((prev) => (prev === "main" ? null : "main"))}
@@ -123,6 +133,7 @@ export function RetroHeaderNav({
                 onMouseLeave={() => setOpenMenu(null)}
               >
                 <button
+                  ref={openMenu === "special" ? openMenuTriggerRef : null}
                   type="button"
                   aria-expanded={openMenu === "special"}
                   onClick={() => setOpenMenu((prev) => (prev === "special" ? null : "special"))}

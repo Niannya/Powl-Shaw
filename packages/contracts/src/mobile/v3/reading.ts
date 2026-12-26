@@ -23,18 +23,30 @@ const summary = book.extend({
   enrolled: z.boolean(),
   contentRevision: revision,
   chapterCount: count,
+  coverMediaRef: ref.nullish(),
+  coverUrl: z.string().nullish(),
+  description: z.string().optional(),
+  editionNo: z.string().optional(),
+  enrolledCount: count.optional(),
+  bubbleCount: count.optional(),
+  essayCount: count.optional(),
 });
 const chapter = z.strictObject({ chapterIndex, title: z.string(), bubbleCount: count });
 export const readingLobbyInput = page.extend({ status: liveReadingStatusSchema.optional() });
 export const readingLobbyOutput = paged(summary);
-export const readingOverviewInput = pageOfBook;
+export const readingOverviewInput = pageOfBook.extend({
+  includeProgress: z.literal("1").optional(),
+});
 export const readingOverviewOutput = summary
   .extend({
     description: z.string(),
     softDeleted: z.boolean(),
+    viewerProgress: z
+      .lazy(() => z.strictObject({ ...progress, revision, readingSeconds: count }))
+      .optional(),
     chapters: paged(chapter),
   })
-  .refine((b) => !b.softDeleted || b.enrolled);
+  .refine((b) => b.enrolled || (!b.softDeleted && b.viewerProgress === undefined));
 export const readingEnrollInput = write.extend(book.shape);
 export const readingEnrollOutput = book.extend({ bookRef: ref, enrolled: z.literal(true) });
 export const readingMatrixInput = pageOfBook;
@@ -45,6 +57,9 @@ export const readingMatrixOutput = paged(
     chapterIndex,
     completed: z.boolean(),
     readingSeconds: count,
+    avatarUrl: z.string().nullish(),
+    completedChapterIndices: z.array(chapterIndex).optional(),
+    totalMinutes: count.optional(),
   }),
 );
 
@@ -56,16 +71,28 @@ export const readingBookInput = z.discriminatedUnion("kind", [
 ]);
 export const readingBookOutput = z.discriminatedUnion("kind", [
   paged(summary).extend({ kind: z.literal("shelf") }),
-  paged(chapter).extend({ kind: z.literal("manifest"), bookRef: ref, contentRevision: revision }),
+  paged(chapter).extend({
+    kind: z.literal("manifest"),
+    bookRef: ref,
+    contentRevision: revision,
+    coverMediaRef: ref.nullish(),
+  }),
   chapter.extend({
     kind: z.literal("chapter"),
     bookRef: ref,
     contentRevision: revision,
+    coverMediaRef: ref.nullish(),
     sanitizedHtml: z.string(),
     mediaRefs: z.array(ref),
   }),
 ]);
-export const readingMediaInput = book.extend({ mediaRef: ref });
+export const readingMediaInput = book
+  .extend({
+    mediaRef: ref,
+    kind: z.enum(["cover", "thumbnail"]).optional(),
+    width: z.enum(["240", "480"]).optional(),
+  })
+  .refine((input) => (input.kind === "thumbnail") === (input.width !== undefined));
 // Binary success travels directly in the private no-store response body.
 export const readingMediaOutput = z.instanceof(Uint8Array);
 
@@ -116,6 +143,11 @@ export const readingBubblesOutput = paged(
     createdAt: timestamp,
     cleverCount: count,
     agreeCount: count,
+    authorAvatarUrl: z.string().nullish(),
+    isMine: z.boolean().optional(),
+    likeCount: count.optional(),
+    viewerLiked: z.boolean().optional(),
+    rootRef: ref.optional(),
   }),
 );
 export const readingBubbleWithdrawInput = edit.extend({ bubbleRef: ref });
@@ -159,11 +191,20 @@ export const readingEssaySchema = essayHeader
     { path: ["quotedOriginalWordsCount"], message: "Public essay quote limit exceeded" },
   );
 export const readingEssaysInput = pageOfBook;
+const essayProjection = {
+  authorAvatarUrl: z.string().nullish(),
+  authorName: z.string().optional(),
+  body: z.string().optional(),
+  excerpt: z.string().optional(),
+  quoteCountChars: count.optional(),
+};
 export const readingEssaysOutput = paged(
-  essayHeader.extend({ essayRef: ref, updatedAt: timestamp, revision }),
+  essayHeader.extend({ ...essayProjection, essayRef: ref, updatedAt: timestamp, revision }),
 );
 export const readingEssayDetailInput = z.strictObject({ essayRef: ref });
 export const readingEssayDetailOutput = readingEssaySchema.safeExtend({
+  ...essayProjection,
+  bookRef: ref.optional(),
   essayRef: ref,
   updatedAt: timestamp,
   revision,

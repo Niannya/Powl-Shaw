@@ -1555,7 +1555,7 @@ export function WorkStudioEditor({
                 type="button"
                 aria-pressed={viewMode === "zen"}
                 onClick={() => setViewMode("zen")}
-                className={`min-h-[36px] cursor-pointer border-0 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] ${
+                className={`ps-tap-44 min-h-[36px] cursor-pointer border-0 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] ${
                   viewMode === "zen"
                     ? "bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
                     : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
@@ -1567,7 +1567,7 @@ export function WorkStudioEditor({
                 type="button"
                 aria-pressed={viewMode === "split"}
                 onClick={() => setViewMode("split")}
-                className={`min-h-[36px] cursor-pointer border-0 border-l border-l-[var(--border-hair)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] ${
+                className={`ps-tap-44 min-h-[36px] cursor-pointer border-0 border-l border-l-[var(--border-hair)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] ${
                   viewMode === "split"
                     ? "bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
                     : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
@@ -1722,7 +1722,7 @@ export function WorkStudioEditor({
                 type="button"
                 disabled={!isOwner}
                 onClick={addLocalChapter}
-                className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] hover:underline"
+                className="ps-tap-44 inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] hover:underline"
               >
                 {studioCopy.addChapterAction}
               </button>
@@ -1733,7 +1733,7 @@ export function WorkStudioEditor({
                 return (
                   <div
                     key={ch.id}
-                    className={`flex items-center justify-between gap-1 border px-2 py-1.5 ${
+                    className={`flex items-center justify-between gap-1 border px-2 py-1.5 pointer-coarse:flex-wrap ${
                       active
                         ? "border-[var(--ink-primary)] bg-[var(--bg-whisper)]"
                         : "border-[var(--border-hair)]"
@@ -1742,7 +1742,7 @@ export function WorkStudioEditor({
                     <button
                       type="button"
                       onClick={() => switchChapter(ch.id)}
-                      className="min-h-[36px] min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent text-left font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
+                      className="ps-tap-44 min-h-[36px] min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent text-left font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] pointer-coarse:basis-full"
                     >
                       <span className="mr-1 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                         {String(idx + 1).padStart(2, "0")}
@@ -1752,13 +1752,13 @@ export function WorkStudioEditor({
                         <span className="ml-1 text-[12px] text-[var(--ink-muted)]">（草稿）</span>
                       ) : null}
                     </button>
-                    <div className="flex shrink-0 items-center">
+                    <div className="flex shrink-0 items-center pointer-coarse:ml-auto">
                       <button
                         type="button"
                         aria-label="上移章节"
                         disabled={idx === 0}
                         onClick={() => moveChapter(idx, -1)}
-                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-30"
+                        className="ps-tap-44 inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-30"
                       >
                         <Icon name="arrow-up" size={12} />
                       </button>
@@ -1767,7 +1767,7 @@ export function WorkStudioEditor({
                         aria-label="下移章节"
                         disabled={idx === chapters.length - 1}
                         onClick={() => moveChapter(idx, 1)}
-                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-30"
+                        className="ps-tap-44 inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-30"
                       >
                         <Icon name="arrow-down" size={12} />
                       </button>
@@ -1780,7 +1780,7 @@ export function WorkStudioEditor({
                               deleteLocalChapter(ch.id);
                             }
                           }}
-                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)]"
+                          className="ps-tap-44 inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)]"
                         >
                           <Icon name="trash-2" size={12} />
                         </button>
@@ -1829,7 +1829,7 @@ export function WorkStudioEditor({
                 }}
                 placeholder={studioCopy.titlePlaceholder}
                 aria-label={studioCopy.titlePlaceholder}
-                className="w-full border-0 bg-transparent font-[family-name:var(--font-display-serif)] text-[clamp(1.5rem,2.6vw,2rem)] font-normal tracking-[0.02em] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="w-full border-0 bg-transparent font-[family-name:var(--font-display-serif)] text-[clamp(1.5rem,2.6vw,2rem)] font-normal tracking-[0.02em] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)]"
               />
 
               <input
@@ -1842,7 +1842,7 @@ export function WorkStudioEditor({
                 }}
                 placeholder={studioCopy.subtitlePlaceholder}
                 aria-label={studioCopy.subtitlePlaceholder}
-                className="w-full border-0 bg-transparent font-[family-name:var(--font-marginalia)] text-[0.95rem] max-sm:text-[16px] text-[var(--ink-secondary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="w-full border-0 bg-transparent font-[family-name:var(--font-marginalia)] text-[0.95rem] max-sm:text-[16px] text-[var(--ink-secondary)] placeholder:text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)]"
               />
 
               {/* V6 Optional `motif_tag` (<= 16 chars) + Structure / Visibility Quick Row */}
@@ -1869,7 +1869,7 @@ export function WorkStudioEditor({
                       setMotifTag(e.target.value);
                     }}
                     placeholder={editorCopy.motifTagPlaceholder}
-                    className="min-h-[40px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1 font-[family-name:var(--font-marginalia)] text-[0.92rem] max-sm:text-[16px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] focus:outline-none"
+                    className="min-h-[40px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1 font-[family-name:var(--font-marginalia)] text-[0.92rem] max-sm:text-[16px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)]"
                   />
                 </div>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { PublicBulletinArchiveItem } from "@/server/queries/home";
 import { EmptyState, IndexTab, RouteHeadingFocus } from "@/components/primitives";
@@ -46,7 +46,11 @@ function groupByShanghaiYear(
 export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClientProps>) {
   const copy = useExtraCopy("bulletins");
   const [activeTab, setActiveTab] = useState<BulletinFilterTab>("all");
-  const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null);
+  const copyRequest = useRef(0);
+  const [copyResult, setCopyResult] = useState<{ anchorId: string; manualUrl?: string } | null>(
+    null,
+  );
+  const copiedAnchor = copyResult?.manualUrl ? null : copyResult?.anchorId;
 
   const noticeItems = useMemo(() => items.filter((item) => !item.isChangelog), [items]);
   const changelogItems = useMemo(() => items.filter((item) => item.isChangelog), [items]);
@@ -59,17 +63,38 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
 
   const handleCopyAnchor = async (anchorId: string) => {
     if (typeof window === "undefined") return;
+    const request = ++copyRequest.current;
     const url = `${window.location.origin}/bulletins#${anchorId}`;
     try {
       await navigator.clipboard.writeText(url);
-      setCopiedAnchor(anchorId);
+      if (request !== copyRequest.current) return;
+      const result = { anchorId };
+      setCopyResult(result);
       window.setTimeout(() => {
-        setCopiedAnchor((prev) => (prev === anchorId ? null : prev));
+        setCopyResult((prev) => (prev === result ? null : prev));
       }, 1800);
     } catch {
+      if (request !== copyRequest.current) return;
+      setCopyResult({ anchorId, manualUrl: url });
       window.history.replaceState(null, "", `#${anchorId}`);
     }
   };
+
+  const renderCopyFallback = (anchorId: string) => (
+    <div role="status" aria-live="polite">
+      {copyResult?.anchorId === anchorId && copyResult.manualUrl ? (
+        <label className="flex flex-col gap-1 px-4 py-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] sm:px-5">
+          {copy.copyLinkFallback}
+          <input
+            readOnly
+            value={copyResult.manualUrl}
+            onFocus={(event) => event.currentTarget.select()}
+            className="min-h-[32px] w-full min-w-0 select-all border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2 font-[family-name:var(--font-mono)] text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+          />
+        </label>
+      ) : null}
+    </div>
+  );
 
   const renderElevatedCard = (item: PublicBulletinArchiveItem) => {
     const dateLabel = formatShanghaiDate(item.publishedAt);
@@ -119,6 +144,7 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
           </div>
         </div>
 
+        {renderCopyFallback(item.anchorId)}
         {item.detailHtml ? (
           <BulletinDetailRenderer
             detailHtml={item.detailHtml}
@@ -134,6 +160,8 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
 
   const showNoticesSection = activeTab === "all" || activeTab === "notice";
   const showChangelogSection = activeTab === "all" || activeTab === "changelog";
+  const compactNotices =
+    activeTab === "all" && noticeItems.length === 0 && changelogItems.length > 0;
 
   return (
     <div className="mx-auto w-full max-w-[47.5rem] pb-8">
@@ -162,9 +190,9 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
           {copy.lead}
         </p>
 
-        {/* Always-Visible Concise Category Tabs */}
-        <div role="tablist" aria-label={copy.title} className="mt-5 flex flex-wrap gap-1.5">
+        <div role="group" aria-label={copy.title} className="mt-5 flex flex-wrap gap-1.5">
           <IndexTab
+            mode="filter"
             active={activeTab === "all"}
             count={items.length}
             onClick={() => setActiveTab("all")}
@@ -172,6 +200,7 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
             {copy.tabAll}
           </IndexTab>
           <IndexTab
+            mode="filter"
             active={activeTab === "notice"}
             count={noticeItems.length}
             onClick={() => setActiveTab("notice")}
@@ -179,6 +208,7 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
             {copy.tabNotice}
           </IndexTab>
           <IndexTab
+            mode="filter"
             active={activeTab === "changelog"}
             count={changelogItems.length}
             onClick={() => setActiveTab("changelog")}
@@ -188,11 +218,16 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
         </div>
       </header>
 
-      <div className="mt-7 space-y-12">
+      <div className={compactNotices ? "mt-5 space-y-5" : "mt-7 space-y-12"}>
         {/* Section 1: Dedicated Affairs / General Notices Region (Always Visible in All & Notice Views) */}
         {showNoticesSection ? (
-          <section aria-labelledby="bulletins-notices-heading" className="space-y-4">
-            <div className="border-t-2 border-[var(--ink-primary)] pt-3">
+          <section
+            aria-labelledby="bulletins-notices-heading"
+            className={compactNotices ? undefined : "space-y-4"}
+          >
+            <div
+              className={compactNotices ? "sr-only" : "border-t-2 border-[var(--ink-primary)] pt-3"}
+            >
               <h2
                 id="bulletins-notices-heading"
                 className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
@@ -201,7 +236,11 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
               </h2>
             </div>
 
-            {noticeItems.length === 0 ? (
+            {compactNotices ? (
+              <p className="m-0 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-muted)]">
+                {copy.emptyNotices}
+              </p>
+            ) : noticeItems.length === 0 ? (
               <div className="ps-bulletin-card px-4 py-5 sm:px-5">
                 <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.92rem] text-[var(--ink-muted)]">
                   {copy.emptyNotices}
@@ -267,6 +306,7 @@ export function BulletinsArchiveClient({ items }: Readonly<BulletinsArchiveClien
                                   </div>
                                 </div>
 
+                                {renderCopyFallback(item.anchorId)}
                                 {item.detailHtml ? (
                                   <div className="border-t border-[var(--row-rule-l3)]">
                                     <BulletinDetailRenderer

@@ -76,18 +76,25 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
   const searchCopy = catalog.pages.search;
 
   const targetSlugs = querySlugs.length > 0 ? querySlugs : basket.slugs;
-  const slugsKey = targetSlugs.join(",");
+  const slugsKey = targetSlugs.filter(Boolean).join(",");
 
-  const [bundleState, setBundleState] = useState<{
-    readonly key: string;
-    readonly data: AnthologyBundleDto | null;
-    readonly error: string | null;
-  }>({ key: "", data: null, error: null });
+  const [attempt, setAttempt] = useState(0);
+  // A retry or a return to a previous selection starts with no settled result.
+  const request = useMemo(() => ({ slugsKey, attempt }), [slugsKey, attempt]);
+  const [bundleState, setBundleState] = useState<
+    | {
+        readonly request: typeof request;
+        readonly state: "loaded";
+        readonly data: AnthologyBundleDto;
+      }
+    | { readonly request: typeof request; readonly state: "failed" }
+    | null
+  >(null);
 
   const [pagedMode, setPagedMode] = useState<"paged" | "raw">("paged");
   const [pagedResult, setPagedResult] = useState<
-    | { readonly key: string; readonly state: "ready"; readonly pageCount: number }
-    | { readonly key: string; readonly state: "fallback" }
+    | { readonly request: typeof request; readonly state: "ready"; readonly pageCount: number }
+    | { readonly request: typeof request; readonly state: "fallback" }
     | null
   >(null);
   const [actionNotice, setActionNotice] = useState<{
@@ -103,30 +110,23 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
   const pagedMountRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const list = slugsKey ? slugsKey.split(",").filter(Boolean) : [];
-    if (list.length === 0) return;
+    if (!request.slugsKey) return;
     let active = true;
-    void fetchAnthologyBundleAction(list)
+    void fetchAnthologyBundleAction(request.slugsKey.split(","))
       .then((res) => {
-        if (active) setBundleState({ key: slugsKey, data: res, error: null });
+        if (active) setBundleState({ request, state: "loaded", data: res });
       })
       .catch(() => {
-        if (active) {
-          setBundleState({
-            key: slugsKey,
-            data: null,
-            error: catalog.errors.serviceUnavailableTitle,
-          });
-        }
+        if (active) setBundleState({ request, state: "failed" });
       });
     return () => {
       active = false;
     };
-  }, [catalog.errors.serviceUnavailableTitle, slugsKey]);
+  }, [request]);
 
-  const loading = slugsKey.length > 0 && bundleState.key !== slugsKey;
-  const bundle = slugsKey.length > 0 && bundleState.key === slugsKey ? bundleState.data : null;
-  const error = slugsKey.length > 0 && bundleState.key === slugsKey ? bundleState.error : null;
+  const result = bundleState?.request === request ? bundleState : null;
+  const loading = slugsKey.length > 0 && !result;
+  const bundle = result?.state === "loaded" ? result.data : null;
   const isOverPagedBudget = Boolean(bundle && bundle.estimatedA5Pages > 120);
 
   const pagedStatus = useMemo<
@@ -141,13 +141,13 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
     if (isOverPagedBudget) {
       return { state: "fallback" };
     }
-    if (pagedResult && pagedResult.key === slugsKey) {
+    if (pagedResult?.request === request) {
       return pagedResult.state === "ready"
         ? { state: "ready", pageCount: pagedResult.pageCount }
         : { state: "fallback" };
     }
     return { state: "running" };
-  }, [bundle, isOverPagedBudget, pagedMode, pagedResult, slugsKey]);
+  }, [bundle, isOverPagedBudget, pagedMode, pagedResult, request]);
 
   // Run Paged.js A5 Previewer when `pagedMode === "paged"` and bundle fits within interactive budget (`<= 120` est. A5 pages)
   useEffect(() => {
@@ -167,7 +167,9 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
 
     let cancelled = false;
     let activePreviewer: { polisher?: { destroy?: () => void } } | null = null;
-    mountEl.replaceChildren();
+    // A cancelled Previewer can still append pages. Give each run its own subtree.
+    const previewRoot = document.createElement("div");
+    mountEl.replaceChildren(previewRoot);
 
     void (async () => {
       try {
@@ -176,7 +178,7 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
         if (cancelled) return;
         const PreviewerCtor = pagedMod.Previewer;
         if (!PreviewerCtor) {
-          setPagedResult({ key: slugsKey, state: "fallback" });
+          setPagedResult({ request, state: "fallback" });
           return;
         }
         const clone = sourceEl.cloneNode(true) as HTMLElement;
@@ -207,7 +209,11 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
             return instances;
           };
         }
-        const flow = await previewer.preview(fragment, [{ [sheetKey]: PAGEDJS_A5_CSS }], mountEl);
+        const flow = await previewer.preview(
+          fragment,
+          [{ [sheetKey]: PAGEDJS_A5_CSS }],
+          previewRoot,
+        );
         if (cancelled) {
           previewer.polisher?.destroy?.();
           return;
@@ -215,29 +221,30 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
         const renderedPages =
           typeof flow?.total === "number" && flow.total > 0
             ? flow.total
-            : mountEl.querySelectorAll(".pagedjs_page").length;
+            : previewRoot.querySelectorAll(".pagedjs_page").length;
         if (renderedPages > 0) {
-          setPagedResult({ key: slugsKey, state: "ready", pageCount: renderedPages });
+          setPagedResult({ request, state: "ready", pageCount: renderedPages });
         } else {
-          setPagedResult({ key: slugsKey, state: "fallback" });
+          setPagedResult({ request, state: "fallback" });
         }
       } catch {
         if (!cancelled) {
-          mountEl.replaceChildren();
-          setPagedResult({ key: slugsKey, state: "fallback" });
+          previewRoot.remove();
+          setPagedResult({ request, state: "fallback" });
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      previewRoot.remove();
       try {
         activePreviewer?.polisher?.destroy?.();
       } catch {
         // Ignore cleanup when polisher did not finish setup
       }
     };
-  }, [bundle, isOverPagedBudget, pagedMode, slugsKey]);
+  }, [bundle, isOverPagedBudget, pagedMode, request]);
 
   const previewPageCount = useMemo(() => {
     if (pagedStatus.state === "ready") return pagedStatus.pageCount;
@@ -291,12 +298,11 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
 
   const pageLabel = (n: number | null) => (n === null ? p6.binderySaddleBlankPage : String(n));
   const showingPagedSheets = pagedMode === "paged" && pagedStatus.state === "ready";
-  const mountingPagedSheets =
-    pagedMode === "paged" && (pagedStatus.state === "running" || pagedStatus.state === "ready");
+  const paginating = pagedStatus.state === "running";
   const displaySheets = imposedSheets.length > 0 ? imposedSheets : plannedSheets.slice(0, 8);
 
   return (
-    <div className="ps-bindery-root min-h-dvh overflow-x-clip bg-[var(--bg-page)] px-4 py-6 text-[var(--ink-primary)] sm:px-8">
+    <main className="ps-bindery-root min-h-dvh overflow-x-clip bg-[var(--bg-page)] px-4 py-6 text-[var(--ink-primary)] sm:px-8">
       <BreadcrumbBar
         className="ps-bindery-controls mx-auto max-w-[780px]"
         items={[{ label: searchCopy.title, href: "/search" }, { label: p3.binderyPrintTitle }]}
@@ -316,7 +322,10 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
             <>
               <PaperButton
                 variant="secondary"
-                onClick={() => setPagedMode((prev) => (prev === "paged" ? "raw" : "paged"))}
+                onClick={() => {
+                  setPagedResult(null);
+                  setPagedMode((prev) => (prev === "paged" ? "raw" : "paged"));
+                }}
               >
                 <span>
                   {pagedMode === "paged" ? p6.binderyA5ToggleRaw : p6.binderyA5TogglePaged}
@@ -339,7 +348,7 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
 
           <ArictiaButton
             tone="zone"
-            disabled={!bundle || bundle.works.length === 0}
+            disabled={!bundle || bundle.works.length === 0 || paginating}
             onClick={() => window.print()}
           >
             <Icon name="printer" size={14} />
@@ -350,8 +359,7 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
 
       {/* Status & Paged.js feedback strip */}
       <div className="ps-bindery-controls mx-auto mb-5 flex max-w-[780px] flex-col gap-2.5">
-        {error ? <StatusNotice variant="error">{error}</StatusNotice> : null}
-        {actionNotice ? (
+        {bundle && actionNotice ? (
           <StatusNotice variant={actionNotice.variant}>{actionNotice.text}</StatusNotice>
         ) : null}
         {bundle && bundle.skippedSlugs.length > 0 ? (
@@ -381,18 +389,31 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
         <p className="mx-auto max-w-[148mm] py-10 text-center font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-muted)]">
           {catalog.chrome.status.loadingDelayed}
         </p>
+      ) : result?.state === "failed" ? (
+        <div className="ps-bindery-controls mx-auto flex max-w-[148mm] flex-wrap items-center gap-3">
+          <StatusNotice variant="error">{catalog.errors.serviceUnavailableTitle}</StatusNotice>
+          <PaperButton type="button" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
+            {catalog.errors.retryAction}
+          </PaperButton>
+        </div>
       ) : !bundle || bundle.works.length === 0 ? (
         <div className="mx-auto max-w-[148mm]">
           <EmptyState message={catalog.empty.binderyNoEligible} />
         </div>
       ) : (
         <>
-          {/* Paged.js A5 Sheet Preview Mount (must remain layout-visible while Paged.js measures height) */}
+          {/* Keep measurement out of the manuscript flow without hiding it from layout. */}
           <div
             ref={pagedMountRef}
             data-component="bindery-pagedjs-mount"
+            inert={!showingPagedSheets}
+            aria-hidden={!showingPagedSheets}
             className={`ps-pagedjs-mount mx-auto w-full max-w-full overflow-x-auto ${
-              mountingPagedSheets ? "block" : "hidden"
+              showingPagedSheets
+                ? "block"
+                : paginating
+                  ? "invisible fixed inset-0 block print:hidden"
+                  : "hidden"
             }`}
           />
 
@@ -509,6 +530,6 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
           ) : null}
         </div>
       </PaperDialog>
-    </div>
+    </main>
   );
 }

@@ -10,6 +10,7 @@ import {
   seedEvent,
   seedTrack,
   seedSubmission,
+  seedReview,
   seedChapter,
   seedReadingBook,
   seedSalonPost,
@@ -149,6 +150,34 @@ const withdraw = (identity: string) => ({
   bookIdentity: identity,
   policyMask: 0,
 });
+it("reuses a committed share for a retry without overwriting changed or withdrawn metadata", async () => {
+  const input = { ...book("retry"), policyMask: 19, progress: 0.375, reuseMatching: true };
+  const first = await ok("POST circle/shares", input);
+  expect(await ok("POST circle/shares", { ...input, operationId: "second-attempt" })).toEqual(
+    first,
+  );
+  await call(
+    "POST circle/shares",
+    { ...input, operationId: "changed-progress", progress: 0.75 },
+    "alice",
+    409,
+  );
+  if (first.kind !== "book") throw new Error("book");
+  await ok("POST circle/excerpts", {
+    shareId: first.shareId,
+    operationId: "retry-excerpt",
+    quoteText: "文",
+    noteText: "",
+    visibility: "public",
+    expectedRevision: 0,
+  });
+  expect((await ok("GET circle/feed", {}, "bob")).items[0]).toMatchObject({
+    excerpt: { book: { progress: 0.375 } },
+  });
+  await ok("POST circle/shares", withdraw("retry"));
+  await call("POST circle/shares", { ...input, operationId: "stale-retry" }, "alice", 409);
+});
+
 it("checks policy, ownership, revisions and live list contents on both reads and retries", async () => {
   const save = "POST circle/shares";
   for (const policyMask of [-1, 128, 1])
@@ -178,6 +207,29 @@ it("checks policy, ownership, revisions and live list contents on both reads and
   const refs = [{ kind: "list", entityRef: card.listId }];
   expect(await ok("POST circle/validate", { refs }, "bob")).toEqual({ valid: refs });
   expect((await ok("GET circle/feed", {}, "bob")).items[0]).toMatchObject({ list: card });
+  const listTarget = { entityKind: "list", excerptRef: card.listId };
+  const like = { ...listTarget, operationId: "list-like", desiredState: true };
+  expect(await ok("POST circle/excerpts/react", like, "bob")).toEqual({ active: true, count: 1 });
+  expect(await ok("POST circle/excerpts/react", like, "bob")).toEqual({ active: true, count: 1 });
+  await ok(
+    "POST circle/excerpts/reply",
+    { ...listTarget, operationId: "list-reply", body: "好书" },
+    "bob",
+  );
+  expect((await ok("GET circle/feed", {}, "bob")).items[0]).toMatchObject({
+    likeCount: 1,
+    viewerLiked: true,
+    replyCount: 1,
+    replies: [{ body: "好书" }],
+  });
+  expect((await ok("GET circle/feed")).items[0]).toMatchObject({ viewerLiked: false });
+  expect(
+    await ok(
+      "POST circle/excerpts/react",
+      { ...like, operationId: "list-unlike", desiredState: false },
+      "bob",
+    ),
+  ).toEqual({ active: false, count: 0 });
   expect((await ok("GET circle/shares", { kind: "book" })).items).toHaveLength(2);
   await ok(save, withdraw("sensitive"));
   for (const result of [
@@ -195,6 +247,7 @@ it("checks policy, ownership, revisions and live list contents on both reads and
   });
   await ok(save, withdraw("other"));
   expect((await ok("GET circle/feed", {}, "bob")).items).toEqual([]);
+  await call("POST circle/excerpts/react", { ...like, operationId: "gone" }, "bob", 404);
   expect((await ok("GET circle/shares")).items).toEqual([]);
   expect(await ok("POST circle/validate", { refs })).toEqual({ valid: [] });
   await call(save, list, "alice", 404);
@@ -329,6 +382,12 @@ it("deduplicates excerpts, replies and desired-state reactions, including stale 
     ok("POST circle/excerpts/react", { operationId, desiredState, excerptRef }, "bob");
   expect(await like("on", true)).toEqual({ active: true, count: 1 });
   expect(await like("again", true)).toEqual({ active: true, count: 1 });
+  expect((await ok("GET circle/feed", { kind: "excerpt" }, "bob")).items[0]).toMatchObject({
+    likeCount: 1,
+    viewerLiked: true,
+    replyCount: 1,
+    replies: [{ body: "回应" }],
+  });
   expect(await like("off", false)).toEqual({ active: false, count: 0 });
   await like("on", true);
   expect((await db.execute("SELECT * FROM local_excerpt_reactions")).rows).toHaveLength(0);
@@ -362,10 +421,23 @@ it("checks live D94 membership and takedowns on bubble feed and validation", asy
   await db.execute(
     "INSERT INTO margin_bubbles(id,target_type,target_id,user_id,display_name,quote_exact,note_text,visibility,created_at,updated_at) VALUES('m','book_chapter','ch','alice','Alice','q','note','co_reading_shared','now','now')",
   );
+  await db.execute(
+    "INSERT INTO margin_bubble_reactions(id,bubble_id,user_id,display_name,kind,created_at) VALUES('r','m','alice','Alice','agree','2026-01-01T00:00:00Z')",
+  );
+  await db.execute(
+    "INSERT INTO margin_bubble_replies(id,bubble_id,user_id,display_name,content_text,created_at) VALUES('q','m','alice','Alice','hello','2026-01-01T00:00:00Z')",
+  );
   const refs = [{ kind: "bubble", entityRef: "m" }];
   expect((await ok("GET circle/feed", {}, "bob")).items).toEqual([]);
   await db.execute("UPDATE reading_books SET deleted_at='now'");
-  expect((await ok("GET circle/feed")).items[0]).toMatchObject({ bookSlug: "novel", note: "note" });
+  expect((await ok("GET circle/feed")).items[0]).toMatchObject({
+    bookSlug: "novel",
+    note: "note",
+    likeCount: 1,
+    viewerLiked: true,
+    replyCount: 1,
+    replies: [{ body: "hello" }],
+  });
   expect(await ok("POST circle/validate", { refs })).toEqual({ valid: refs });
   await db.execute("UPDATE reading_books SET status='taken_down'");
   expect((await ok("GET circle/feed")).items).toEqual([]);
@@ -425,6 +497,27 @@ it("supports guest browsing, member-only posts, folios and atomic outbox note an
     visibility: "members_only",
   });
   const postRef = receipt.id;
+  const react = {
+    operationId: "salon-like",
+    entityKind: "salon",
+    excerptRef: postRef,
+    desiredState: true,
+  };
+  expect(await ok("POST circle/excerpts/react", react, "bob")).toEqual({ active: true, count: 1 });
+  expect(await ok("GET powlshaw/salon/detail", { postRef }, "bob")).toMatchObject({
+    viewerLiked: true,
+    likeCount: 1,
+  });
+  expect(await ok("GET powlshaw/salon/detail", { postRef }, "")).toMatchObject({
+    viewerLiked: false,
+    likeCount: 1,
+  });
+  await call(
+    "POST circle/excerpts/react",
+    { ...react, operationId: "missing", excerptRef: "missing" },
+    "bob",
+    404,
+  );
   const reply = { operationId: "salon-reply", postRef, bodyMarkdown: "好文章" };
   const posted = await ok("POST powlshaw/salon/reply", reply, "bob");
   expect(await ok("POST powlshaw/salon/reply", reply, "bob")).toEqual(posted);
@@ -473,7 +566,20 @@ it("keeps the library public-only for all viewers, including requested chapters"
     { eventSlug: "event", query: "署名" },
     "",
   );
-  expect(listed.items).toMatchObject([{ slug: "published", penNames: ["署名"] }]);
+  expect(listed.items).toMatchObject([
+    {
+      slug: "published",
+      penNames: ["署名"],
+      penName: "署名",
+      editionSlug: "event",
+      ordinal: "01",
+      trackLabel: expect.any(String),
+      wordCount: expect.any(Number),
+    },
+  ]);
+  expect(listed.editions).toMatchObject([
+    { id: eventId, slug: "event", workCount: 1, kind: expect.stringMatching(/^(contest|event)$/) },
+  ]);
   expect((await ok("GET powlshaw/library/catalog")).items).toEqual(listed.items);
   const body = await ok("GET powlshaw/library/work", { slug: "published" }, "");
   expect(body.allowBookshelf).toBe(false);
@@ -493,6 +599,127 @@ it("keeps the library public-only for all viewers, including requested chapters"
     chapterSlug: "first",
     allowBookshelf: false,
   });
+});
+
+it("projects rich Salon links and the selected multi-chapter reading view", async () => {
+  const authorId = await seedAuthor(db, { claimedByUserId: "alice", displayName: "Pen" });
+  const sourceWorkId = await seedWork(db, {
+    slug: "rich-source",
+    title: "Rich source",
+    structureMode: "multi_chapter",
+    contentHtml: "<p>preface</p>",
+    createdAt: "2026-02-03T00:00:00Z",
+  });
+  await seedWorkAuthor(db, { workId: sourceWorkId, authorId });
+  const chapterId = await seedChapter(db, {
+    workId: sourceWorkId,
+    slug: "chapter-two",
+    title: "Chapter two",
+    sortOrder: 2,
+    contentHtml:
+      '<h2>Heading</h2><p>Body <em>emphasis</em></p><blockquote>Quote</blockquote><ul><li>Item</li></ul><span class="ps-block-heimu" data-heimu="true">Manual</span>',
+    wordCount: 12,
+  });
+  await db.execute({
+    sql: "UPDATE work_chapters SET sidenotes_json=? WHERE id=?",
+    args: [
+      JSON.stringify([{ id: "side-1", index: 0, label: "A", contentHtml: "<p>Side body</p>" }]),
+      chapterId,
+    ],
+  });
+  const secondWorkId = await seedWork(db, { slug: "linked-work", title: "Linked work" });
+  await seedWorkAuthor(db, { workId: secondWorkId, authorId });
+  const collectionId = await seedSalonPost(db, {
+    id: "collection-rich",
+    userId: "alice",
+    channel: "threads",
+    createdAt: "2026-02-04T00:00:00Z",
+    bodyMarkdown: "Collection intro",
+    bodyHtml: "<h3>Collection intro</h3><ol><li>One</li></ol>",
+  });
+  await db.execute({
+    sql: `UPDATE salon_posts SET prefix_tag=?, channel='folios', referenced_work_ids_json=?, source_work_id=?, source_ref_json=? WHERE id=?`,
+    args: [
+      "\u4e2a\u4eba\u5408\u96c6",
+      JSON.stringify([sourceWorkId, secondWorkId]),
+      sourceWorkId,
+      JSON.stringify({
+        targetType: "work_chapter",
+        chapterSlug: "chapter-two",
+        quoteText: "Quoted passage",
+      }),
+      collectionId,
+    ],
+  });
+  const rich = (
+    await ok("GET powlshaw/salon/list", { kind: "folio", month: "2026-02" }, "")
+  ).items.find((item) => item.postRef === collectionId);
+  expect(rich).toMatchObject({
+    kind: "folio",
+    folioType: "personal_collection",
+    quoteText: "Quoted passage",
+    sourceWork: { slug: "rich-source", chapterSlug: "chapter-two" },
+    linkedWorks: [{ slug: "rich-source" }, { slug: "linked-work" }],
+    publishedMonth: "2026-02",
+    likeCount: 0,
+    viewerLiked: false,
+  });
+  expect(rich?.sanitizedHtml).toContain("<h3>");
+  expect(
+    (await ok("GET powlshaw/salon/list", { kind: "folio", month: "2026-01" }, "")).items,
+  ).toEqual([]);
+
+  const workView = await ok(
+    "GET powlshaw/library/work",
+    { slug: "rich-source", chapterSlug: "chapter-two" },
+    "",
+  );
+  expect(workView).toMatchObject({
+    chapterSlug: "chapter-two",
+    sanitizedHtml: expect.stringContaining("<h2>Heading</h2>"),
+    toc: [{ slug: "chapter-two", ordinal: 1, isCurrent: true }],
+    currentChapter: { slug: "chapter-two", ordinal: 1 },
+    sidenotes: [{ id: "side-1", label: "A", body: "Side body" }],
+    adjacent: {
+      prev: { slug: "linked-work", title: "Linked work", penName: "Pen" },
+      next: { slug: "linked-work", title: "Linked work", penName: "Pen" },
+    },
+    comments: [],
+    allowBookshelf: false,
+  });
+  expect(workView.sanitizedHtml).toContain("ps-block-heimu");
+
+  const reviewEventId = await seedEvent(db, { slug: "review-event", status: "archived" });
+  const reviewTrackId = await seedTrack(db, { eventId: reviewEventId, slug: "track-a" });
+  const reviewAuthorId = await seedAuthor(db, {
+    claimedByUserId: "alice",
+    displayName: "Reviewer",
+  });
+  const reviewWorkId = await seedWork(db, { slug: "reviewed-work", visibility: "published" });
+  await seedWorkAuthor(db, { workId: reviewWorkId, authorId: reviewAuthorId });
+  const reviewSubmissionId = await seedSubmission(db, {
+    eventId: reviewEventId,
+    trackId: reviewTrackId,
+    workId: reviewWorkId,
+  });
+  await seedReview(db, {
+    eventId: reviewEventId,
+    trackId: reviewTrackId,
+    submissionId: reviewSubmissionId,
+  });
+  const withTrack = await ok("GET powlshaw/library/work", { slug: "reviewed-work" }, "");
+  expect(withTrack.backlinks).toContainEqual(
+    expect.objectContaining({
+      kind: "event",
+      targetSlug: "review-event",
+      trackSlug: "track-a",
+    }),
+  );
+  await db.execute({ sql: "UPDATE event_tracks SET slug='' WHERE id=?", args: [reviewTrackId] });
+  const withoutTrack = await ok("GET powlshaw/library/work", { slug: "reviewed-work" }, "");
+  const reviewLink = withoutTrack.backlinks.find((item) => item.kind === "event");
+  expect(reviewLink).toMatchObject({ kind: "event", targetSlug: "review-event" });
+  expect(reviewLink).not.toHaveProperty("trackSlug");
 });
 
 it("paginates tied inbox timestamps, protects recipients, and never repeats a mark-all on replay", async () => {
@@ -520,6 +747,13 @@ it("paginates tied inbox timestamps, protects recipients, and never repeats a ma
   ]);
   const all = { operationId: "all", all: true };
   expect(await ok("POST inbox/read", all)).toEqual({ unreadCount: 0 });
+  expect(
+    (
+      await db.execute(
+        "SELECT id FROM notifications WHERE recipient_user_id='alice' AND read_at IS NULL",
+      )
+    ).rows,
+  ).toHaveLength(0);
   await notify("new");
   await ok("POST inbox/read", all);
   for (const token of ["alice", "bob"])

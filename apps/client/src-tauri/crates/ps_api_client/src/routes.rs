@@ -1,5 +1,6 @@
 // Snapshot of packages/contracts/src/mobile/v3/registry.ts
 pub const ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/api/app/version", "none"),
     ("POST", "/api/mobile/auth/login", "none"),
     ("POST", "/api/mobile/auth/register", "none"),
     ("POST", "/api/mobile/auth/change-password", "required"),

@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, Error as SqliteError, ErrorCode, OptionalExtension, params};
 use serde::Serialize;
 use std::{
     fs,
@@ -24,6 +24,56 @@ pub struct Library {
     pub personal: Partition,
     pub account: Partition,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeniedBook {
+    pub book_ref: String,
+    pub slug: Option<String>,
+    pub reason: String,
+    pub denied_at: String,
+}
+
+/// A socket can persist a denial without acquiring the foreground library
+/// lock, running migrations, or attempting pending file deletions.
+#[derive(PartialEq, Eq)]
+pub struct DenialWriter {
+    path: PathBuf,
+    scope: String,
+}
+impl DenialWriter {
+    pub fn record_taken_down(&self, reference: &str) -> Result<()> {
+        let db =
+            Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.execute_batch(BUSY_TIMEOUT)?;
+        write_denial(&db, &self.scope, reference, None, "taken_down")
+    }
+}
+
+fn write_denial(
+    db: &Connection,
+    scope: &str,
+    reference: &str,
+    slug: Option<&str>,
+    reason: &str,
+) -> Result<()> {
+    ensure!(scope != "device" && !reference.is_empty() && !reason.is_empty());
+    // This autocommit must survive a subsequent failure of UPDATE local_books.
+    ensure!(db.is_autocommit());
+    let written = db.execute(
+        "INSERT INTO denied_books(account_scope,book_ref,slug,reason)
+         SELECT scope,?2,coalesce(nullif(?3,''),(SELECT nullif(slug,'') FROM local_books
+           WHERE source_kind='reading_book' AND coalesce(remote_ref,id)=?2)),?4
+         FROM partition_identity WHERE scope=?1
+         ON CONFLICT(account_scope,book_ref) DO UPDATE SET
+           slug=coalesce(excluded.slug,denied_books.slug),
+           reason=CASE WHEN denied_books.reason='taken_down' THEN 'taken_down' ELSE excluded.reason END,
+           denied_at=excluded.denied_at",
+        params![scope, reference, slug, reason],
+    )?;
+    ensure!(written == 1, "partition scope mismatch");
+    Ok(())
+}
 impl Library {
     pub fn open(root: &Path, scope: &str) -> Result<Self> {
         ensure!(safe_key(scope));
@@ -40,9 +90,35 @@ impl Library {
     }
 }
 
+const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 3000";
+const SQLITE_BUSY_SNAPSHOT: i32 = 517;
+
+fn is_busy_snapshot(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SqliteError>().is_some_and(|error| {
+        matches!(
+            error,
+            SqliteError::SqliteFailure(error, _)
+                if error.code == ErrorCode::DatabaseBusy
+                    && error.extended_code == SQLITE_BUSY_SNAPSHOT
+        )
+    })
+}
+
+/// Also repair V3 databases imported by earlier builds. Capacitor's id is
+/// the server bookId, while stable_identity remains the legacy sync key.
+pub fn normalize_legacy_reading_refs(db: &Connection) -> Result<()> {
+    db.execute(
+        "UPDATE local_books SET slug=coalesce(nullif(trim(substr(remote_ref,9)),''),slug),
+         remote_ref=id WHERE source_kind='reading_book' AND remote_ref GLOB 'reading:*'",
+        [],
+    )?;
+    Ok(())
+}
+
 pub fn initialize(db: &Connection, scope: &str) -> Result<()> {
     let personal = scope == "device";
     ensure!(personal || scope.strip_prefix("acct:").is_some_and(safe_key));
+    db.execute_batch(BUSY_TIMEOUT)?;
     ensure!(rusqlite::version_number() >= 3045000);
     ensure!(
         db.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r
@@ -78,6 +154,28 @@ pub fn initialize(db: &Connection, scope: &str) -> Result<()> {
                 },
             ),
     )?;
+    // Upgrade existing V3 files under the same write transaction as the schema.
+    // table_xinfo includes generated columns, unlike table_info.
+    let has_column = |name: &str| {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('local_books') WHERE name=?)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !has_column("installed_revision")? {
+        tx.execute_batch(
+            "ALTER TABLE local_books ADD COLUMN installed_revision INTEGER
+             GENERATED ALWAYS AS (content_revision) VIRTUAL",
+        )?;
+    }
+    if !has_column("remote_revision")? {
+        tx.execute_batch(
+            "ALTER TABLE local_books ADD COLUMN remote_revision INTEGER NOT NULL DEFAULT 0;
+             UPDATE local_books SET remote_revision=installed_revision WHERE source_kind='reading_book';",
+        )?;
+    }
+    normalize_legacy_reading_refs(&tx)?;
     tx.execute_batch(include_str!("v3.sql"))?;
     ensure!(
         tx.query_row(
@@ -169,6 +267,7 @@ impl Partition {
         } else {
             "account.sqlite"
         }))?;
+        db.execute_batch(BUSY_TIMEOUT)?;
         let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
         ensure!(
             version == 3
@@ -185,7 +284,19 @@ impl Partition {
             dir: dir.canonicalize()?,
             scope: scope.into(),
         };
-        p.finish_cleanup()?;
+        // A normal reader opening the library need not truncate another
+        // connection's WAL. A durable denial also covers a prior busy checkpoint
+        // after all rows and pending_unlinks had already been removed.
+        let needs_cleanup: bool = p.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pending_unlinks)
+             OR EXISTS(SELECT 1 FROM local_books WHERE status='taken_down')
+             OR EXISTS(SELECT 1 FROM denied_books WHERE account_scope=? AND reason='taken_down')",
+            [&p.scope],
+            |row| row.get(0),
+        )?;
+        if needs_cleanup {
+            p.finish_cleanup()?;
+        }
         Ok(p)
     }
     pub fn search(&self, book: Option<&str>, term: &str) -> Result<Vec<SearchHit>> {
@@ -200,7 +311,10 @@ impl Partition {
         };
         let sql=format!("SELECT b.id,coalesce(o.title,b.title),f.ordinal,coalesce(s.title,''),f.paragraph,substr(body,max(1,instr(lower(body),lower(?3))-35),120)
  FROM chapter_fts f JOIN local_books b ON b.id=f.book_id JOIN spine_items s ON s.book_id=b.id AND s.ordinal=f.ordinal
- LEFT JOIN book_metadata_overrides o ON o.book_id=b.id WHERE {predicate} AND (?2 IS NULL OR b.id=?2) AND b.status!='taken_down' AND b.availability!='quarantine' AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book' AND b.enrolled=1)) LIMIT 200");
+ LEFT JOIN book_metadata_overrides o ON o.book_id=b.id WHERE {predicate} AND (?2 IS NULL OR b.id=?2)
+ AND b.status!='taken_down' AND b.availability!='quarantine'
+ AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book' AND b.enrolled=1
+ AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id))) LIMIT 200");
         Ok(self
             .db
             .prepare(&sql)?
@@ -223,33 +337,117 @@ impl Partition {
         tx.commit()?;
         self.finish_cleanup()
     }
+    pub fn denial_writer(&self) -> Result<DenialWriter> {
+        ensure!(self.scope != "device");
+        Ok(DenialWriter {
+            path: self.dir.join("account.sqlite"),
+            scope: self.scope.clone(),
+        })
+    }
+
+    pub fn record_denied_book(
+        &self,
+        reference: &str,
+        slug: Option<&str>,
+        reason: &str,
+    ) -> Result<()> {
+        write_denial(&self.db, &self.scope, reference, slug, reason)
+    }
+
+    pub fn clear_denied_book(&self, reference: &str) -> Result<()> {
+        ensure!(self.scope != "device");
+        self.db.execute(
+            "DELETE FROM denied_books WHERE account_scope=? AND book_ref=?",
+            params![self.scope, reference],
+        )?;
+        Ok(())
+    }
+
+    /// A read grant may lift an enrollment denial, but must never cancel an
+    /// unfinished copyright purge, including one left by an earlier process.
+    pub fn clear_access_denial(&self, reference: &str) -> Result<()> {
+        ensure!(self.scope != "device");
+        self.db.execute(
+            "DELETE FROM denied_books WHERE account_scope=? AND book_ref=? AND reason='access_denied'",
+            params![self.scope, reference],
+        )?;
+        ensure!(!self.is_book_denied(reference)?, "book purge pending");
+        Ok(())
+    }
+
+    pub fn is_book_denied(&self, reference: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM denied_books WHERE account_scope=?1 AND book_ref=?2
+             UNION ALL SELECT 1 FROM local_books b WHERE b.scope_key=?1 AND b.source_kind='reading_book'
+             AND (b.id=?2 OR b.remote_ref=?2) AND (b.status='taken_down'
+             OR EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)))",
+            params![self.scope, reference],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn list_denied_books(&self) -> Result<Vec<DeniedBook>> {
+        Ok(self
+            .db
+            .prepare(
+                "SELECT book_ref,slug,reason,denied_at FROM denied_books
+                 WHERE account_scope=? ORDER BY book_ref",
+            )?
+            .query_map([&self.scope], |row| {
+                Ok(DeniedBook {
+                    book_ref: row.get(0)?,
+                    slug: row.get(1)?,
+                    reason: row.get(2)?,
+                    denied_at: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     // The denial survives a crash even when a locked file prevents unlinking.
     pub fn purge_taken_down_book(&mut self, reference: &str) -> Result<()> {
-        ensure!(self.scope != "device");
+        self.record_denied_book(reference, None, "taken_down")?;
         self.db.execute("UPDATE local_books SET status='taken_down' WHERE source_kind='reading_book' AND coalesce(remote_ref,id)=?",[reference])?;
-        self.finish_cleanup()
+        self.finish_cleanup()?;
+        self.clear_denied_book(reference)
     }
     pub fn finish_cleanup(&self) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
-        let denied = tx
-            .prepare(
-                "SELECT id,coalesce(remote_ref,id) FROM local_books WHERE status='taken_down'",
-            )?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (id, reference) in denied {
-            for sql in [
-                "DELETE FROM remote_cache WHERE root_ref=?1 OR remote_ref=?1",
-                "DELETE FROM sync_outbox WHERE root_ref=?1",
-                "DELETE FROM publications WHERE book_ref=?1",
-            ] {
-                for key in [&id, &reference] {
-                    tx.execute(sql, [key])?;
+        let mut committed = false;
+        for attempt in 0..3 {
+            let phase = (|| -> Result<()> {
+                let tx = self.db.unchecked_transaction()?;
+                let denied = tx
+                    .prepare(
+                        "SELECT id,coalesce(remote_ref,id) FROM local_books WHERE status='taken_down'
+                         OR id IN (SELECT id FROM denied_local_books WHERE reason='taken_down')",
+                    )?
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (id, reference) in denied {
+                    for sql in [
+                        "DELETE FROM remote_cache WHERE root_ref=?1 OR remote_ref=?1",
+                        "DELETE FROM sync_outbox WHERE root_ref=?1",
+                        "DELETE FROM publications WHERE book_ref=?1",
+                    ] {
+                        for key in [&id, &reference] {
+                            tx.execute(sql, [key])?;
+                        }
+                    }
+                    detach_and_delete(&tx, &id)?;
                 }
+                tx.commit()?;
+                Ok(())
+            })();
+            match phase {
+                Ok(()) => {
+                    committed = true;
+                    break;
+                }
+                Err(error) if is_busy_snapshot(&error) && attempt < 2 => continue,
+                Err(error) => return Err(error),
             }
-            detach_and_delete(&tx, &id)?;
         }
-        tx.commit()?;
+        ensure!(committed, "cleanup transaction did not commit");
         let paths = self
             .db
             .prepare("SELECT DISTINCT relative_path FROM pending_unlinks")?
@@ -278,7 +476,10 @@ impl Partition {
             self.db
                 .execute("DELETE FROM pending_unlinks WHERE relative_path=?", [rel])?;
         }
-        self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        let busy: i64 = self
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        ensure!(busy == 0, "WAL checkpoint busy; cleanup must be retried");
         Ok(())
     }
 }

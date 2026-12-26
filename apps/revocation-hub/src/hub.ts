@@ -10,16 +10,20 @@ export interface RevisionStore {
 
 type Peer = Pick<WebSocket, "send" | "close">;
 
+function reconnect(peer: Peer) {
+  try {
+    peer.close(1011, "Reconnect to reconcile");
+  } catch {
+    // Already closed.
+  }
+}
+
 function deliver(peer: Peer, message: string) {
   try {
     peer.send(message);
   } catch {
     // A stale socket must not block the remaining subscribers. Reconnect replays the stored state.
-    try {
-      peer.close(1011, "Reconnect to reconcile");
-    } catch {
-      /* already closed */
-    }
+    reconnect(peer);
   }
 }
 
@@ -111,7 +115,24 @@ export class RevocationHub {
   private *subscribers(id: Uint8Array) {
     yield* this.state.getWebSockets(tag(id));
     for (const socket of this.state.getWebSockets("batch")) {
-      if (contains(socket.deserializeAttachment(), id)) yield socket;
+      let matches: boolean;
+      try {
+        const ids = socket.deserializeAttachment();
+        if (
+          !(ids instanceof Uint8Array) ||
+          !ids.length ||
+          ids.length > 1600 ||
+          ids.length % id.length
+        ) {
+          reconnect(socket);
+          continue;
+        }
+        matches = contains(ids, id);
+      } catch {
+        reconnect(socket);
+        continue;
+      }
+      if (matches) yield socket;
     }
   }
 

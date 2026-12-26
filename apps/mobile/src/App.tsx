@@ -17,6 +17,7 @@ import {
 } from "@/components/ShellChrome";
 import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
 import { ByosSyncPanel, type ByosProviderId } from "@/components/ByosSyncPanel";
+import { assertBackupSize, backupFormat } from "@/backup";
 import { oauth, type Authorization } from "@/byos";
 import {
   createMobileClient,
@@ -53,9 +54,11 @@ import {
   type TopLayer,
 } from "@/native";
 import {
+  applyBookRevocations,
   applyPersonalSliceToSnapshot,
   beginAccountSession,
   BUNDLED_GOLDEN_BOOKS,
+  checkAccountBookRevocations,
   connectByos,
   DEFAULT_READER_PREFS,
   deviceBearerKey,
@@ -78,7 +81,6 @@ import {
   persistByosRefreshToken,
   recordPersonalMarkDeletion,
   resolveNativePersonalConflict,
-  revalidateAccountBooksOnStartup,
   runByosCloudSync,
   runPendingLegacyMigrationOnStartup,
   stripAccountDataFromSnapshot,
@@ -246,6 +248,20 @@ function isCircleItemRevoked(item: CircleItem, revokedIds: ReadonlySet<string>):
   return false;
 }
 
+function withAccountBooks(state: GoldenStateSnapshot, books: readonly StoredBook[]) {
+  const revoked = new Set(state.revokedBookIds);
+  return {
+    ...state,
+    books: [
+      ...state.books.filter(isPersonalBook),
+      ...books.filter(
+        (b) =>
+          !isPersonalBook(b) && !revoked.has(b.id) && !revoked.has(b.remoteRef ?? b.stableIdentity),
+      ),
+    ],
+  };
+}
+
 export function App() {
   const initial = readInitialQuery();
   const [view, setView] = useState<"shell" | "specimens">(initial.view);
@@ -335,8 +351,40 @@ export function App() {
   }));
 
   const stateRef = useRef(state);
-  stateRef.current = state;
   const hydratedRef = useRef(false);
+
+  // P0-1 & P1-5: NEVER write until hydration succeeds; serialize outside state updater!
+  const commitState = useCallback((updater: (prev: GoldenStateSnapshot) => GoldenStateSnapshot) => {
+    if (!hydratedRef.current) {
+      setStorageError("本地书库尚未就绪，本次改动未写入以保护已有数据");
+      return;
+    }
+    const prev = stateRef.current;
+    const rawNext = updater(prev);
+    const next: GoldenStateSnapshot = {
+      ...rawNext,
+      revision: prev.revision + 1,
+    };
+    stateRef.current = next;
+    setState(next);
+    enqueueSaveGoldenState(next, (msg) => setStorageError(`保存失败：${msg}`));
+  }, []);
+
+  const commitRevocations = useCallback(
+    (scope: string | null, ids: readonly string[], slugs: readonly string[]) => {
+      const current = stateRef.current;
+      if (!ids.length || (current.accountScope ?? null) !== scope) return;
+      const revoked = new Set(ids);
+      setOpenBookId((cur) => (cur && revoked.has(cur) ? null : cur));
+      const open = openBookIdRef.current;
+      const matched = current.books.find((b) => revoked.has(b.id) && (!open || open === b.id));
+      if (matched) setTakenDownBookTitle(matched.title);
+      commitState((prev) => applyBookRevocations(prev, revoked, slugs));
+      const feedIds = new Set<string>(stateRef.current.revokedBookIds);
+      setCircleFeed((items) => items.filter((item) => !isCircleItemRevoked(item, feedIds)));
+    },
+    [commitState],
+  );
 
   const hydrate = useCallback(async () => {
     setHydrationState("loading");
@@ -397,28 +445,18 @@ export function App() {
         .then(async (tok) => {
           if (typeof tok !== "string" || !tok) return;
           if (sessionSwitchGenRef.current !== startupGen) return;
-          const checkRes = await revalidateAccountBooksOnStartup({
+          const checkRes = await checkAccountBookRevocations({
             accountScope: activeScope,
             bearer: tok,
             activeBookId: openBookIdRef.current,
             state: stateRef.current,
           });
-          if (sessionSwitchGenRef.current !== startupGen) return;
-          if (checkRes.revokedBookIds.length > 0) {
-            if (checkRes.activeBookRevoked) {
-              setOpenBookId(null);
-            }
-            const revokedSet = new Set(
-              checkRes.nextState.revokedBookIds ?? checkRes.revokedBookIds,
-            );
-            setCircleFeed((prev) => prev.filter((item) => !isCircleItemRevoked(item, revokedSet)));
-            const revokedTitle =
-              stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))?.title ??
-              "共读书目";
-            setTakenDownBookTitle(revokedTitle);
-            stateRef.current = checkRes.nextState;
-            setState(checkRes.nextState);
-          }
+          if (
+            sessionSwitchGenRef.current !== startupGen ||
+            stateRef.current.accountScope !== activeScope
+          )
+            return;
+          commitRevocations(activeScope, checkRes.revokedBookIds, checkRes.revokedBookSlugs);
           void loadAccountCircleFeed(activeScope, tok)
             .then((items) => {
               if (sessionSwitchGenRef.current === startupGen) setCircleFeed(items);
@@ -427,28 +465,11 @@ export function App() {
         })
         .catch(() => {});
     }
-  }, [initial.isDark, initial.paper]);
+  }, [initial.isDark, initial.paper, commitRevocations]);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
-
-  // P0-1 & P1-5: NEVER write until hydration succeeds; serialize outside state updater!
-  const commitState = useCallback((updater: (prev: GoldenStateSnapshot) => GoldenStateSnapshot) => {
-    if (!hydratedRef.current) {
-      setStorageError("本地书库尚未就绪，本次改动未写入以保护已有数据");
-      return;
-    }
-    const prev = stateRef.current;
-    const rawNext = updater(prev);
-    const next: GoldenStateSnapshot = {
-      ...rawNext,
-      revision: prev.revision + 1,
-    };
-    stateRef.current = next;
-    setState(next);
-    enqueueSaveGoldenState(next, (msg) => setStorageError(`保存失败：${msg}`));
-  }, []);
 
   const resolvedShellDark =
     state.prefs.themePreference === "system"
@@ -488,32 +509,13 @@ export function App() {
         (b) => b.id === ev.rootRef || b.remoteRef === ev.rootRef,
       );
       const bookId = matched?.id ?? ev.rootRef;
-      const title = matched?.title ?? "共读书目";
-      const revokedSet = new Set<string>([bookId]);
       const matchedSlug = (matched?.remoteRef ?? matched?.stableIdentity ?? "").replace(
         /^reading:/,
         "",
       );
-      if (matchedSlug) {
-        revokedSet.add(`reading:${matchedSlug}`);
-        revokedSet.add(`reading_${matchedSlug}`);
-      }
-      setOpenBookId((cur) => (cur === bookId ? null : cur));
-      setCircleFeed((prev) => prev.filter((item) => !isCircleItemRevoked(item, revokedSet)));
-      setTakenDownBookTitle(title);
-      commitState((prev) => {
-        if ((prev.accountScope ?? null) !== evScope) return prev;
-        return {
-          ...prev,
-          revokedBookIds: [...new Set([...(prev.revokedBookIds ?? []), ...revokedSet])],
-          books: prev.books.filter((b) => b.id !== bookId),
-          marks: prev.marks.map((m) =>
-            m.bookId === bookId ? { ...m, quote: "", anchorState: "detached" as const } : m,
-          ),
-        };
-      });
+      commitRevocations(evScope, [bookId], matchedSlug ? [matchedSlug] : []);
     });
-  }, [commitState]);
+  }, [commitRevocations]);
 
   // Hydrate account-scoped Salon outbox & spine_items metadata whenever `accountScope` changes (`Reg-3`, `P1-8`)
   useEffect(() => {
@@ -532,17 +534,9 @@ export function App() {
       void hydrateAccountBooksFromPartition(scope, stateRef.current.books)
         .then((hydratedBooks) => {
           if (!cancelled && stateRef.current.accountScope === scope) {
-            setState((prev) =>
-              prev.accountScope === scope
-                ? {
-                    ...prev,
-                    books: [
-                      ...prev.books.filter(isPersonalBook),
-                      ...hydratedBooks.filter((b) => !isPersonalBook(b)),
-                    ],
-                  }
-                : prev,
-            );
+            const next = withAccountBooks(stateRef.current, hydratedBooks);
+            stateRef.current = next;
+            setState(next);
           }
         })
         .catch(() => {});
@@ -633,13 +627,7 @@ export function App() {
                 const refreshedBooks = syncRes.hydratedBooks;
                 commitState((prev) =>
                   prev.accountScope === accountScope
-                    ? {
-                        ...prev,
-                        books: [
-                          ...prev.books.filter(isPersonalBook),
-                          ...refreshedBooks.filter((b) => !isPersonalBook(b)),
-                        ],
-                      }
+                    ? withAccountBooks(prev, refreshedBooks)
                     : prev,
                 );
               }
@@ -757,7 +745,7 @@ export function App() {
             return;
 
           // 1. Priority lane: immediately revalidate the open/active book for copyright revocation (`<=1s` D94 SLA)
-          void revalidateAccountBooksOnStartup({
+          void checkAccountBookRevocations({
             accountScope: scope,
             bearer: tok,
             activeBookId: openBookIdRef.current,
@@ -769,21 +757,7 @@ export function App() {
                 stateRef.current.accountScope !== scope
               )
                 return;
-              if (checkRes.revokedBookIds.length > 0) {
-                if (checkRes.activeBookRevoked) setOpenBookId(null);
-                const revokedSet = new Set(
-                  checkRes.nextState.revokedBookIds ?? checkRes.revokedBookIds,
-                );
-                setCircleFeed((prev) =>
-                  prev.filter((item) => !isCircleItemRevoked(item, revokedSet)),
-                );
-                const revokedTitle =
-                  stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))
-                    ?.title ?? "共读书目";
-                setTakenDownBookTitle(revokedTitle);
-                stateRef.current = checkRes.nextState;
-                setState(checkRes.nextState);
-              }
+              commitRevocations(scope, checkRes.revokedBookIds, checkRes.revokedBookSlugs);
             })
             .catch(() => {});
 
@@ -808,15 +782,7 @@ export function App() {
               ) {
                 const refreshedBooks = syncRes.hydratedBooks;
                 commitState((prev) =>
-                  prev.accountScope === scope
-                    ? {
-                        ...prev,
-                        books: [
-                          ...prev.books.filter(isPersonalBook),
-                          ...refreshedBooks.filter((b) => !isPersonalBook(b)),
-                        ],
-                      }
-                    : prev,
+                  prev.accountScope === scope ? withAccountBooks(prev, refreshedBooks) : prev,
                 );
               }
             })
@@ -850,7 +816,7 @@ export function App() {
       window.removeEventListener("online", syncAuthenticatedAccount);
       void appStateHandle?.remove();
     };
-  }, [commitState]);
+  }, [commitState, commitRevocations]);
 
   const toggleShellDark = useCallback(() => {
     commitState((prev) => {
@@ -1514,6 +1480,12 @@ export function App() {
           const f = e.target.files?.[0];
           e.currentTarget.value = "";
           if (!f) return;
+          try {
+            assertBackupSize(f.size, backupFormat(f.name));
+          } catch (err) {
+            setSyncNotice(err instanceof Error ? err.message : "备份文件过大");
+            return;
+          }
           void f
             .arrayBuffer()
             .then((buf) =>
@@ -1567,7 +1539,7 @@ export function App() {
         </div>
       ) : null}
 
-      {takenDownBookTitle ? (
+      {takenDownBookTitle && !activeBook ? (
         <TakenDownPlate
           bookTitle={takenDownBookTitle}
           retainedNoteCount={state.marks.filter((m) => m.note.trim()).length}
@@ -1578,7 +1550,6 @@ export function App() {
           }}
           onReturnToShelf={() => {
             setTakenDownBookTitle(null);
-            setOpenBookId(null);
             setActiveTab("shelf");
           }}
         />

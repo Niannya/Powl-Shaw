@@ -75,6 +75,11 @@ textarea::placeholder {
   outline-offset: 2px;
 }
 
+/* Let the field utility supply its color despite the unlayered outline above. */
+:where(input, textarea):focus-visible[class~="focus-visible:outline-[var(--border-control)]"] {
+  outline-color: revert-layer;
+}
+
 /* Programmatic route-focus heading targets remain screen-reader focused without painting a spurious visual box */
 h1[tabindex="-1"]:focus,
 h1[tabindex="-1"]:focus-visible {
@@ -566,7 +571,7 @@ h1[tabindex="-1"]:focus-visible {
 .ps-btn-bookmark:focus-visible,
 .ps-btn-editorial-rule:focus-visible,
 .ps-btn-ink-bar:focus-visible {
-  outline: 1px solid var(--border-control);
+  outline: 2px solid var(--border-control);
   outline-offset: 4px;
 }
 
@@ -1500,6 +1505,10 @@ dialog.ps-paper-drawer[open] {
   background-color: var(--warp-accent);
 }
 
+.ps-tm-warp-stage--to-future .ps-tm-warp-fill {
+  background-color: var(--warp-accent-ink);
+}
+
 .ps-tm-warp-ticks {
   position: absolute;
   inset: -3px 0;
@@ -1565,9 +1574,17 @@ dialog.ps-paper-drawer[open] {
   color: var(--ink-primary);
   padding: 0.9rem 1rem;
   box-shadow: var(--shadow-popover);
-  max-height: calc(100dvh - 4rem - var(--safe-area-top) - var(--safe-area-bottom));
+  --ps-paper-room: calc(100dvh - 4rem - var(--safe-area-top));
+  max-height: calc(var(--ps-paper-room) - var(--safe-area-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.ps-paper-popover[data-reading="true"] {
+  /* Anchored percentages start at the trigger edge. Fixed positioning supplies the actual top. */
+  --ps-paper-room: calc(min(100%, 100dvh) - var(--ps-paper-top, 8px) - 12px);
+  padding-bottom: 1.5rem;
+  scroll-padding-block: 0.75rem 1.5rem;
 }
 
 .ps-swatch-color {
@@ -2952,7 +2969,15 @@ html[data-ps-native-app="1"] button {
 
 @media (prefers-reduced-motion: reduce) {
   .ps-nav-progress {
-    --progress-bar-indeterminate-duration: 6s;
+    background: var(--accent-vermilion);
+  }
+
+  .ps-nav-progress::-webkit-progress-value {
+    animation: none;
+  }
+
+  .ps-nav-progress::-moz-progress-bar {
+    animation: none;
   }
 }
 
@@ -2984,4 +3009,29 @@ html[data-ps-community-fusion="1"] header[data-ps-editorial-header] {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   min-height: 58px;
+}
+
+@media (forced-colors: active) {
+  :root :focus-visible:not(.ps-search-modal-input, h1[tabindex="-1"]) {
+    outline: 2px solid Highlight;
+  }
+
+  :root
+    :is(
+      .ps-action-btn,
+      .ps-sweep-link,
+      .ps-btn-bookmark,
+      .ps-btn-editorial-rule,
+      .ps-btn-ink-bar,
+      .ps-arictia-btn,
+      :is(button, [role="button"]):is([aria-pressed], [aria-selected])
+    ) {
+    border: 1px solid ButtonBorder;
+  }
+
+  :root :is(button, [role="button"]):is([aria-pressed="true"], [aria-selected="true"]) {
+    background-color: Highlight;
+    color: HighlightText;
+    text-decoration: underline;
+  }
 }

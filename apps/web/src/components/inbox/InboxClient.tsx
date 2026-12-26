@@ -4,11 +4,7 @@ import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import {
-  normalizeSafeNextPath,
-  type InboxNotificationItemDto,
-  type InboxPageViewDto,
-} from "@powlshaw/contracts";
+import { normalizeSafeNextPath, type InboxPageViewDto } from "@powlshaw/contracts";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
@@ -34,12 +30,19 @@ export interface InboxAuthorMeta {
 }
 
 export interface InboxClientProps {
-  readonly initialInbox: InboxPageViewDto;
-  readonly initialAuthors: readonly InboxAuthorMeta[];
+  readonly initialInbox: InboxPageViewDto | null;
+  readonly initialLoadFailed: boolean;
+  readonly initialAuthors: readonly InboxAuthorMeta[] | null;
   readonly actor: {
     readonly role: "member" | "curator" | "admin";
     readonly username: string;
   };
+}
+
+interface ListFailure {
+  readonly filter: InboxPageViewDto["filter"];
+  readonly authorSlug: string | null;
+  readonly message: string;
 }
 
 interface RevealedRssSecret {
@@ -70,24 +73,31 @@ function formatInboxTimestamp(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");
 }
 
-export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<InboxClientProps>) {
+export function InboxClient({
+  initialInbox,
+  initialLoadFailed,
+  initialAuthors,
+  actor,
+}: Readonly<InboxClientProps>) {
   const catalog = useSiteCopy();
   const p2Copy = useExtraCopy("p2");
   const p5Copy = useExtraCopy("p5");
 
-  const [filter, setFilter] = useState<"all" | "unread">(initialInbox.filter);
-  const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string | null>(
-    initialInbox.selectedAuthorSlug,
-  );
-  const [items, setItems] = useState<readonly InboxNotificationItemDto[]>(initialInbox.items);
-  const [unreadCount, setUnreadCount] = useState<number>(initialInbox.unreadCount);
-  const [hasAccountRssToken, setHasAccountRssToken] = useState<boolean>(
-    initialInbox.hasAccountRssToken,
-  );
-  const [authorsMeta, setAuthorsMeta] = useState<readonly InboxAuthorMeta[]>(initialAuthors);
+  // The selectors, rows and count always describe the same successful response.
+  const [inbox, setInbox] = useState(initialInbox);
+  const filter = inbox?.filter ?? "all";
+  const selectedAuthorSlug = inbox?.selectedAuthorSlug ?? null;
+  const unreadCount = inbox?.unreadCount;
+  const hasAccountRssToken = inbox?.hasAccountRssToken;
+  const [authorsMeta, setAuthorsMeta] = useState<readonly InboxAuthorMeta[]>(initialAuthors ?? []);
 
   const [loadingList, setLoadingList] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<ListFailure | null>(
+    initialLoadFailed
+      ? { filter: "all", authorSlug: null, message: catalog.errors.serviceUnavailableTitle }
+      : null,
+  );
+  const [actionError, setActionError] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [markingIds, setMarkingIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -97,11 +107,16 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
   const [rssCopied, setRssCopied] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<RevealedRssSecret | null>(null);
 
-  const filterAbortRef = useRef<AbortController | null>(null);
+  const pendingList = useRef<{
+    controller: AbortController;
+    filter: InboxPageViewDto["filter"];
+    authorSlug: string | null;
+  } | null>(null);
 
   useEffect(() => {
     return () => {
-      filterAbortRef.current?.abort();
+      pendingList.current?.controller.abort();
+      pendingList.current = null;
     };
   }, []);
 
@@ -109,12 +124,10 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
     nextFilter: "all" | "unread",
     nextAuthorSlug: string | null,
   ): Promise<void> {
-    filterAbortRef.current?.abort();
+    pendingList.current?.controller.abort();
     const controller = new AbortController();
-    filterAbortRef.current = controller;
-
-    setFilter(nextFilter);
-    setSelectedAuthorSlug(nextAuthorSlug);
+    const selection = { filter: nextFilter, authorSlug: nextAuthorSlug };
+    pendingList.current = { controller, ...selection };
     setLoadingList(true);
     setListError(null);
 
@@ -132,37 +145,46 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       const payload = (await res.json().catch(() => null)) as
         (InboxPageViewDto & { readonly ok?: boolean; readonly error?: string }) | null;
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || pendingList.current?.controller !== controller) return;
 
-      if (!res.ok || !payload || payload.ok === false) {
-        setListError(
-          mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
-        );
+      if (!res.ok || !payload || payload.ok === false || !Array.isArray(payload.items)) {
+        setListError({
+          ...selection,
+          message: mapApiError(
+            catalog,
+            res.status,
+            payload?.error,
+            parseRetryAfterSeconds(res, payload),
+          ),
+        });
         return;
       }
 
-      setItems(payload.items);
-      setUnreadCount(payload.unreadCount);
-      setHasAccountRssToken(payload.hasAccountRssToken);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return;
-      }
-      if (!controller.signal.aborted) {
-        setListError(p2Copy.auth.errorNetwork);
+      setInbox(payload);
+      setActionError(null);
+    } catch {
+      if (!controller.signal.aborted && pendingList.current?.controller === controller) {
+        setListError({ ...selection, message: p2Copy.auth.errorNetwork });
       }
     } finally {
-      if (filterAbortRef.current === controller) {
+      if (!controller.signal.aborted && pendingList.current?.controller === controller) {
+        pendingList.current = null;
         setLoadingList(false);
       }
     }
+  }
+
+  // A pending filter change may have read a snapshot from before the successful POST.
+  function refreshPendingList() {
+    const pending = pendingList.current;
+    if (pending) void handleFilterChange(pending.filter, pending.authorSlug);
   }
 
   async function handleMarkSingleRead(
     notificationRef: string,
     options?: { readonly keepalive?: boolean },
   ): Promise<void> {
-    setListError(null);
+    setActionError(null);
     setMarkingIds((prev) => new Set(prev).add(notificationRef));
 
     try {
@@ -177,31 +199,33 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       if (!res.ok) {
         const payload = (await res.json().catch(() => null)) as { readonly error?: string } | null;
         if (!options?.keepalive) {
-          setListError(
+          setActionError(
             mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
           );
         }
         return;
       }
 
-      let decremented = false;
-      setItems((prev) => {
-        const next = prev.map((item) => {
-          if (item.notificationRef === notificationRef && !item.isRead) {
-            decremented = true;
-            return { ...item, isRead: true };
-          }
-          return item;
-        });
-        return filter === "unread" ? next.filter((item) => !item.isRead) : next;
+      refreshPendingList();
+      setInbox((prev) => {
+        if (!prev?.items.some((item) => item.notificationRef === notificationRef && !item.isRead)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          unreadCount: Math.max(0, prev.unreadCount - 1),
+          items:
+            prev.filter === "unread"
+              ? prev.items.filter((item) => item.notificationRef !== notificationRef)
+              : prev.items.map((item) =>
+                  item.notificationRef === notificationRef ? { ...item, isRead: true } : item,
+                ),
+        };
       });
-      if (decremented) {
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-      }
       window.dispatchEvent(new Event("ps-inbox-change"));
     } catch {
       if (!options?.keepalive) {
-        setListError(p2Copy.auth.errorNetwork);
+        setActionError(p2Copy.auth.errorNetwork);
       }
     } finally {
       setMarkingIds((prev) => {
@@ -213,9 +237,9 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
   }
 
   async function handleMarkAllRead(): Promise<void> {
-    if (markingAll || unreadCount === 0) return;
+    if (markingAll || !unreadCount) return;
     setMarkingAll(true);
-    setListError(null);
+    setActionError(null);
 
     try {
       const res = await fetch("/api/private/inbox/read", {
@@ -226,19 +250,25 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       });
       if (!res.ok) {
         const payload = (await res.json().catch(() => null)) as { readonly error?: string } | null;
-        setListError(
+        setActionError(
           mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
         );
         return;
       }
 
-      setUnreadCount(0);
-      setItems((prev) =>
-        filter === "unread" ? [] : prev.map((item) => ({ ...item, isRead: true })),
+      refreshPendingList();
+      setInbox(
+        (prev) =>
+          prev && {
+            ...prev,
+            unreadCount: 0,
+            items:
+              prev.filter === "unread" ? [] : prev.items.map((item) => ({ ...item, isRead: true })),
+          },
       );
       window.dispatchEvent(new Event("ps-inbox-change"));
     } catch {
-      setListError(p2Copy.auth.errorNetwork);
+      setActionError(p2Copy.auth.errorNetwork);
     } finally {
       setMarkingAll(false);
     }
@@ -274,7 +304,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       }
 
       if (authorSlug === null) {
-        setHasAccountRssToken(true);
+        setInbox((prev) => prev && { ...prev, hasAccountRssToken: true });
       } else {
         setAuthorsMeta((prev) =>
           prev.map((author) =>
@@ -306,7 +336,11 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
   }
 
   const hasActiveFilter = filter !== "all" || selectedAuthorSlug !== null;
-  const showFilterToolbar = items.length > 0 || hasActiveFilter || loadingList;
+  const showFilterToolbar =
+    inbox && (inbox.items.length > 0 || hasActiveFilter || loadingList || listError !== null);
+  const failedAuthor = listError?.authorSlug
+    ? authorsMeta.find((author) => author.slug === listError.authorSlug)
+    : null;
 
   return (
     <DeskAdminShell
@@ -316,7 +350,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       title={catalog.pages.inbox.title}
       headerActions={
         <>
-          {unreadCount > 0 ? (
+          {unreadCount !== undefined && unreadCount > 0 ? (
             <PaperButton
               variant="secondary"
               busy={markingAll}
@@ -326,7 +360,12 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
             </PaperButton>
           ) : null}
 
-          <ArictiaButton tone="ink" onClick={() => setRssDrawerOpen(true)} className="min-h-[44px]">
+          <ArictiaButton
+            tone="ink"
+            disabled={!inbox}
+            onClick={() => setRssDrawerOpen(true)}
+            className="min-h-[44px]"
+          >
             <span className="inline-flex items-center gap-1.5 font-[family-name:var(--font-ui)] text-[13px] font-medium tracking-[0.04em]">
               <Icon name="rss" size={14} />
               <span>{catalog.pages.inbox.rssSettingsTrigger}</span>
@@ -341,19 +380,21 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
         {showFilterToolbar ? (
           <div className="flex flex-col gap-4 border-b border-[var(--border-hair)] pb-4 sm:flex-row sm:items-end sm:justify-between">
             <div
-              role="tablist"
+              role="group"
               aria-label={catalog.pages.inbox.title}
               className="flex flex-wrap items-center gap-2"
             >
               <IndexTab
+                mode="filter"
                 active={filter === "all"}
                 onClick={() => void handleFilterChange("all", selectedAuthorSlug)}
               >
                 {catalog.pages.inbox.tabAll}
               </IndexTab>
               <IndexTab
+                mode="filter"
                 active={filter === "unread"}
-                count={unreadCount}
+                count={listError || actionError || loadingList ? undefined : unreadCount}
                 onClick={() => void handleFilterChange("unread", selectedAuthorSlug)}
               >
                 {catalog.pages.inbox.tabUnread}
@@ -382,21 +423,49 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
           </div>
         ) : null}
 
-        {listError ? (
+        {listError || initialAuthors === null ? (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <StatusNotice variant="error">
+              {listError?.message ?? catalog.errors.serviceUnavailableTitle}
+            </StatusNotice>
+            <PaperButton
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                // Only a fresh server render can reload the author and RSS metadata.
+                if (initialAuthors === null) window.location.reload();
+                else if (listError) void handleFilterChange(listError.filter, listError.authorSlug);
+              }}
+            >
+              {catalog.errors.retryAction}
+              {inbox && listError && initialAuthors !== null ? (
+                <span>
+                  {listError.filter === "unread"
+                    ? catalog.pages.inbox.tabUnread
+                    : catalog.pages.inbox.tabAll}
+                  {failedAuthor ? ` · ${failedAuthor.displayName}` : null}
+                </span>
+              ) : null}
+            </PaperButton>
+          </div>
+        ) : null}
+
+        {actionError ? (
           <StatusNotice variant="error" className="mt-4">
-            {listError}
+            {actionError}
           </StatusNotice>
         ) : null}
 
         <DelayedLoadingText active={loadingList} delayMs={400} className="mt-2" />
 
-        {items.length === 0 && !loadingList ? (
+        {inbox && inbox.items.length === 0 && !loadingList && !listError && !actionError ? (
           <div className="mt-4">
             <EmptyState message={catalog.empty.inboxNotifications} />
           </div>
-        ) : (
+        ) : null}
+        {inbox && inbox.items.length > 0 ? (
           <ul className="m-0 mt-4 list-none space-y-3 p-0">
-            {items.map((item) => {
+            {inbox.items.map((item) => {
               const typeLabel = p5Copy.inbox.typeLabels[item.type];
               const isMarking = markingIds.has(item.notificationRef);
               const safeHref = sanitizeInternalHref(item.targetUrl);
@@ -477,7 +546,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
               );
             })}
           </ul>
-        )}
+        ) : null}
       </div>
 
       <PaperDrawer

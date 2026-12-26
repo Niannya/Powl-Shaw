@@ -344,11 +344,14 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
       .map((row) => row["id"]),
   );
   const readingBooksTable = dump.tables.find((t) => t.name === "reading_books");
-  const activeReadingBookIds = new Set(
+  const eligibleBookIds = new Set(
     (readingBooksTable?.rows ?? [])
       .filter(
         (row) =>
-          row["status"] !== "taken_down" &&
+          (row["status"] === "recruiting" ||
+            row["status"] === "active" ||
+            row["status"] === "concluded") &&
+          row["deleted_from_status"] !== "taken_down" &&
           (row["taken_down_at"] === null || row["taken_down_at"] === undefined) &&
           (row["deleted_at"] === null || row["deleted_at"] === undefined),
       )
@@ -357,7 +360,7 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
   const readingChaptersTable = dump.tables.find((t) => t.name === "reading_chapters");
   const activeReadingChapterIds = new Set(
     (readingChaptersTable?.rows ?? [])
-      .filter((row) => !readingBooksTable || activeReadingBookIds.has(row["book_id"]))
+      .filter((row) => !readingBooksTable || eligibleBookIds.has(row["book_id"]))
       .map((row) => row["id"]),
   );
   const eventsTable = dump.tables.find((t) => t.name === "events");
@@ -507,7 +510,7 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
         (row) =>
           row["is_public"] === 1 &&
           (row["target_type"] === "reading_book"
-            ? !readingBooksTable || activeReadingBookIds.has(row["target_id"])
+            ? !readingBooksTable || eligibleBookIds.has(row["target_id"])
             : !worksTable || publicIds.has(row["target_id"])),
       );
     }
@@ -518,16 +521,16 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
       rows = rows.filter((row) => publicSalonPostIds.has(row["post_id"]));
     }
     if (table.name === "reading_books") {
-      rows = rows.filter((row) => activeReadingBookIds.has(row["id"]));
+      rows = rows.filter((row) => eligibleBookIds.has(row["id"]));
     }
     if (table.name === "reading_chapters" && readingBooksTable) {
-      rows = rows.filter((row) => activeReadingBookIds.has(row["book_id"]));
+      rows = rows.filter((row) => eligibleBookIds.has(row["book_id"]));
     }
     if (table.name === "reading_essays") {
       rows = rows.filter(
         (row) =>
           (row["visibility"] === undefined || row["visibility"] === "public") &&
-          (!readingBooksTable || activeReadingBookIds.has(row["book_id"])),
+          (!readingBooksTable || eligibleBookIds.has(row["book_id"])),
       );
     }
     if (table.name === "events") {
@@ -580,10 +583,18 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
         (row) =>
           row["owner_type"] !== "private_drawer" &&
           (!worksTable || row["owner_type"] !== "work" || publicIds.has(row["owner_id"])) &&
+          (row["owner_type"] !== "reading_book" ||
+            (readingBooksTable !== undefined &&
+              row["owner_id"] !== null &&
+              row["owner_id"] !== undefined &&
+              eligibleBookIds.has(row["owner_id"]))) &&
           row["scope"] !== "draft_only" &&
           row["status"] !== "deleted",
       );
     }
+    // site_settings contains owner-scoped drafts, pen preferences and circle records.
+    // Public archive output must never carry private or future settings keys.
+    if (table.name === "site_settings") rows = [];
     const removed = SOVEREIGN_STRIPPED_COLUMNS[table.name];
     if (removed && removed.length > 0) {
       rows = rows.map((row) => {
@@ -1086,6 +1097,57 @@ export interface RestoreInput {
   identity?: string;
 }
 
+function validManifestTables(tables: DisasterManifest["tables"]): boolean {
+  if (!Array.isArray(tables) || tables.length !== TABLE_NAMES.length) return false;
+  const remaining = new Set(TABLE_SET);
+  return tables.every(
+    (table) => remaining.delete(table?.name) && Number.isSafeInteger(table.rows) && table.rows >= 0,
+  );
+}
+
+// Check the entire inventory before even opening the target. migrate() itself
+// writes schema and triggers, including when no data is subsequently restored.
+function validateRestoreTables(dump: DatabaseDump): string[] {
+  if (!Array.isArray(dump?.tables)) return ["missing table list in dump"];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const table of dump.tables) {
+    if (!TABLE_SET.has(table?.name)) {
+      errors.push(`unknown table in dump: ${table?.name}`);
+      continue;
+    }
+    if (seen.has(table.name)) {
+      errors.push(`duplicate table in dump: ${table.name}`);
+      continue;
+    }
+    seen.add(table.name);
+    if (!Array.isArray(table.rows)) {
+      errors.push(`missing rows in dump: ${table.name}`);
+      continue;
+    }
+    if (!preservesRowid(table.name)) continue;
+    const ids = new Set<number>();
+    for (const row of table.rows) {
+      const id = row?.["__rowid"];
+      if (
+        typeof id !== "number" ||
+        !Number.isSafeInteger(id) ||
+        id <= 0 ||
+        ids.has(id) ||
+        (table.name === "search_documents" ? row["rowid"] !== id : "rowid" in row)
+      ) {
+        errors.push(`invalid or duplicate rowid in dump: ${table.name}`);
+        break;
+      }
+      ids.add(id);
+    }
+  }
+  for (const name of TABLE_NAMES) {
+    if (!seen.has(name)) errors.push(`missing table in dump: ${name}`);
+  }
+  return errors;
+}
+
 /**
  * Empty-database / empty-bucket drill used by `restore-verify.ts` and P1/P7 tests.
  * Targets local SQLite (`file:` or `:memory:`) so the full snapshot replays
@@ -1144,8 +1206,21 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
     };
   }
   const dump = JSON.parse(Buffer.from(databaseBytes).toString("utf8")) as DatabaseDump;
-  if (dump.tables.length !== TABLE_NAMES.length)
-    errors.push(`table count mismatch: ${dump.tables.length}`);
+  if (!validManifestTables(manifest.tables))
+    errors.push("invalid or incomplete manifest table list");
+  errors.push(...validateRestoreTables(dump));
+  if (errors.length) {
+    return {
+      ok: false,
+      tables: {},
+      expectedTables: TABLE_NAMES.length,
+      fkViolations: 0,
+      mediaVerified: 0,
+      mediaFailed: [],
+      ftsAvailable: false,
+      errors,
+    };
+  }
 
   const handle = await createDatabase({ url: input.databaseUrl });
   const client = handle.client;
@@ -1187,10 +1262,6 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
     > = savedTriggers.map((trigger) => `DROP TRIGGER IF EXISTS ${quoteIdentifier(trigger.name)}`);
 
     for (const table of dump.tables) {
-      if (!TABLE_SET.has(table.name)) {
-        errors.push(`unknown table in dump: ${table.name}`);
-        continue;
-      }
       restoreStatements.push(`DELETE FROM ${quoteIdentifier(table.name)}`);
       if (table.rows.length === 0) {
         counts[table.name] = 0;
@@ -1215,22 +1286,10 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
             ? null
             : (decodeValue(row[column]) as string | number | bigint | Uint8Array | null),
         );
-        if (needsExplicitRowid) args.unshift(Number(row["__rowid"] ?? 0));
+        if (needsExplicitRowid) args.unshift(row["__rowid"] as number);
         restoreStatements.push({ sql, args });
       }
       counts[table.name] = table.rows.length;
-    }
-    if (errors.length > 0) {
-      return {
-        ok: false,
-        tables: {},
-        expectedTables: TABLE_NAMES.length,
-        fkViolations: 0,
-        mediaVerified: 0,
-        mediaFailed: [],
-        ftsAvailable: false,
-        errors,
-      };
     }
     // Rebase each stream once, while derived writes (including head advancement)
     // are still disabled. Keep historical rows intact for disaster recovery.
@@ -1543,36 +1602,7 @@ export async function verifyDailyBackup(input: {
       manifest,
     };
   }
-  if (!Array.isArray(manifest.tables) || manifest.tables.length !== TABLE_NAMES.length) {
-    return {
-      ok: false,
-      reason: "manifest_tables",
-      artifactKey,
-      manifestKey,
-      artifactSha256: null,
-      manifest,
-    };
-  }
-  const tableNames = new Set<string>();
-  for (const table of manifest.tables) {
-    if (
-      !TABLE_SET.has(table.name) ||
-      tableNames.has(table.name) ||
-      !Number.isInteger(table.rows) ||
-      table.rows < 0
-    ) {
-      return {
-        ok: false,
-        reason: "manifest_tables",
-        artifactKey,
-        manifestKey,
-        artifactSha256: null,
-        manifest,
-      };
-    }
-    tableNames.add(table.name);
-  }
-  if (tableNames.size !== TABLE_SET.size) {
+  if (!validManifestTables(manifest.tables)) {
     return {
       ok: false,
       reason: "manifest_tables",

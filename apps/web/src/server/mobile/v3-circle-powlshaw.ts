@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import sanitizeHtml from "sanitize-html";
 import {
   MOBILE_V3_ENDPOINTS,
   compositeCursorSchema,
   cacheTag,
+  hasVisibleText,
   type MobileV3EndpointId,
   type MobileV3Request,
   type MobileErrorCodeV3,
@@ -13,9 +15,11 @@ import { sanitizeWorkHtml } from "../../lib/server/workskin-sandbox";
 import { notificationAccess } from "../askbox/policy";
 import { withWriteTransaction } from "../auth/identity";
 import { getSessionActor } from "../auth/session";
+import { schedulePendingTagDrain } from "../cache/drain";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { getDatabase, type LibsqlClient } from "../db";
 import { loadInboxSummary, markInboxRead } from "../notifications/inbox";
+import { loadPublicAccountBadges } from "../auth/public-badges";
 import { normalizeAnthologySlugs } from "../queries/anthology";
 import { loadAllPublicBulletins } from "../queries/home";
 import { loadSalonThreadDetailView } from "../queries/salon";
@@ -143,7 +147,7 @@ function mutation<I extends Mutation>(
       .update(JSON.stringify([id, input]))
       .digest("hex");
     const key = [ctx.user, (input as MobileV3Request<Mutation>).operationId];
-    return withWriteTransaction(ctx.db, async (tx) => {
+    const committed = await withWriteTransaction(ctx.db, async (tx) => {
       const db = tx as unknown as DB;
       const existing = (
         await db.execute({
@@ -175,6 +179,13 @@ function mutation<I extends Mutation>(
       });
       return result;
     });
+    if (
+      id === "POST powlshaw/salon/reply" ||
+      (id === "POST circle/excerpts/react" &&
+        (input as MobileV3Request<"POST circle/excerpts/react">).entityKind === "salon")
+    )
+      schedulePendingTagDrain();
+    return committed;
   });
 }
 
@@ -307,10 +318,21 @@ export const saveShareV3 = mutation("POST circle/shares", async ({ db, user }, i
   if (input.kind === "book") {
     const prev = (
       await db.execute({
-        sql: "SELECT id,revision FROM local_reading_shares WHERE user_id=? AND book_identity=?",
+        sql: `SELECT s.id,s.revision,${fields} FROM local_reading_shares s WHERE user_id=? AND book_identity=?`,
         args: [user, input.bookIdentity],
       })
     ).rows[0];
+    // Retry after step one committed. Never resurrect a withdrawal or overwrite a changed policy.
+    if (
+      prev &&
+      input.reuseMatching &&
+      !input.expectedRevision &&
+      input.policyMask > 0 &&
+      Object.entries(metadata(prev)).every(
+        ([key, value]) => value === (input[key as keyof typeof input] ?? null),
+      )
+    )
+      return bookCard(prev);
     checkRevision(Number(prev?.revision ?? 0), input.expectedRevision);
     const id = String(prev?.id ?? randomUUID());
     const values = [
@@ -433,6 +455,8 @@ export const excerptsV3 = device("GET circle/excerpts", async ({ db, user }, inp
   return { items: rows.map(excerptCard), nextCursor };
 });
 export const saveExcerptV3 = mutation("POST circle/excerpts", async ({ db, user }, input) => {
+  if (!hasVisibleText(input.quoteText) && !hasVisibleText(input.noteText))
+    fail(400, "invalid_input");
   const id = input.excerptRef ?? randomUUID();
   const share = (
     await db.execute({
@@ -483,11 +507,40 @@ async function requireExcerpt(db: DB, id: string) {
   });
   if (!result.rows.length) missing();
 }
+// As with mobile essay drafts, store one row per record in the v0016
+// key/value store. Hex keeps list keys disjoint and prefix scans indexed.
+// Recheck list visibility and live shares on every write and feed projection.
+function listPrefix(id: string, kind: "like" | "reply") {
+  return `mobile.circle.list.${Buffer.from(id).toString("hex")}.${kind}.`;
+}
+async function requireList(db: DB, id: string) {
+  const { rows } = await db.execute({
+    sql: `SELECT 1 FROM circle_book_lists l
+    WHERE l.id=? AND ${publicList} AND ${nonempty}`,
+    args: [id],
+  });
+  if (!rows.length) missing();
+}
 export const replyExcerptV3 = mutation(
   "POST circle/excerpts/reply",
   async ({ db, user }, input) => {
-    await requireExcerpt(db, input.excerptRef);
+    if (!hasVisibleText(input.body)) fail(400, "invalid_input");
     const id = randomUUID();
+    if (input.entityKind === "list") {
+      await requireList(db, input.excerptRef);
+      const now = new Date().toISOString();
+      await db.execute({
+        sql: "INSERT INTO site_settings(key,value_json,updated_by_id,updated_at) VALUES(?,?,?,?)",
+        args: [
+          listPrefix(input.excerptRef, "reply") + now + "." + id,
+          JSON.stringify({ id, body: input.body }),
+          user,
+          now,
+        ],
+      });
+      return { id, revision: 1 };
+    }
+    await requireExcerpt(db, input.excerptRef);
     await db.execute({
       sql: "INSERT INTO local_excerpt_replies(id,excerpt_id,user_id,body,created_at) VALUES(?,?,?,?,?)",
       args: [id, input.excerptRef, user, input.body, new Date().toISOString()],
@@ -495,9 +548,48 @@ export const replyExcerptV3 = mutation(
     return { id, revision: 1 };
   },
 );
+function salonLikePrefix(ref: string) {
+  return "mobile.salon.like." + Buffer.from(ref).toString("hex") + ".";
+}
 export const reactExcerptV3 = mutation(
   "POST circle/excerpts/react",
-  async ({ db, user }, { excerptRef, desiredState }) => {
+  async ({ db, user }, { excerptRef, desiredState, entityKind }) => {
+    if (entityKind === "list" || entityKind === "salon") {
+      if (entityKind === "salon") {
+        const target = (
+          await db.execute({
+            sql: `SELECT channel FROM (${salonSource(user)}) WHERE ref=?`,
+            args: [user, user, excerptRef],
+          })
+        ).rows[0];
+        if (!target) missing();
+        const channel =
+          target.channel === "notes" || target.channel === "threads" ? target.channel : "folios";
+        await mergePendingTagsInTransaction(
+          db,
+          [cacheTag.salon(), cacheTag.salon(channel)],
+          new Date(),
+        );
+      } else await requireList(db, excerptRef);
+      const prefix =
+        entityKind === "salon" ? salonLikePrefix(excerptRef) : listPrefix(excerptRef, "like");
+      const key = prefix + createHash("sha256").update(user).digest("hex");
+      if (desiredState)
+        await db.execute({
+          sql: "INSERT OR IGNORE INTO site_settings(key,value_json,updated_by_id,updated_at) VALUES(?,'true',?,?)",
+          args: [key, user, new Date().toISOString()],
+        });
+      else
+        await db.execute({
+          sql: "DELETE FROM site_settings WHERE key=? AND updated_by_id=?",
+          args: [key, user],
+        });
+      const { rows } = await db.execute({
+        sql: "SELECT count(*) n FROM site_settings WHERE key>=? AND key<? AND updated_by_id IS NOT NULL",
+        args: [prefix, prefix + "~"],
+      });
+      return { active: desiredState, count: Number(rows[0]?.n) };
+    }
     await requireExcerpt(db, excerptRef);
     if (desiredState)
       await db.execute({
@@ -540,12 +632,90 @@ export const validateV3 = device("POST circle/validate", async ({ db, user }, { 
   };
 });
 
+async function feedInteractions(db: DB, visible: Row[], user: string) {
+  const byEntry = new Map<
+    string,
+    { likeCount: number; viewerLiked: boolean; replyCount: number; replies: unknown[] }
+  >();
+  if (!visible.length) return byEntry;
+  const ids = (kind: string) =>
+    JSON.stringify(visible.filter((r) => r.kind === kind).map((r) => String(r.ref)));
+  const listKeys = JSON.stringify(
+    visible
+      .filter((r) => r.kind === "list")
+      .map((r) => ({
+        id: r.ref,
+        likes: listPrefix(String(r.ref), "like"),
+        replies: listPrefix(String(r.ref), "reply"),
+      })),
+  );
+  // Filter ids through the gated feed first. Bound the reply preview per entry.
+  const { rows } = await db.execute({
+    sql: `WITH lists AS (SELECT json_extract(value,'$.id') ref,json_extract(value,'$.likes') likes,
+      json_extract(value,'$.replies') replies FROM json_each(?)),
+    reactions AS (
+      SELECT 'bubble' kind,bubble_id ref,user_id actor FROM margin_bubble_reactions
+        WHERE kind='agree' AND bubble_id IN (SELECT value FROM json_each(?))
+      UNION ALL SELECT 'excerpt',excerpt_id,user_id FROM local_excerpt_reactions
+        WHERE excerpt_id IN (SELECT value FROM json_each(?))
+      UNION ALL SELECT 'list',l.ref,s.updated_by_id FROM lists l JOIN site_settings s
+        ON s.key>=l.likes AND s.key<l.likes||'~' WHERE s.updated_by_id IS NOT NULL
+    ), replies AS (
+      SELECT 'bubble' kind,bubble_id ref,id,display_name author,content_text body,created_at stamp,user_id actor FROM margin_bubble_replies
+        WHERE bubble_id IN (SELECT value FROM json_each(?))
+      UNION ALL SELECT 'excerpt',r.excerpt_id,r.id,u.profile_nickname,r.body,r.created_at,r.user_id
+        FROM local_excerpt_replies r JOIN users u ON u.id=r.user_id
+        WHERE r.deleted_at IS NULL AND r.excerpt_id IN (SELECT value FROM json_each(?))
+      UNION ALL SELECT 'list',l.ref,json_extract(s.value_json,'$.id'),u.profile_nickname,
+        json_extract(s.value_json,'$.body'),s.updated_at,u.id FROM lists l JOIN site_settings s
+        ON s.key>=l.replies AND s.key<l.replies||'~' JOIN users u ON u.id=s.updated_by_id
+    ), ranked AS (
+      SELECT *,row_number() OVER(PARTITION BY kind,ref ORDER BY stamp DESC,id DESC) pos,
+        count(*) OVER(PARTITION BY kind,ref) total FROM replies
+    )
+    SELECT kind,ref,count(*) likes,max(actor=?) liked,NULL id,NULL author,NULL body,NULL stamp,0 total,NULL actor FROM reactions GROUP BY kind,ref
+    UNION ALL SELECT kind,ref,0,0,id,author,body,stamp,total,actor FROM ranked WHERE pos<=20 ORDER BY stamp,id`,
+    args: [listKeys, ids("bubble"), ids("excerpt"), ids("bubble"), ids("excerpt"), user],
+  });
+  const badges = await loadPublicAccountBadges(
+    db,
+    rows.map((row) => (row.actor ? String(row.actor) : null)),
+  );
+  for (const row of [...visible, ...rows]) {
+    const key = `${row.kind}:${row.ref}`;
+    const entry = byEntry.get(key) ?? {
+      likeCount: 0,
+      viewerLiked: false,
+      replyCount: 0,
+      replies: [] as unknown[],
+    };
+    if (row.likes) {
+      entry.likeCount = Number(row.likes);
+      entry.viewerLiked = !!row.liked;
+    }
+    if (row.total) {
+      entry.replyCount = Number(row.total);
+      entry.replies.push({
+        id: row.id,
+        authorName: String(row.author ?? "").trim() || "成员",
+        authorAvatarUrl: badges.get(String(row.actor))?.avatarUrl ?? null,
+        body: row.body,
+        createdAt: row.stamp,
+      });
+    }
+    byEntry.set(key, entry);
+  }
+  return byEntry;
+}
+
 export const feedV3 = device("GET circle/feed", async ({ db, user }, input) => {
   const { rows, nextCursor } = await page(
     db,
     input,
     `SELECT f.seq sort_key,f.entity_ref ref,f.kind,f.created_at activity_at,
-    m.display_name,m.quote_exact,m.note_text bubble_note,b.slug,ch.chapter_index,${excerptFields}
+    m.display_name,m.quote_exact,m.note_text bubble_note,b.slug,ch.chapter_index,
+      COALESCE(m.user_id,x.user_id,l.user_id) AS actor,
+      ${excerptFields}
     FROM mobile_circle_feed f
     LEFT JOIN margin_bubbles m ON f.kind='bubble' AND m.id=f.entity_ref
     LEFT JOIN reading_chapters ch ON m.target_id=ch.id
@@ -568,13 +738,21 @@ export const feedV3 = device("GET circle/feed", async ({ db, user }, input) => {
     db,
     rows.filter((r) => r.kind === "list").map((r) => String(r.ref)),
   );
+  const interactions = await feedInteractions(db, rows, user);
+  const badges = await loadPublicAccountBadges(
+    db,
+    rows.map((row) => String(row.actor)),
+  );
   const items = rows
     .map((row) => {
       const activity = {
+        ...interactions.get(`${row.kind}:${row.ref}`),
         kind: row.kind,
         entityRef: row.ref,
         createdAt: row.activity_at,
         author: row.display_name || row.nickname,
+        authorAvatarUrl: badges.get(String(row.actor))?.avatarUrl ?? null,
+        bookCoverUrl: null,
       };
       if (row.kind === "bubble")
         return {
@@ -638,11 +816,56 @@ async function penNames(db: DB, slugs: string[]) {
   }
   return names;
 }
+// Number public submissions before applying search or cursor filters.
+const catalogSlots = `WITH eligible AS (
+ SELECT w.id work_id,root.id edition_id,root.slug edition_slug,root.title edition_title,t.name track_label,
+ e.slug event_slug,e.sort_order round_order,e.created_at round_time,t.sort_order track_order,t.slug track_slug,
+ sub.sort_order submission_order,sub.initial_submitted_at submitted_at,
+ row_number() OVER(PARTITION BY root.id,w.id ORDER BY e.sort_order,e.created_at,t.sort_order,sub.sort_order,sub.id) choice
+ FROM event_submissions sub JOIN works w ON w.id=sub.work_id AND w.visibility='published'
+ JOIN event_tracks t ON t.id=sub.track_id AND t.event_id=sub.event_id
+ JOIN events e ON e.id=sub.event_id AND e.taken_down_at IS NULL
+ JOIN events root ON root.id=coalesce(e.parent_event_id,e.id) AND root.taken_down_at IS NULL
+ WHERE sub.advancement_status<>'withdrawn'
+), numbered AS (
+ SELECT *,row_number() OVER(PARTITION BY edition_id ORDER BY round_order,round_time,track_order,track_slug,submission_order,submitted_at,work_id) AS ordinal
+ FROM eligible WHERE choice=1
+)`;
+async function editions(db: DB) {
+  const { rows } =
+    await db.execute(`SELECT root.id,root.slug,root.title,root.category,root.edition_number,
+    root.manifesto_markdown, count(DISTINCT w.id) work_count
+    FROM events root LEFT JOIN events e ON (e.id=root.id OR e.parent_event_id=root.id) AND e.taken_down_at IS NULL
+    LEFT JOIN event_submissions sub ON sub.event_id=e.id AND sub.advancement_status<>'withdrawn'
+    LEFT JOIN works w ON w.id=sub.work_id AND w.visibility='published'
+    WHERE root.parent_event_id IS NULL AND root.taken_down_at IS NULL
+    GROUP BY root.id ORDER BY root.sort_order,root.created_at DESC,root.id`);
+  return rows.map((r) => ({
+    id: r.id,
+    slug: r.slug,
+    title: r.title,
+    editionNumber: String(r.edition_number ?? ""),
+    kind: r.category === "powlshaw_main" ? "contest" : "event",
+    theme:
+      plainText(String(r.manifesto_markdown))
+        .trim()
+        .split(/\r?\n/)[0]
+        ?.replace(/^#+\s*/, "")
+        .slice(0, 160) ?? "",
+    workCount: Number(r.work_count),
+  }));
+}
 function workCard(row: Row, names: Map<string, string[]>) {
+  const penNames = names.get(String(row.slug)) ?? ["佚名"];
   return {
     slug: row.slug,
     title: row.title,
-    penNames: names.get(String(row.slug)) ?? ["佚名"],
+    penNames,
+    penName: penNames.join("、"),
+    wordCount: Number(row.word_count ?? 0),
+    editionSlug: String(row.edition_slug ?? ""),
+    trackLabel: String(row.track_label ?? ""),
+    ordinal: row.ordinal == null ? "" : String(row.ordinal).padStart(2, "0"),
     visibility: row.visibility,
     revision: row.version,
   };
@@ -650,13 +873,9 @@ function workCard(row: Row, names: Map<string, string[]>) {
 export const catalogV3 = endpoint("GET powlshaw/library/catalog", async ({ db }, input) => {
   const args: Args = [];
   let filter = "";
-  if (input.eventSlug) {
-    filter += ` AND EXISTS(SELECT 1 FROM event_submissions sub JOIN events e ON e.id=sub.event_id
-      JOIN events root ON root.slug=? AND root.taken_down_at IS NULL
-      WHERE sub.work_id=w.id AND sub.advancement_status<>'withdrawn' AND e.taken_down_at IS NULL
-      AND (e.id=root.id OR e.parent_event_id=root.id))`;
-    args.push(input.eventSlug);
-  }
+  const slotFilter = input.eventSlug ? "WHERE edition_slug=?" : "";
+  if (input.eventSlug) args.push(input.eventSlug);
+  if (input.eventSlug) filter += " AND slot.edition_id IS NOT NULL";
   if (input.query) {
     filter += ` AND (instr(lower(w.title),lower(?))>0 OR EXISTS(SELECT 1 FROM work_authors wa
       JOIN authors a ON a.id=wa.author_id AND a.claimed_by_user_id IS NOT NULL
@@ -666,8 +885,12 @@ export const catalogV3 = endpoint("GET powlshaw/library/catalog", async ({ db },
   const { rows, nextCursor } = await page(
     db,
     input,
-    `SELECT COALESCE(w.initial_published_at,w.created_at) sort_key,w.slug ref,
-    w.slug,w.title,w.version,w.visibility FROM works w WHERE w.visibility='published' ${filter}`,
+    `${catalogSlots}, candidates AS (
+        SELECT *,row_number() OVER(PARTITION BY work_id ORDER BY submitted_at DESC,edition_id) preferred
+        FROM numbered ${slotFilter}
+    ) SELECT COALESCE(w.initial_published_at,w.created_at) sort_key,w.slug ref,
+    w.slug,w.title,w.word_count,w.version,w.visibility,slot.edition_slug,slot.ordinal,slot.track_label
+    FROM works w LEFT JOIN candidates slot ON slot.work_id=w.id AND slot.preferred=1 WHERE w.visibility='published' ${filter}`,
     args,
   );
   const visible = rows.filter((row) => isPublicWorkSlug(String(row.slug)));
@@ -675,7 +898,11 @@ export const catalogV3 = endpoint("GET powlshaw/library/catalog", async ({ db },
     db,
     visible.map((row) => String(row.slug)),
   );
-  return { items: visible.map((row) => workCard(row, names)), nextCursor };
+  return {
+    items: visible.map((row) => workCard(row, names)),
+    nextCursor,
+    ...(!input.cursor ? { editions: await editions(db) } : {}),
+  };
 });
 
 export const workV3 = endpoint("GET powlshaw/library/work", async ({ db }, input) => {
@@ -691,9 +918,11 @@ export const workV3 = endpoint("GET powlshaw/library/work", async ({ db }, input
   const row =
     (
       await db.execute({
-        sql: `SELECT w.slug,w.title,w.visibility,COALESCE(c.version,w.version) version
+        sql: `${catalogSlots} SELECT w.slug,w.title,w.visibility,w.word_count,slot.edition_slug,slot.edition_title,slot.ordinal,slot.track_label,slot.event_slug,slot.track_slug,COALESCE(c.version,w.version) version
     FROM works w LEFT JOIN work_chapters c ON c.work_id=w.id AND c.slug=? AND c.visibility='published'
-    WHERE w.slug=? AND w.visibility='published' AND (w.structure_mode<>'multi_chapter' OR c.id IS NOT NULL)`,
+    LEFT JOIN numbered slot ON slot.work_id=w.id
+    WHERE w.slug=? AND w.visibility='published' AND (w.structure_mode<>'multi_chapter' OR c.id IS NOT NULL)
+    ORDER BY slot.submitted_at DESC,slot.edition_id LIMIT 1`,
         args: [chapterSlug, input.slug],
       })
     ).rows[0] ?? missing();
@@ -703,24 +932,136 @@ export const workV3 = endpoint("GET powlshaw/library/work", async ({ db }, input
   const marked = view.reading.contentHtml.replace(/<span\b[^>]*>/gi, (tag) =>
     /\sdata-heimu=["']true["']|\sclass=["'](?:[^"']*\s)?ps-block-heimu(?:\s[^"']*)?["']/i.test(tag)
       ? `<span class="${marker}">`
-      : tag,
+      : /\sdata-footnote=["']true["']/i.test(tag)
+        ? `<span class="${marker}-footnote">`
+        : /\sdata-sidenote=["']true["']/i.test(tag)
+          ? `<span class="${marker}-sidenote">`
+          : tag,
   );
-  const sanitizedHtml = sanitizeWorkHtml(marked, input.slug).html.replaceAll(
-    `class="${marker}"`,
-    'class="ps-block-heimu" data-heimu="true"',
-  );
+  const sanitizedHtml = sanitizeWorkHtml(marked, input.slug)
+    .html.replaceAll(`class="${marker}"`, 'class="ps-block-heimu" data-heimu="true"')
+    .replaceAll(`class="${marker}-footnote"`, 'class="ps-data-footnote" data-footnote="true"')
+    .replaceAll(`class="${marker}-sidenote"`, 'class="ps-data-sidenote" data-sidenote="true"');
+  const names = await penNames(db, [input.slug]);
+  const toc = view.toc.map((item, index) => ({
+    slug: item.chapterSlug ?? `chapter-${index + 1}`,
+    title: item.title,
+    ordinal: index + 1,
+    ...(item.wordCount === null ? {} : { wordCount: item.wordCount }),
+    isCurrent: item.chapterSlug === chapterSlug,
+  }));
+  const currentToc = toc.find((item) => item.isCurrent);
+  const currentChapter = view.currentChapter
+    ? {
+        slug: view.currentChapter.slug,
+        title: view.currentChapter.title,
+        ordinal: currentToc?.ordinal ?? 1,
+        prevChapterSlug: view.currentChapter.prevChapterSlug,
+        nextChapterSlug: view.currentChapter.nextChapterSlug,
+      }
+    : null;
+  const sidenotes = view.reading.sidenotes.map((note) => ({
+    id: note.id,
+    ...(note.label ? { label: note.label } : {}),
+    body: plainText(note.contentHtml),
+  }));
+  const backlinks: Array<{
+    id: string;
+    kind: "folio" | "event" | "thread" | "note";
+    title: string;
+    subtitle?: string;
+    targetSlug?: string;
+    trackSlug?: string;
+    postId?: string;
+  }> = [];
+  if (view.backlinks.volume) {
+    backlinks.push({
+      id: `volume:${view.backlinks.volume.slug}`,
+      kind: "folio",
+      title: view.backlinks.volume.title,
+      targetSlug: view.backlinks.volume.slug,
+    });
+  }
+  if (view.backlinks.eventReviews) {
+    backlinks.push({
+      id: `event-reviews:${input.slug}`,
+      kind: "event",
+      title: "event reviews",
+      subtitle: String(view.backlinks.eventReviews.count),
+      targetSlug: String(row.event_slug ?? row.edition_slug ?? ""),
+      ...(typeof row.track_slug === "string" && row.track_slug.length > 0
+        ? { trackSlug: row.track_slug }
+        : {}),
+    });
+  }
+  for (const echo of view.backlinks.salonEchoes) {
+    backlinks.push({
+      id: echo.postRef,
+      kind: echo.channel === "threads" ? "thread" : "note",
+      title: echo.title ?? echo.excerpt,
+      subtitle: echo.displayName,
+      postId: echo.postRef,
+    });
+  }
+  const comments: Array<{
+    id: string;
+    authorName: string;
+    authorAvatarUrl?: string | null;
+    body: string;
+    createdAt: string;
+  }> = [];
+  type CommentEntry =
+    (typeof view.comments)[number] | (typeof view.comments)[number]["replies"][number];
+  const appendComment = (entry: CommentEntry) => {
+    if (entry.entry.kind === "comment") {
+      comments.push({
+        id: entry.commentRef,
+        authorName: entry.entry.displayName,
+        authorAvatarUrl: entry.entry.publicProfile?.avatarUrl ?? null,
+        body: plainText(entry.entry.contentHtml),
+        createdAt: entry.dateLabel ?? "",
+      });
+    }
+    for (const reply of entry.replies ?? []) appendComment(reply);
+  };
+  for (const comment of view.comments) appendComment(comment);
+  const adjacent = {
+    prev: view.adjacentNavigation.prevWork
+      ? {
+          slug: view.adjacentNavigation.prevWork.slug,
+          title: view.adjacentNavigation.prevWork.title,
+          penName: view.adjacentNavigation.prevWork.bylineLabel || "Anonymous",
+        }
+      : null,
+    next: view.adjacentNavigation.nextWork
+      ? {
+          slug: view.adjacentNavigation.nextWork.slug,
+          title: view.adjacentNavigation.nextWork.title,
+          penName: view.adjacentNavigation.nextWork.bylineLabel || "Anonymous",
+        }
+      : null,
+  };
   return {
-    ...workCard(row, await penNames(db, [input.slug])),
+    ...workCard(row, names),
     allowBookshelf: false,
     chapterSlug,
     sanitizedHtml,
-    hasHeimuSpoiler: /\bps-block-heimu\b|\[黑幕\]/u.test(sanitizedHtml),
+    hasHeimuSpoiler:
+      sanitizedHtml.includes("ps-block-heimu") || sanitizedHtml.includes("[\u9ED1\u5E55]"),
+    ...(view.work.subtitleHook ? { subtitle: view.work.subtitleHook } : {}),
+    editionTitle: String(row.edition_title ?? ""),
+    updatedStampLabel: view.updatedStampLabel,
+    toc,
+    currentChapter,
+    sidenotes,
+    backlinks,
+    adjacent,
+    comments,
   };
 });
 
-const collectionKind = `CASE WHEN p.channel='notes' THEN 'note' WHEN p.prefix_tag='${PERSONAL_COLLECTION_TAG}' THEN 'folio' ELSE 'thread' END`;
+const collectionKind = `CASE WHEN p.prefix_tag='${PERSONAL_COLLECTION_TAG}' OR p.channel='folios' THEN 'folio' WHEN p.channel='notes' THEN 'note' ELSE 'thread' END`;
 
-// Filter quote-bearing posts before pagination; do not expose a hidden source via a title.
 function salonSource(user: string | null, detail = false) {
   const works = user ? "IN ('published','members_only')" : "='published'";
   const posts = user ? "IN ('public','members_only')" : "='public'";
@@ -728,48 +1069,282 @@ function salonSource(user: string | null, detail = false) {
   const field = (key: string) => `json_extract(${snapshot},'$.${key}')`;
   return `SELECT p.id ref,p.is_pinned||':'||p.last_activity_at sort_key,${collectionKind} kind,p.title,
     p.display_name author,p.visibility,p.created_at,p.updated_at,NULL slug,NULL version,
-    ${detail ? "p.body_markdown" : "NULL"} body
-    FROM salon_posts p WHERE p.deleted_at IS NULL AND p.is_collapsed=0 AND p.channel IN ('notes','threads') AND p.visibility ${posts}
+    CASE WHEN ${field("targetType")}='book_chapter' THEN 0
+         WHEN ${field("targetType")}='work_chapter' THEN EXISTS(
+           SELECT 1 FROM work_chapters c WHERE c.work_id=p.source_work_id
+             AND c.slug=${field("chapterSlug")} AND c.visibility='published')
+         ELSE 1 END AS public_source,
+    ${detail ? "p.body_markdown" : "NULL"} body,
+    ${detail ? "p.body_markdown" : "substr(p.body_markdown,1,160)"} summary,
+    p.body_markdown,p.body_html,p.source_ref_json,p.source_work_id,p.referenced_work_ids_json,p.collection_notes_json,
+    p.user_id,p.prefix_tag,p.channel,p.replies_count reply_count,p.is_pinned pinned,
+    CASE WHEN p.channel='threads' THEN '\u8BA8\u8BBA' ELSE '\u968F\u7B14' END category_label
+    FROM salon_posts p WHERE p.deleted_at IS NULL AND p.is_collapsed=0 AND p.channel IN ('notes','threads','folios') AND p.visibility ${posts}
     AND (p.source_ref_json IS NULL OR json_valid(p.source_ref_json))
-    AND CASE WHEN ${field("targetType")}='book_chapter' THEN
-      EXISTS(SELECT 1 FROM reading_books b LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=?
-        WHERE ? IS NOT NULL AND (b.id=${field("bookId")} OR (${field("bookId")} IS NULL AND b.slug=${field("bookSlug")}))
-        AND ${READING_GATE_SQL})
-      WHEN p.source_work_id IS NOT NULL THEN EXISTS(SELECT 1 FROM works w
-        WHERE w.id=p.source_work_id AND w.visibility ${works}
-        AND (w.visibility='published' OR (p.visibility='members_only' AND COALESCE(${field("d22AudienceRestricted")},0)=0))
-        AND (COALESCE(${field("targetType")},'')<>'work_chapter' OR EXISTS(SELECT 1 FROM work_chapters c
-          WHERE c.work_id=w.id AND c.slug=${field("chapterSlug")} AND c.visibility ${works})))
-      ELSE p.source_ref_json IS NULL AND COALESCE(p.prefix_tag,'')<>'摘句' END
+    AND CASE
+      WHEN ${field("targetType")}='book_chapter' THEN
+        EXISTS(SELECT 1 FROM reading_books b LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=?
+          WHERE ? IS NOT NULL AND (b.id=${field("bookId")} OR (${field("bookId")} IS NULL AND b.slug=${field("bookSlug")}))
+          AND ${READING_GATE_SQL})
+      WHEN ${field("targetType")} IN ('work','work_chapter') THEN
+        EXISTS(SELECT 1 FROM works w
+          WHERE w.id=p.source_work_id AND w.visibility ${works}
+          AND (w.visibility='published' OR (p.visibility='members_only' AND COALESCE(${field("d22AudienceRestricted")},0)=0))
+          AND (COALESCE(${field("targetType")},'')<>'work_chapter' OR EXISTS(SELECT 1 FROM work_chapters c
+            WHERE c.work_id=w.id AND c.slug=${field("chapterSlug")} AND c.visibility ${works})))
+      ELSE 1
+    END
     UNION ALL SELECT 'work:'||w.slug,w.folio_pinned||':'||COALESCE(w.initial_published_at,w.created_at),'folio',w.title,
       NULL,CASE WHEN w.visibility='published' THEN 'public' ELSE 'members_only' END,
-      COALESCE(w.initial_published_at,w.created_at),NULL,w.slug,w.version,
-      ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,2000))" : "NULL"}
+      COALESCE(w.initial_published_at,w.created_at),NULL,w.slug,w.version,w.visibility='published',
+      ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),w.content_html)" : "NULL"} body,
+      ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,2000))" : "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,160))"} summary,
+      COALESCE(NULLIF(w.subtitle_hook,''),w.content_html),w.content_html,NULL,NULL,NULL,NULL,
+      NULL,NULL,NULL,0,w.folio_pinned,'\u5408\u96C6' category_label
       FROM works w WHERE w.folio_listed=1 AND w.visibility ${works}`;
 }
-function postCard(row: Row, names: Map<string, string[]>) {
+
+type SalonRich = {
+  sanitizedHtml: string;
+  bodyMarkdown: string;
+  prefixTag: string | null;
+  folioType?: "official_work" | "personal_collection";
+  workSlug?: string;
+  quoteText?: string;
+  sourceWork?: {
+    slug: string;
+    title: string;
+    penName: string;
+    chapterSlug?: string;
+    visibility: "published" | "members_only";
+    isPublic: boolean;
+  } | null;
+  linkedWorks: { slug: string; title: string; penName: string; trackLabel?: string }[];
+  publishedMonth: string;
+  likeCount: number;
+  viewerLiked: boolean;
+};
+
+function parseSalonSnapshot(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || raw.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function parseSalonReferenceIds(raw: unknown): string[] {
+  if (typeof raw !== "string" || raw.length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string" && value.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeSalonHtml(raw: string): string {
+  return sanitizeHtml(raw || "", {
+    allowedTags: [
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "p",
+      "br",
+      "blockquote",
+      "em",
+      "strong",
+      "u",
+      "del",
+      "ins",
+      "ul",
+      "ol",
+      "li",
+      "a",
+      "code",
+      "pre",
+      "span",
+      "figure",
+      "figcaption",
+      "img",
+    ],
+    allowedAttributes: {
+      "*": ["class", "id", "title"],
+      a: ["href", "rel"],
+      img: ["src", "alt", "width", "height"],
+      span: ["class", "data-heimu", "data-footnote", "data-sidenote"],
+    },
+    allowedClasses: { "*": ["ps-block-heimu"] },
+    allowedSchemes: ["http", "https", "mailto"],
+    allowProtocolRelative: false,
+    transformTags: {
+      a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer nofollow" }),
+    },
+  });
+}
+
+async function salonRichRows(
+  db: DB,
+  rows: readonly Row[],
+  user: string | null,
+): Promise<Map<string, SalonRich>> {
+  const works = user ? "IN ('published','members_only')" : "='published'";
+  const sourceIds = [
+    ...new Set(rows.map((row) => String(row.source_work_id ?? "")).filter(Boolean)),
+  ];
+  const linkedIds = [
+    ...new Set(rows.flatMap((row) => parseSalonReferenceIds(row.referenced_work_ids_json))),
+  ];
+  const allWorkIds = [...new Set([...sourceIds, ...linkedIds])];
+  const workRows =
+    allWorkIds.length === 0
+      ? []
+      : (
+          await db.execute({
+            sql: `SELECT w.id,w.slug,w.title,w.visibility,
+          (SELECT t.name FROM event_submissions es JOIN event_tracks t ON t.id=es.track_id
+             JOIN events e ON e.id=es.event_id
+            WHERE es.work_id=w.id AND es.advancement_status<>'withdrawn' AND e.taken_down_at IS NULL
+            ORDER BY e.created_at DESC,e.id DESC LIMIT 1) track_label
+           FROM works w WHERE w.id IN (${allWorkIds.map(() => "?").join(",")}) AND w.visibility ${works}`,
+            args: allWorkIds,
+          })
+        ).rows;
+  const byId = new Map(workRows.map((row) => [String(row.id), row]));
+  const slugs = workRows.map((row) => String(row.slug));
+  const names = await penNames(db, slugs);
+  const penName = (slug: string) => (names.get(slug) ?? []).join(" / ") || "Anonymous";
+  const prefixes = rows.map((row) => ({ id: row.ref, prefix: salonLikePrefix(String(row.ref)) }));
+  const likes = rows.length
+    ? (
+        await db.execute({
+          sql: `WITH keys AS (SELECT json_extract(value,'$.id') ref,json_extract(value,'$.prefix') prefix FROM json_each(?))
+      SELECT k.ref,count(*) n,max(s.updated_by_id=?) liked FROM keys k JOIN site_settings s
+      ON s.key>=k.prefix AND s.key<k.prefix||'~' WHERE s.updated_by_id IS NOT NULL GROUP BY k.ref`,
+          args: [JSON.stringify(prefixes), user],
+        })
+      ).rows
+    : [];
+  const likesById = new Map(likes.map((row) => [row.ref, row]));
+  const rich = new Map<string, SalonRich>();
+  for (const row of rows) {
+    const snapshot = parseSalonSnapshot(row.source_ref_json);
+    const sourceRow = byId.get(String(row.source_work_id ?? ""));
+    const linkedWorks = parseSalonReferenceIds(row.referenced_work_ids_json)
+      .map((id) => byId.get(id))
+      .filter((entry): entry is Row => entry !== undefined)
+      .map((entry) => ({
+        slug: String(entry.slug),
+        title: String(entry.title),
+        penName: penName(String(entry.slug)),
+        ...(entry.track_label ? { trackLabel: String(entry.track_label) } : {}),
+      }));
+    // A published work can still have a members-only chapter.
+    const publicSource = sourceRow?.visibility === "published" && Number(row.public_source) === 1;
+    const sourceWork: SalonRich["sourceWork"] = sourceRow
+      ? {
+          slug: String(sourceRow.slug),
+          title: String(sourceRow.title),
+          penName: penName(String(sourceRow.slug)),
+          visibility: publicSource ? "published" : "members_only",
+          isPublic: publicSource,
+          ...(typeof snapshot.chapterSlug === "string" && snapshot.chapterSlug.length > 0
+            ? { chapterSlug: snapshot.chapterSlug }
+            : {}),
+        }
+      : null;
+    const bodyMarkdown = String(row.body_markdown ?? row.body ?? "");
+    const bodyHtml = String(row.body_html ?? row.body ?? "");
+    const kind = String(row.kind);
+    const folioType =
+      kind === "folio" ? (row.slug ? "official_work" : "personal_collection") : undefined;
+    rich.set(String(row.ref), {
+      sanitizedHtml: sanitizeSalonHtml(bodyHtml),
+      bodyMarkdown,
+      prefixTag: row.prefix_tag == null ? null : String(row.prefix_tag),
+      ...(folioType ? { folioType } : {}),
+      ...(kind === "folio" && row.slug ? { workSlug: String(row.slug) } : {}),
+      ...(typeof snapshot.quoteText === "string" && snapshot.quoteText.length > 0
+        ? { quoteText: snapshot.quoteText }
+        : {}),
+      sourceWork,
+      linkedWorks,
+      publishedMonth: String(row.created_at ?? "").slice(0, 7),
+      likeCount: Number(likesById.get(row.ref)?.n ?? 0),
+      viewerLiked: !!likesById.get(row.ref)?.liked,
+    });
+  }
+  return rich;
+}
+
+function postCard(
+  row: Row,
+  names: Map<string, string[]>,
+  rich: SalonRich,
+  badge?: { avatarUrl: string | null },
+) {
   return {
     postRef: row.ref,
     kind: row.kind,
     title: row.title || null,
-    author: row.slug ? (names.get(String(row.slug))?.join("、") ?? "佚名") : row.author || "成员",
+    author: row.slug
+      ? (names.get(String(row.slug))?.join(" / ") ?? "Anonymous")
+      : row.author || "Member",
+    ...(badge ? { authorAvatarUrl: badge.avatarUrl } : {}),
     visibility: row.visibility,
+    isPublic:
+      row.visibility === "public" &&
+      Number(row.public_source) === 1 &&
+      (!row.source_work_id || rich.sourceWork?.isPublic === true),
     createdAt: row.created_at,
     revision: row.version ?? revision(row),
+    summary: row.summary == null ? "" : plainText(String(row.summary)).slice(0, 160),
+    bodyMarkdown: rich.bodyMarkdown,
+    sanitizedHtml: rich.sanitizedHtml,
+    prefixTag: rich.prefixTag,
+    ...(rich.folioType ? { folioType: rich.folioType } : {}),
+    ...(rich.workSlug ? { workSlug: rich.workSlug } : {}),
+    ...(rich.quoteText ? { quoteText: rich.quoteText } : {}),
+    sourceWork: rich.sourceWork,
+    linkedWorks: rich.linkedWorks,
+    publishedMonth: rich.publishedMonth,
+    likeCount: rich.likeCount,
+    viewerLiked: rich.viewerLiked,
+    replyCount: Number(row.reply_count ?? 0),
+    pinned: Number(row.pinned ?? 0) === 1,
+    categoryLabel: String(row.category_label ?? ""),
   };
 }
 export const salonListV3 = endpoint("GET powlshaw/salon/list", async ({ db, user }, input) => {
   const { rows, nextCursor } = await page(
     db,
     input,
-    `SELECT * FROM (${salonSource(user)}) WHERE (? IS NULL OR kind=?)`,
-    [user, user, input.kind ?? null, input.kind ?? null],
+    `SELECT * FROM (${salonSource(user)}) WHERE (? IS NULL OR kind=?)
+      AND (? IS NULL OR substr(created_at,1,7)=?)`,
+    [user, user, input.kind ?? null, input.kind ?? null, input.month ?? null, input.month ?? null],
   );
   const names = await penNames(
     db,
     rows.filter((r) => r.slug).map((r) => String(r.slug)),
   );
-  return { items: rows.map((r) => postCard(r, names)), nextCursor };
+  const rich = await salonRichRows(db, rows, user);
+  const badges = await loadPublicAccountBadges(
+    db,
+    rows.map((row) => String(row.user_id ?? "")),
+  );
+  return {
+    items: rows.map((row) =>
+      postCard(row, names, rich.get(String(row.ref))!, badges.get(String(row.user_id ?? ""))),
+    ),
+    nextCursor,
+  };
 });
 
 async function actorFor({ db, token }: Viewer) {
@@ -786,9 +1361,11 @@ export const salonDetailV3 = endpoint("GET powlshaw/salon/detail", async (ctx, i
       })
     ).rows[0] ?? missing();
   if (row.slug) {
+    const names = await penNames(db, [String(row.slug)]);
+    const rich = (await salonRichRows(db, [row], user)).get(String(row.ref))!;
+    const badge = await loadPublicAccountBadges(db, [String(row.user_id ?? "")]);
     return {
-      ...postCard(row, await penNames(db, [String(row.slug)])),
-      bodyMarkdown: plainText(String(row.body)),
+      ...postCard(row, names, rich, badge.get(String(row.user_id ?? ""))),
       replies: { items: [], nextCursor: null },
     };
   }
@@ -797,20 +1374,26 @@ export const salonDetailV3 = endpoint("GET powlshaw/salon/detail", async (ctx, i
   const { rows, nextCursor } = await page(
     db,
     input,
-    `SELECT r.id ref,r.created_at sort_key,r.parent_reply_id,r.display_name,r.content_html
+    `SELECT r.id ref,r.created_at sort_key,r.parent_reply_id,r.display_name,r.content_html,r.user_id
     FROM salon_replies r WHERE r.post_id=?`,
     [input.postRef],
   );
+  const rich = (await salonRichRows(db, [row], user)).get(String(row.ref))!;
+  const badges = await loadPublicAccountBadges(
+    db,
+    rows.map((r) => String(r.user_id ?? "")),
+  );
+  const postBadge = await loadPublicAccountBadges(db, [String(row.user_id ?? "")]);
   return {
-    ...postCard(row, new Map()),
+    ...postCard(row, new Map(), rich, postBadge.get(String(row.user_id ?? ""))),
     author: view.item.post.displayName,
-    bodyMarkdown:
-      view.item.post.bodyHtml === null ? (view.item.post.quote?.quoteText ?? "") : row.body,
+    bodyMarkdown: rich.bodyMarkdown || (view.item.post.quote?.quoteText ?? ""),
     replies: {
       items: rows.map((r) => ({
         replyRef: r.ref,
         parentRef: r.parent_reply_id,
-        author: r.display_name || "成员",
+        author: r.display_name || "Member",
+        authorAvatarUrl: badges.get(String(r.user_id ?? ""))?.avatarUrl ?? null,
         bodyMarkdown: plainText(String(r.content_html)),
         createdAt: r.sort_key,
       })),
@@ -856,12 +1439,19 @@ export const salonReplyV3 = mutation("POST powlshaw/salon/reply", async (ctx, in
   const result = await createSalonReply(joined, {
     actor,
     postId: input.postRef,
-    rawInput: { contentMarkdown: input.bodyMarkdown, parentReplyId: input.parentRef ?? null },
+    rawInput: {
+      contentMarkdown: input.bodyMarkdown,
+      parentReplyId: input.parentReplyId ?? input.parentRef ?? null,
+    },
   });
   if (!result.ok) writeFailure(result.status, result.code);
   await mergePendingTagsInTransaction(
     ctx.db,
-    [cacheTag.salon(), cacheTag.salon(view.item.post.channel)],
+    [
+      cacheTag.salon(),
+      cacheTag.salon(view.item.post.channel),
+      ...(view.item.visibility === "public" ? [cacheTag.home()] : []),
+    ],
     new Date(),
   );
   return { id: result.replyId, revision: 1 };

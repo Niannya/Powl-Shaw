@@ -20,6 +20,7 @@
     "migration:verify": "node --import ./scripts/ts-run.mjs apps/web/scripts/verify-migration.ts",
     "search:repair": "node --import ./scripts/ts-run.mjs apps/web/scripts/repair-search-index.ts",
     "library:corrections": "node --import ./scripts/ts-run.mjs apps/web/scripts/apply-library-corrections.ts",
+    "verify:client-copy": "node scripts/verify-client-copy.mjs",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:fk-check"
   },
   "devDependencies": {

@@ -6,7 +6,8 @@
 // and the existing gap-2 / gap-4 / gap-6 scale. Reserve vermilion for focus.
 
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useState, type ReactNode, type FormEvent } from "react";
+import { useId, useState, type ReactNode, type FormEvent } from "react";
+import { IndexTab, IndexTabPanel } from "@/components/primitives/IndexTab";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -42,7 +43,6 @@ import {
   HairlineInput,
   HairlineSelect,
   HairlineTextarea,
-  IndexTab,
   PaperButton,
   PaperDialog,
   RouteHeadingFocus,
@@ -317,9 +317,14 @@ export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorCons
           {detail ? c.choose : c.list}
         </summary>
         <div className="grid items-end gap-3 border-y border-[var(--border-hair)] py-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-6">
-          <div role="tablist" aria-label={c.list} className="flex flex-wrap">
+          <div role="group" aria-label={c.list} className="flex flex-wrap">
             {(Object.keys(c.filters) as Filter[]).map((key) => (
-              <IndexTab key={key} active={filter === key} onClick={() => setFilter(key)}>
+              <IndexTab
+                mode="filter"
+                key={key}
+                active={filter === key}
+                onClick={() => setFilter(key)}
+              >
                 {c.filters[key]}
               </IndexTab>
             ))}
@@ -453,6 +458,7 @@ function EventEditor({
   const [reviewOpen, setReviewOpen] = useState(event?.reviewOpen ?? false);
   const [intake, setIntake] = useState(event?.intakeOpen ?? false);
   const [busy, setBusy] = useState(false);
+  const tabBaseId = useId();
   const [tab, setTab] = useState<Tab>("form");
   const [dialog, setDialog] = useState<"archive" | "delete" | null>(null);
   const [titleCheck, setTitleCheck] = useState("");
@@ -786,7 +792,13 @@ function EventEditor({
         {event ? (
           <div className="flex flex-wrap" role="tablist" aria-label={c.detail}>
             {(["form", "submit", "workbook"] as const).map((key) => (
-              <IndexTab active={tab === key} key={key} onClick={() => setTab(key)}>
+              <IndexTab
+                mode="tabs"
+                tabId={`${tabBaseId}-${key}`}
+                active={tab === key}
+                key={key}
+                onClick={() => setTab(key)}
+              >
                 {c[key]}
               </IndexTab>
             ))}
@@ -794,8 +806,8 @@ function EventEditor({
         ) : null}
         {notice}
       </div>
-      {tab === "form" ? (
-        <>
+      <IndexTabPanel tabId={event ? `${tabBaseId}-form` : undefined} active={tab === "form"}>
+        <div className="space-y-5">
           <form onSubmit={save} className="space-y-4">
             <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-none p-0">
               <FormCard title={c.form}>
@@ -1174,11 +1186,23 @@ function EventEditor({
               </PaperButton>
             </FormCard>
           ) : null}
+        </div>
+      </IndexTabPanel>
+      {detail ? (
+        <>
+          <IndexTabPanel tabId={`${tabBaseId}-submit`} active={tab === "submit"}>
+            <CuratorAdvancementPanel
+              eventSlug={detail.event.slug}
+              submissions={detail.submissions}
+            />
+          </IndexTabPanel>
+          <IndexTabPanel tabId={`${tabBaseId}-workbook`} active={tab === "workbook"}>
+            <CuratorXlsxImportModal
+              eventSlug={detail.event.slug}
+              onImported={() => router.refresh()}
+            />
+          </IndexTabPanel>
         </>
-      ) : detail && tab === "submit" ? (
-        <CuratorAdvancementPanel eventSlug={detail.event.slug} submissions={detail.submissions} />
-      ) : detail ? (
-        <CuratorXlsxImportModal eventSlug={detail.event.slug} onImported={() => router.refresh()} />
       ) : null}
       <PaperDialog
         open={dialog !== null}

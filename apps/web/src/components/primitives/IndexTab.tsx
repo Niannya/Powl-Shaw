@@ -1,14 +1,61 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import Link from "next/link";
 
-export interface IndexTabProps {
+export type IndexTabProps = {
   active?: boolean;
   href?: string;
   onClick?: () => void;
   disabled?: boolean;
-  count?: number;
+  count?: number | undefined;
   children: ReactNode;
   className?: string;
+} & ({ mode?: "filter"; tabId?: never } | { mode: "tabs"; tabId: string });
+
+function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+
+  const current = event.currentTarget;
+  const list = current.closest('[role="tablist"]');
+  if (!list) return;
+  const tabs = Array.from(
+    list.querySelectorAll<HTMLButtonElement>(':scope > button[role="tab"]:enabled'),
+  );
+  const index = tabs.indexOf(current);
+  if (index < 0) return;
+
+  event.preventDefault();
+  const offset = event.key === "ArrowLeft" ? -1 : 1;
+  const next =
+    event.key === "Home"
+      ? tabs[0]
+      : event.key === "End"
+        ? tabs.at(-1)
+        : tabs[(index + offset + tabs.length) % tabs.length];
+  if (next && next !== current) {
+    next.focus();
+    next.click();
+  }
+}
+
+/** Keep control targets mounted while only rendering the active pane's contents. */
+export function IndexTabPanel({
+  tabId,
+  active,
+  children,
+}: Readonly<{ tabId: string | undefined; active: boolean; children: ReactNode }>) {
+  if (!tabId) return children;
+  return (
+    <div
+      id={`${tabId}-panel`}
+      role="tabpanel"
+      aria-labelledby={tabId}
+      hidden={!active}
+      tabIndex={active ? 0 : undefined}
+    >
+      {active ? children : null}
+    </div>
+  );
 }
 
 /**
@@ -16,6 +63,8 @@ export interface IndexTabProps {
  * Built-in `min-height: 44px` transparent touch target (`D57`); selected state displays a `2px solid var(--ink-primary)` bottom rule.
  */
 export function IndexTab({
+  mode,
+  tabId,
   active = false,
   href,
   onClick,
@@ -56,11 +105,17 @@ export function IndexTab({
     );
   }
 
+  const panelId = mode === "tabs" && tabId ? `${tabId}-panel` : undefined;
   return (
     <button
       type="button"
-      role="tab"
-      aria-selected={active}
+      role={panelId ? "tab" : undefined}
+      aria-pressed={panelId ? undefined : active}
+      aria-selected={panelId ? active : undefined}
+      id={panelId ? tabId : undefined}
+      aria-controls={panelId}
+      tabIndex={panelId ? (active && !disabled ? 0 : -1) : undefined}
+      onKeyDown={panelId ? handleTabKeyDown : undefined}
       disabled={disabled}
       onClick={onClick}
       className={`cursor-pointer bg-transparent ${baseClasses} ${stateClasses} ${className}`.trim()}

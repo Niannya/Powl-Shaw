@@ -1,7 +1,7 @@
 mod library;
 mod transport;
 use anyhow::{Context, Result, ensure};
-pub use library::restore_library;
+pub use library::{RestoreReport, restore_library, restore_library_report};
 use ps_migration::{Candidate, Decision, LegacyDemoFilter};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,13 @@ use std::{
 };
 pub use transport::*;
 pub const MAX_SEGMENT: usize = 256 * 1024;
+// Bound both raw PSV3 and ZIP-wrapped backups, including non-seekable providers.
+pub const MAX_BACKUP_INPUT: u64 = 2 << 30;
+pub const MAX_BACKUP_EXPANDED: u64 = 4 << 30;
+pub const MAX_BACKUP_RATIO: u64 = 100;
+const MAX_BACKUP_RECORDS: usize = 100_000;
+const MAX_BACKUP_BOOKS: usize = 4096;
+const MAX_BACKUP_METADATA: u64 = 128 << 20;
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -38,6 +45,8 @@ pub struct Operation {
     pub base_revision: u64,
     pub op: String,
     pub row: Value,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub writer: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parents: Vec<String>,
 }
@@ -93,15 +102,20 @@ fn check_private(v: &Value) -> Result<()> {
     Ok(())
 }
 impl Operation {
-    fn key(&self) -> Result<String> {
-        ensure!(
-            !self.operation_id.is_empty()
-                && !self.vault_id.is_empty()
-                && self.scope_key == "device"
-                && matches!(self.op.as_str(), "put" | "delete")
-        );
-        check_private(&self.row)?;
-        let fields: &[&str] = match self.table.as_str() {
+    fn deleted(&self) -> bool {
+        self.op == "delete" || (self.table == "marks" && !self.row["deleted_at"].is_null())
+    }
+    fn book_id(&self) -> String {
+        if self.table == "local_books" {
+            field(&self.row, "id")
+        } else if self.table == "preferences" && self.row["target_kind"] == "book" {
+            field(&self.row, "target_id")
+        } else {
+            field(&self.row, "book_id")
+        }
+    }
+    fn key_fields(&self) -> Result<&'static [&'static str]> {
+        Ok(match self.table.as_str() {
             "local_books" => {
                 if self.op == "put" {
                     ensure!(matches!(
@@ -115,9 +129,36 @@ impl Operation {
             "shelf_books" => &["shelf_id", "book_id"],
             "preferences" => &["target_kind", "target_id", "key"],
             "reading_progress" | "book_metadata_overrides" => &["book_id"],
+            "book_settings" => {
+                let key = self.row["key"].as_str().context("book setting")?;
+                ensure!(
+                    match key {
+                        "memo" => self.row["value"].is_string(),
+                        "hide_annotations" => self.row["value"].is_boolean(),
+                        _ => false,
+                    },
+                    "invalid book setting"
+                );
+                &["book_id", "key"]
+            }
             "chapter_completions" => &["book_id", "reading_round", "chapter_key"],
             _ => anyhow::bail!("non-personal table"),
-        };
+        })
+    }
+    fn key(&self) -> Result<String> {
+        ensure!(
+            !self.operation_id.is_empty()
+                && !self.vault_id.is_empty()
+                && self.scope_key == "device"
+                && matches!(self.op.as_str(), "put" | "delete")
+                && (self.writer.is_empty() || valid_id(&self.writer))
+        );
+        check_private(&self.row)?;
+        ensure!(
+            self.parents.iter().all(|p| valid_digest(p)),
+            "invalid parent"
+        );
+        let fields = self.key_fields()?;
         let mut key = vec![json!(self.vault_id), json!(self.table)];
         for field in fields {
             let v = &self.row[*field];
@@ -178,6 +219,52 @@ fn field(row: &Value, key: &str) -> String {
         v => v.to_string(),
     }
 }
+
+fn conflict_label(table: &str) -> &'static str {
+    match table {
+        "marks" => "划线与笔记",
+        "bookmarks" => "书签",
+        "shelves" => "书架分组",
+        "shelf_books" => "书籍分组",
+        "reading_progress" => "阅读进度",
+        "chapter_completions" => "章节进度",
+        "reading_sessions" => "阅读统计",
+        "preferences" => "阅读设置",
+        "book_settings" => "单书阅读设置",
+        "book_metadata_overrides" => "书籍信息",
+        "local_books" | "books" => "书架记录",
+        _ => "阅读记录",
+    }
+}
+
+// These strings are for display only. Resolution reads the original journal operations.
+fn conflict_summary(table: &str, row: &Value) -> String {
+    if table == "marks" {
+        return ["note", "exact", "quote"]
+            .iter()
+            .find_map(|key| row.get(*key).and_then(Value::as_str))
+            .unwrap_or("划线或笔记内容发生变化")
+            .to_owned();
+    }
+    if !row["deleted_at"].is_null() {
+        return "此记录已删除".to_owned();
+    }
+    match table {
+        "bookmarks" => "书签位置发生变化",
+        "shelves" => "书架分组信息发生变化",
+        "shelf_books" => "书籍所属分组发生变化",
+        "reading_progress" => "阅读位置发生变化",
+        "chapter_completions" => "章节完成状态发生变化",
+        "reading_sessions" => "阅读时长发生变化",
+        "book_settings" => "书籍设置已变更",
+        "preferences" => "阅读设置发生变化",
+        "book_metadata_overrides" => "书籍信息发生变化",
+        "local_books" | "books" => "书架中的书籍信息发生变化",
+        _ => "阅读记录发生变化",
+    }
+    .to_owned()
+}
+
 pub struct Journal<'a>(&'a Connection);
 impl<'a> Journal<'a> {
     pub fn open(db: &'a Connection) -> Result<Self> {
@@ -189,14 +276,54 @@ impl<'a> Journal<'a> {
                 "personal partition required"
             );
         }
+        // Open can run inside the caller's transaction. The table itself is
+        // the upgrade flag, so it must never commit without its backfill.
+        db.execute_batch("SAVEPOINT ps_journal_open")?;
+        let result = Self::initialize(db).and_then(|()| {
+            db.execute_batch("RELEASE ps_journal_open")
+                .map_err(Into::into)
+        });
+        if let Err(error) = result {
+            if !db.is_autocommit() {
+                db.execute_batch("ROLLBACK TO ps_journal_open; RELEASE ps_journal_open")?;
+            }
+            return Err(error);
+        }
+        Ok(Self(db))
+    }
+
+    fn initialize(db: &Connection) -> Result<()> {
+        let upgrade = db.table_exists(None, "journal_ops")?
+            && !db.table_exists(None, "journal_applied")?
+            && db.table_exists(None, "partition_identity")?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS journal_ops(id TEXT PRIMARY KEY,hash TEXT NOT NULL,entity TEXT NOT NULL,data TEXT NOT NULL,live INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS journal_heads(device TEXT,epoch INTEGER,seq INTEGER,digest TEXT,PRIMARY KEY(device,epoch,seq));
  CREATE TABLE IF NOT EXISTS journal_blocked(hash TEXT PRIMARY KEY);
- CREATE TABLE IF NOT EXISTS journal_quarantine(id TEXT PRIMARY KEY,data TEXT NOT NULL);")?;
+ CREATE TABLE IF NOT EXISTS journal_quarantine(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS journal_conflicts(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS journal_entity ON journal_ops(entity,live);
+CREATE UNIQUE INDEX IF NOT EXISTS journal_hash ON journal_ops(hash);
+CREATE TABLE IF NOT EXISTS journal_applied(entity TEXT PRIMARY KEY,hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS journal_outbox(id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS journal_delivered(destination TEXT,id TEXT,PRIMARY KEY(destination,id));
+CREATE TABLE IF NOT EXISTS journal_writer(singleton INTEGER PRIMARY KEY,writer TEXT NOT NULL);
+INSERT OR IGNORE INTO journal_writer VALUES(1,lower(hex(randomblob(16))));")?;
+        db.execute(
+            "DELETE FROM journal_conflicts WHERE id NOT IN (SELECT id FROM journal_ops WHERE live=1)",
+            [],
+        )?;
+        if upgrade {
+            // A pre-upgrade hard delete must not turn into a fresh download.
+            db.execute_batch("INSERT OR IGNORE INTO journal_applied
+                SELECT entity,hash FROM journal_ops WHERE live=1
+                AND json_extract(data,'$.vault_id')='personal-backup'
+                AND json_extract(data,'$.table') IN ('bookmarks','reading_progress','chapter_completions')
+                GROUP BY entity HAVING count(*)=1")?;
+        }
         if db.table_exists(None, "byos_tombstones")? {
             db.execute_batch("INSERT OR IGNORE INTO journal_blocked SELECT entity_ref FROM byos_tombstones WHERE vault_id='legacy-demo-v1'")?;
         }
-        Ok(Self(db))
+        Ok(())
     }
     pub fn versions(&self) -> Result<Vec<Operation>> {
         self.0
@@ -205,11 +332,98 @@ impl<'a> Journal<'a> {
             .map(|s| Ok(serde_json::from_str(&s?)?))
             .collect()
     }
+    pub fn pending_conflicts(&self) -> Result<Vec<SyncConflictItem>> {
+        self.0
+            .prepare("SELECT c.data FROM journal_conflicts c JOIN journal_ops o ON o.id=c.id AND o.live=1 ORDER BY c.id")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .map(|data| Ok(serde_json::from_str(&data?)?))
+            .collect()
+    }
+    pub fn forget_conflict(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM journal_conflicts WHERE id=?", [id])?;
+        Ok(())
+    }
+    /// Stamp a local value against what was actually materialized. A downloaded
+    /// but unapplied branch is not a parent of a concurrent local edit.
+    pub fn stamp(&self, op: Operation, writer: &str) -> Result<Option<Operation>> {
+        let entity = op.key()?;
+        let mut parents = applied(self.0, &entity)?.into_iter().collect::<Vec<_>>();
+        if parents.is_empty() {
+            let versions = live_versions(self.0, &entity)?;
+            if versions.iter().any(|(v, _)| same_value(v, &op)) {
+                return Ok(None);
+            }
+            if !self.0.table_exists(None, "partition_identity")? {
+                parents = versions
+                    .into_iter()
+                    .filter(|(v, _)| v.writer == writer)
+                    .collect();
+            }
+        }
+        if parents.iter().any(|(v, _)| same_value(v, &op)) {
+            return Ok(None);
+        }
+        if let Some((base, hash)) = parents.first() {
+            let same = live_versions(self.0, &entity)?
+                .into_iter()
+                .filter(|(v, h)| h != hash && same_value(v, base))
+                .collect::<Vec<_>>();
+            parents.extend(same);
+        }
+        Ok(Some(descendant(op, writer, &parents)?))
+    }
+
+    /// Return a bounded batch. A resolution must travel even if it was edited
+    /// again before the next sync, since its parents join the two histories.
+    pub fn outgoing(&self, destination: &str) -> Result<Vec<Operation>> {
+        self.0
+            .prepare(
+                "WITH RECURSIVE lineage(hash) AS (
+          SELECT hash FROM journal_ops WHERE live=1 OR id IN (SELECT id FROM journal_outbox)
+          UNION
+          SELECT parent.value
+          FROM lineage
+          JOIN journal_ops ancestor ON ancestor.hash=lineage.hash
+          JOIN json_each(ancestor.data,'$.parents') parent
+        )
+      SELECT o.data FROM journal_ops o
+      WHERE (o.live=1 OR o.id IN (SELECT id FROM journal_outbox)
+             OR o.hash IN (SELECT hash FROM lineage))
+        AND NOT EXISTS(SELECT 1 FROM journal_delivered d WHERE d.destination=? AND d.id=o.id)
+      ORDER BY o.rowid LIMIT 100",
+            )?
+            .query_map([destination], |r| r.get::<_, String>(0))?
+            .map(|data| Ok(serde_json::from_str(&data?)?))
+            .collect()
+    }
+
+    pub fn queued(&self) -> Result<usize> {
+        Ok(self
+            .0
+            .query_row("SELECT count(*) FROM journal_outbox", [], |r| r.get(0))?)
+    }
     pub fn download(&self, cloud: &impl Cloud, path: &str) -> Result<Vec<SyncConflictItem>> {
         let bytes = cloud.get(path)?;
         self.replay(path, &bytes)
     }
     pub fn replay(&self, path: &str, bytes: &[u8]) -> Result<Vec<SyncConflictItem>> {
+        let tx = self.0.unchecked_transaction()?;
+        self.replay_in(&tx, path, bytes, None)?;
+        let conflicts = Journal(&tx).pending_conflicts()?;
+        tx.commit()?;
+        Ok(conflicts)
+    }
+
+    /// The caller may commit a transport checkpoint together with this head.
+    pub fn replay_in(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        path: &str,
+        bytes: &[u8],
+        destination: Option<&str>,
+    ) -> Result<()> {
+        ensure!(std::ptr::eq(self.0, &**tx));
         ensure!(bytes.len() <= MAX_SEGMENT);
         let (device, name) = path
             .strip_prefix("vault/journals/")
@@ -227,7 +441,6 @@ impl<'a> Journal<'a> {
                 && parts.next() == Some(&hash)
                 && parts.next().is_none()
         );
-        let tx = self.0.unchecked_transaction()?;
         let head = |n: u64| {
             tx.query_row(
                 "SELECT digest FROM journal_heads WHERE device=? AND epoch=? AND seq=?",
@@ -238,9 +451,8 @@ impl<'a> Journal<'a> {
         };
         if let Some(old) = head(seq)? {
             ensure!(old == hash, "immutable segment");
-            return Ok(vec![]);
+            return Ok(());
         }
-        let mut conflicts = Vec::new();
         ensure!(!bytes.is_empty());
         for (i, line) in std::str::from_utf8(bytes)?.lines().enumerate() {
             ensure!(i < 100);
@@ -252,17 +464,126 @@ impl<'a> Journal<'a> {
                     "journal gap"
                 );
             }
-            merge(&tx, serde_json::from_value(v)?, &mut conflicts)?;
+            let op: Operation = serde_json::from_value(v)?;
+            if let Some(dest) = destination {
+                tx.execute(
+                    "INSERT OR IGNORE INTO journal_delivered VALUES(?,?)",
+                    params![dest, op.operation_id],
+                )?;
+                tx.execute("DELETE FROM journal_outbox WHERE id=?", [&op.operation_id])?;
+            }
+            merge(tx, op)?;
         }
         tx.execute(
             "INSERT INTO journal_heads VALUES(?,?,?,?)",
             params![device, epoch, seq, hash],
         )?;
-        tx.commit()?;
-        Ok(conflicts)
+        Ok(())
     }
 }
-fn merge(db: &Connection, op: Operation, conflicts: &mut Vec<SyncConflictItem>) -> Result<()> {
+
+type Version = (Operation, String);
+
+fn live_versions(db: &Connection, entity: &str) -> Result<Vec<Version>> {
+    db.prepare("SELECT data,hash FROM journal_ops WHERE entity=? AND live=1 ORDER BY rowid")?
+        .query_map([entity], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .map(|item| {
+            let (data, hash) = item?;
+            Ok((serde_json::from_str(&data)?, hash))
+        })
+        .collect()
+}
+
+fn applied(db: &Connection, entity: &str) -> Result<Option<Version>> {
+    let row=db.query_row("SELECT data,o.hash FROM journal_applied a JOIN journal_ops o ON a.hash=o.hash WHERE a.entity=?", [entity],
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+    row.map(|(data, hash)| Ok((serde_json::from_str(&data)?, hash)))
+        .transpose()
+}
+
+fn same_value(a: &Operation, b: &Operation) -> bool {
+    (a.deleted() && b.deleted()) || (a.op == b.op && a.row == b.row)
+}
+
+fn descendant(mut op: Operation, writer: &str, parents: &[Version]) -> Result<Operation> {
+    ensure!(valid_id(writer));
+    op.writer = writer.to_owned();
+    op.generation = parents
+        .iter()
+        .map(|(v, _)| v.generation)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .context("generation overflow")?;
+    op.parents = parents.iter().map(|(_, hash)| hash.clone()).collect();
+    op.parents.sort();
+    op.parents.dedup();
+    op.operation_id = digest(serde_json::to_vec(&(
+        writer,
+        op.key()?,
+        op.generation,
+        &op.parents,
+        &op.op,
+        &op.row,
+    ))?);
+    ensure!(
+        serde_json::to_vec(&op)?.len() + 100 <= MAX_SEGMENT,
+        "operation too large"
+    );
+    Ok(op)
+}
+
+// Use the same live side for presentation and resolution, including when
+// concurrent descendants have already retired the materialized version.
+fn displayed_local<'a>(versions: &'a [Version], baseline: Option<&Version>) -> Result<&'a Version> {
+    versions
+        .iter()
+        .find(|(_, hash)| baseline.is_some_and(|(_, h)| h == hash))
+        .or_else(|| versions.first())
+        .context("missing local version")
+}
+
+fn refresh_conflicts(db: &Connection, entity: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM journal_conflicts WHERE id IN (SELECT id FROM journal_ops WHERE entity=?)",
+        [entity],
+    )?;
+    let versions = live_versions(db, entity)?;
+    if versions.len() < 2 {
+        return Ok(());
+    }
+    let (local, _) = displayed_local(&versions, applied(db, entity)?.as_ref())?;
+    for (remote, _) in &versions {
+        if same_value(local, remote) {
+            continue;
+        }
+        let summary = |v: &Operation| {
+            if v.deleted() {
+                "该记录已被移除".to_owned()
+            } else {
+                conflict_summary(&v.table, &v.row)
+            }
+        };
+        let item = SyncConflictItem {
+            id: remote.operation_id.clone(),
+            entity_label: conflict_label(&remote.table).into(),
+            book_title: field(&remote.row, "title"),
+            local_text: summary(local),
+            remote_text: summary(remote),
+            local_updated_at: field(&local.row, "updated_at"),
+            remote_updated_at: field(&remote.row, "updated_at"),
+        };
+        db.execute(
+            "INSERT INTO journal_conflicts VALUES(?,?)",
+            params![item.id, serde_json::to_string(&item)?],
+        )?;
+    }
+    Ok(())
+}
+
+fn merge(db: &Connection, op: Operation) -> Result<()> {
     let entity = op.key()?;
     let hash = digest(serde_json::to_vec(&op)?);
     if let Some(old) = db
@@ -276,13 +597,7 @@ fn merge(db: &Connection, op: Operation, conflicts: &mut Vec<SyncConflictItem>) 
         ensure!(old == hash, "operation collision");
         return Ok(());
     }
-    let book = if op.table == "local_books" {
-        field(&op.row, "id")
-    } else if op.table == "preferences" && op.row["target_kind"] == "book" {
-        field(&op.row, "target_id")
-    } else {
-        field(&op.row, "book_id")
-    };
+    let book = op.book_id();
     if LegacyDemoFilter::known(&book) {
         let h = LegacyDemoFilter::id_digest(&book);
         let mut b: Candidate = if op.table == "local_books" {
@@ -313,81 +628,169 @@ fn merge(db: &Connection, op: Operation, conflicts: &mut Vec<SyncConflictItem>) 
             return Ok(());
         }
     }
+    let personal_mark = op.table == "marks"
+        && op.vault_id == "personal-backup"
+        && db.table_exists(None, "mark_tombstones")?;
     let mut live = true;
-    for item in db
-        .prepare("SELECT data,hash FROM journal_ops WHERE entity=? AND live=1")?
-        .query_map([&entity], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    {
-        let old: Operation = serde_json::from_str(&item.0)?;
-        if old.generation > op.generation || (old.generation == op.generation && old.op == "delete")
-        {
-            live = false;
-            continue;
-        }
-        if old.generation < op.generation
-            || op.op == "delete"
-            || op.parents.contains(&item.1)
-            || old.row == op.row
-        {
+    if personal_mark {
+        let id = op.row["id"].as_str().context("mark id")?;
+        if op.deleted() {
             db.execute(
-                "UPDATE journal_ops SET live=0 WHERE id=?",
-                [&old.operation_id],
+                "INSERT OR IGNORE INTO mark_tombstones VALUES(?,coalesce(?,unixepoch()*1000))",
+                params![id, op.row["deleted_at"].as_i64()],
             )?;
+            db.execute("DELETE FROM marks WHERE id=? AND owned=1", [id])?;
         } else {
-            let text = |row: &Value| {
-                row["note"]
-                    .as_str()
-                    .map(String::from)
-                    .unwrap_or_else(|| row.to_string())
-            };
-            conflicts.push(SyncConflictItem {
-                id: op.operation_id.clone(),
-                entity_label: op.table.clone(),
-                book_title: field(&op.row, "title"),
-                local_text: text(&old.row),
-                remote_text: text(&op.row),
-                local_updated_at: field(&old.row, "updated_at"),
-                remote_updated_at: field(&op.row, "updated_at"),
-            });
+            live = !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mark_tombstones WHERE id=?)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )?;
         }
+    }
+    // Every edge retires its parent even if its child has already been
+    // superseded. Thus a late intermediate ancestor closes a chain in either
+    // order. Never compare generation counters belonging to different writers.
+    let data = serde_json::to_string(&op)?;
+    let permanent_delete = op.table == "marks" && op.deleted();
+    let retired_mark=op.table=="marks" && db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=? AND live=1
+         AND (json_extract(data,'$.op')='delete' OR json_extract(data,'$.row.deleted_at') IS NOT NULL))",
+        [&entity], |r| r.get::<_,bool>(0))?;
+    if permanent_delete {
+        db.execute(
+            "UPDATE journal_ops SET live=0 WHERE entity=? AND live=1",
+            [&entity],
+        )?;
+    } else if retired_mark {
+        live = false;
+    } else {
+        let dominated=db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=?1 AND (
+                (?2<>'' AND json_extract(data,'$.writer')=?2 AND json_extract(data,'$.generation')>?3)
+                OR (EXISTS(SELECT 1 FROM json_each(data,'$.parents') WHERE value=?4)
+                    AND (?5=0 OR json_extract(data,'$.generation')>?3))))",
+            params![entity,op.writer,op.generation,hash,op.deleted()], |r| r.get::<_,bool>(0))?;
+        live &= !dominated;
+        db.execute(
+            "UPDATE journal_ops SET live=0 WHERE entity=?1 AND live=1 AND (
+                (?2<>'' AND json_extract(data,'$.writer')=?2 AND json_extract(data,'$.generation')<?3)
+                OR (hash IN (SELECT value FROM json_each(?4,'$.parents'))
+                    AND (json_extract(data,'$.op')!='delete' OR json_extract(data,'$.generation')<?3)))",
+            params![entity,op.writer,op.generation,data])?;
     }
     db.execute(
         "INSERT INTO journal_ops VALUES(?,?,?,?,?)",
-        params![
-            op.operation_id,
-            hash,
-            entity,
-            serde_json::to_string(&op)?,
-            live
-        ],
+        params![op.operation_id, hash, entity, data, live],
     )?;
-    Ok(())
+    if personal_mark && permanent_delete {
+        db.execute(
+            "INSERT OR REPLACE INTO journal_applied VALUES(?,?)",
+            params![entity, hash],
+        )?;
+    }
+    refresh_conflicts(db, &entity)
+}
+
+// Reserve the magic and both zero-length terminators up front. Each record
+// and original also consumes its own length prefix in the expanded stream.
+struct BackupBudget {
+    records: usize,
+    metadata: u64,
+    originals: usize,
+    expanded: u64,
+}
+
+impl BackupBudget {
+    fn new() -> Self {
+        Self {
+            records: MAX_BACKUP_RECORDS,
+            metadata: MAX_BACKUP_METADATA,
+            originals: MAX_BACKUP_BOOKS,
+            expanded: MAX_BACKUP_EXPANDED - (4 + 4 + 8),
+        }
+    }
+
+    fn record(&mut self, len: usize) -> Result<()> {
+        ensure!(
+            (1..=MAX_SEGMENT).contains(&len),
+            "invalid backup record size"
+        );
+        let framed = 4 + len as u64;
+        self.records = self
+            .records
+            .checked_sub(1)
+            .context("too many backup records")?;
+        self.metadata = self
+            .metadata
+            .checked_sub(framed)
+            .context("backup metadata budget exceeded")?;
+        self.reserve(framed)
+    }
+
+    fn original(&mut self, len: u64) -> Result<()> {
+        ensure!(
+            (1..=512 << 20).contains(&len),
+            "invalid backup original size"
+        );
+        self.originals = self
+            .originals
+            .checked_sub(1)
+            .context("too many backup originals")?;
+        self.reserve(8 + len)
+    }
+
+    fn reserve(&mut self, framed: u64) -> Result<()> {
+        self.expanded = self
+            .expanded
+            .checked_sub(framed)
+            .context("backup expansion budget exceeded")?;
+        Ok(())
+    }
 }
 
 // Length-prefixed records keep originals out of JSON and bound peak memory to one operation.
 impl Journal<'_> {
     pub fn export(&self, mut out: impl Write, originals: &[&Path]) -> Result<()> {
-        out.write_all(b"PSV3")?;
-        if self.0.table_exists(None, "partition_identity")? {
-            library::snapshot(self.0, &mut out)?;
+        let mut budget = BackupBudget::new();
+        let mut sizes = Vec::new();
+        for src in originals {
+            let len = std::fs::metadata(src)?.len();
+            budget.original(len)?;
+            sizes.push(len);
         }
+        if self.0.table_exists(None, "partition_identity")? {
+            self.capture_local()?;
+        }
+        out.write_all(b"PSV3")?;
         for s in self
             .0
-            .prepare("SELECT data FROM journal_ops WHERE live=1 ORDER BY id")?
+            .prepare(
+                "WITH RECURSIVE lineage(hash) AS (
+          SELECT hash FROM journal_ops WHERE live=1
+          UNION
+          SELECT parent.value
+          FROM lineage
+          JOIN journal_ops ancestor ON ancestor.hash=lineage.hash
+          JOIN json_each(ancestor.data,'$.parents') parent
+        )
+        SELECT o.data FROM journal_ops o
+        WHERE o.live=1 OR o.hash IN (SELECT hash FROM lineage)
+        ORDER BY o.rowid",
+            )?
             .query_map([], |r| r.get::<_, String>(0))?
         {
             let data = s?;
+            budget.record(data.len())?;
+            let op: Operation = serde_json::from_str(&data)?;
+            op.key()?;
             out.write_all(&(data.len() as u32).to_be_bytes())?;
             out.write_all(data.as_bytes())?;
         }
         out.write_all(&0u32.to_be_bytes())?;
-        for src in originals {
+        for (src, len) in originals.iter().zip(sizes) {
             let f = File::open(src)?;
-            let len = f.metadata()?.len();
-            ensure!((1..=512 << 20).contains(&len));
+            ensure!(f.metadata()?.len() == len, "backup original size changed");
             out.write_all(&len.to_be_bytes())?;
             ensure!(io::copy(&mut f.take(len), &mut out)? == len);
         }
@@ -395,30 +798,49 @@ impl Journal<'_> {
         Ok(())
     }
     pub fn restore(&self, mut input: impl Read, dir: &Path) -> Result<Vec<SyncConflictItem>> {
+        let mut input = input.by_ref().take(MAX_BACKUP_EXPANDED + 1);
         let mut buf = [0; 4];
         input.read_exact(&mut buf)?;
         ensure!(&buf == b"PSV3");
         let tx = self.0.unchecked_transaction()?;
-        let mut conflicts = Vec::new();
-        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS restore_batch(id TEXT PRIMARY KEY); DELETE FROM restore_batch;")?;
+        if tx.table_exists(None, "partition_identity")? {
+            library::capture(&tx)?;
+        }
+        let mut budget = BackupBudget::new();
+        let personal = tx.table_exists(None, "partition_identity")?;
+        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS restore_batch(id TEXT PRIMARY KEY);
+            CREATE TEMP TABLE IF NOT EXISTS restore_input(data TEXT NOT NULL);
+            CREATE TEMP TABLE IF NOT EXISTS restore_invalid(id TEXT PRIMARY KEY,identity TEXT NOT NULL);
+            DELETE FROM restore_batch; DELETE FROM restore_input; DELETE FROM restore_invalid;")?;
         loop {
             input.read_exact(&mut buf)?;
             let n = u32::from_be_bytes(buf) as usize;
             if n == 0 {
                 break;
             }
-            ensure!(n <= MAX_SEGMENT);
+            budget.record(n)?;
             let mut v = vec![0; n];
             input.read_exact(&mut v)?;
             let op: Operation = serde_json::from_slice(&v)?;
+            if personal
+                && op.vault_id == "personal-backup"
+                && op.table == "local_books"
+                && !op.deleted()
+                && !library::valid_book(&tx, &op.row)?
+            {
+                tx.execute(
+                    "INSERT OR IGNORE INTO restore_invalid VALUES(?,?)",
+                    params![
+                        op.row["id"].as_str().unwrap_or(&op.operation_id),
+                        field(&op.row, "stable_identity")
+                    ],
+                )?;
+                continue;
+            }
             tx.execute(
-                "INSERT OR IGNORE INTO restore_batch VALUES(?)",
-                [&op.operation_id],
+                "INSERT INTO restore_input VALUES(?)",
+                [serde_json::to_string(&op)?],
             )?;
-            merge(&tx, op, &mut conflicts)?;
-        }
-        if tx.table_exists(None, "partition_identity")? {
-            library::restore_rows(&tx)?;
         }
         let mut files = Vec::new();
         loop {
@@ -428,7 +850,7 @@ impl Journal<'_> {
             if len == 0 {
                 break;
             }
-            ensure!(len <= 512 << 20);
+            budget.original(len)?;
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             let mut hash = Sha256::new();
             let mut limited = input.by_ref().take(len);
@@ -443,13 +865,346 @@ impl Journal<'_> {
             tmp.as_file().sync_all()?;
             files.push((tmp.into_temp_path(), path));
         }
-        ensure!(input.read(&mut buf)? == 0);
+        ensure!(
+            input.limit() > 0 && input.read(&mut buf)? == 0,
+            "backup overflow or trailing bytes"
+        );
+        // Validate the entire envelope before any book import. A corrupt
+        // metadata row excludes its dependent records regardless of file order.
+        {
+            let mut st = tx.prepare("SELECT data FROM restore_input ORDER BY rowid")?;
+            let mut rows = st.query([])?;
+            while let Some(row) = rows.next()? {
+                let op: Operation = serde_json::from_str(&row.get::<_, String>(0)?)?;
+                if personal
+                    && tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM restore_invalid WHERE id=?)",
+                        [op.book_id()],
+                        |r| r.get::<_, bool>(0),
+                    )?
+                {
+                    continue;
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO restore_batch VALUES(?)",
+                    [&op.operation_id],
+                )?;
+                merge(&tx, op)?;
+            }
+        }
+        tx.execute("DELETE FROM restore_input", [])?;
+        if personal {
+            library::restore_rows(&tx)?;
+        }
         for (tmp, path) in files {
             if !path.exists() {
                 tmp.persist_noclobber(path)?;
             }
         }
+        let conflicts = Journal(&tx).pending_conflicts()?;
         tx.commit()?;
         Ok(conflicts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_limits_include_record_and_original_framing() -> Result<()> {
+        let mut budget = BackupBudget::new();
+        let full = 512_u64 << 20;
+        for _ in 0..7 {
+            budget.original(full)?;
+        }
+        assert!(budget.original(full).is_err());
+
+        let mut exact = BackupBudget::new();
+        exact.record(32)?;
+        for _ in 0..7 {
+            exact.original(full)?;
+        }
+        exact.original(full - 16 - (4 + 32) - 8 * 8)?;
+        assert_eq!(exact.expanded, 0);
+        assert!(exact.original(1).is_err());
+        assert!(BackupBudget::new().record(MAX_SEGMENT + 1).is_err());
+        let mut small = BackupBudget {
+            records: 1,
+            originals: 1,
+            ..BackupBudget::new()
+        };
+        small.record(1)?;
+        small.original(1)?;
+        assert!(small.record(1).is_err());
+        assert!(small.original(1).is_err());
+        let mut metadata = BackupBudget {
+            metadata: 8,
+            ..BackupBudget::new()
+        };
+        assert!(metadata.record(5).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_record_is_rejected_by_both_backup_paths() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        let journal = Journal::open(&db)?;
+        let mut op = note("large", "writer", 1, &[]);
+        op.row["note"] = json!("x".repeat(MAX_SEGMENT));
+        let data = serde_json::to_vec(&op)?;
+        merge(&db, op)?;
+        assert!(journal.export(io::sink(), &[]).is_err());
+
+        let mut archive = b"PSV3".to_vec();
+        archive.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        archive.extend_from_slice(&data);
+        archive.extend_from_slice(&[0; 12]);
+        let dir = tempfile::tempdir()?;
+        assert!(journal.restore(archive.as_slice(), dir.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_applied_backfill_remains_eligible_on_reopen() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("journal.sqlite");
+        {
+            let db = Connection::open(&path)?;
+            Journal::open(&db)?;
+            db.execute_batch(
+                "CREATE TABLE partition_identity(scope TEXT);
+                INSERT INTO partition_identity VALUES('device');
+                DROP TABLE journal_applied;
+                INSERT INTO journal_ops VALUES('m','h','bookmark','invalid json',1)",
+            )?;
+            assert!(Journal::open(&db).is_err());
+            assert!(db.is_autocommit());
+            assert!(!db.table_exists(None, "journal_applied")?);
+        }
+        let db = Connection::open(&path)?;
+        let tx = db.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE journal_ops SET data=?",
+            [r#"{"vault_id":"personal-backup","table":"bookmarks"}"#],
+        )?;
+        Journal::open(&tx)?;
+        assert_eq!(
+            tx.query_row(
+                "SELECT hash FROM journal_applied WHERE entity='bookmark'",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
+            "h"
+        );
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn note(id: &str, writer: &str, generation: u64, parents: &[&Operation]) -> Operation {
+        Operation {
+            operation_id: id.into(),
+            vault_id: "test".into(),
+            scope_key: "device".into(),
+            table: "marks".into(),
+            generation,
+            base_revision: 0,
+            op: "put".into(),
+            row: json!({"id":"m","note":id}),
+            writer: writer.into(),
+            parents: parents
+                .iter()
+                .map(|op| digest(serde_json::to_vec(op).unwrap()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn late_ancestor_retires_only_its_own_branch() -> Result<()> {
+        let base = note("base", "base", 1, &[]);
+        let middle = note("middle", "one", 2, &[&base]);
+        let tip = note("tip", "two", 3, &[&middle]);
+        let fork = note("fork", "three", 2, &[&base]);
+        for order in [
+            [&tip, &fork, &middle, &base],
+            [&base, &middle, &fork, &tip],
+            [&fork, &tip, &base, &middle],
+        ] {
+            let db = Connection::open_in_memory()?;
+            let j = Journal::open(&db)?;
+            for op in order {
+                let segment = Segment::new(&op.writer, 1, 1, None, std::slice::from_ref(op))?;
+                j.replay(&segment.path, &segment.bytes)?;
+            }
+            assert_eq!(
+                j.versions()?
+                    .into_iter()
+                    .map(|v| v.operation_id)
+                    .collect::<Vec<_>>(),
+                ["fork", "tip"]
+            );
+            assert_eq!(j.pending_conflicts()?.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn keep_both_materializes_the_displayed_branch_of_a_retired_base() -> Result<()> {
+        for edited in [false, true] {
+            let root = tempfile::tempdir()?;
+            let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+            let local = Journal::open(&a.db)?;
+            a.db.execute(
+                "INSERT INTO marks(id,kind,note,updated_at) VALUES('m','note','A',1)",
+                [],
+            )?;
+            local.capture_local()?;
+            let base = local
+                .versions()?
+                .into_iter()
+                .find(|op| op.table == "marks")
+                .context("base")?;
+            let parents = live_versions(&a.db, &base.key()?)?;
+            let edit = |text: &str| {
+                let mut op = base.clone();
+                op.row["note"] = json!(text);
+                descendant(op, text, &parents)
+            };
+            let forks = Segment::new("forks", 1, 1, None, &[edit("B")?, edit("C")?])?;
+            let conflict = local.replay(&forks.path, &forks.bytes)?.remove(0);
+            assert_eq!(conflict.local_text, "B");
+            assert_eq!(conflict.remote_text, "C");
+            local.apply_cloud()?;
+            if edited {
+                a.db.execute("UPDATE marks SET note='D' WHERE id='m'", [])?;
+                assert!(local.keep_both(&conflict.id).is_err());
+                let refreshed = local.pending_conflicts()?;
+                assert_eq!(refreshed.len(), 2);
+                assert!(refreshed.iter().all(|item| item.local_text == "D"));
+                assert_eq!(live_versions(&a.db, &base.key()?)?.len(), 3);
+                continue;
+            }
+            local.keep_both(&conflict.id)?;
+            let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+            let peer = Journal::open(&b.db)?;
+            peer.replay(&forks.path, &forks.bytes)?;
+            let resolved = Segment::new("resolved", 1, 1, None, &local.outgoing("peer")?)?;
+            peer.replay(&resolved.path, &resolved.bytes)?;
+            for journal in [&local, &peer] {
+                journal.apply_cloud()?;
+                assert!(journal.pending_conflicts()?.is_empty());
+                let notes = journal
+                    .0
+                    .prepare("SELECT note FROM marks ORDER BY note")?
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                assert_eq!(notes, ["B", "C"]);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn converged_resolution_uses_the_current_note_and_both_parents() -> Result<()> {
+        for choice in ["keep_local", "keep_remote", "keep_both"] {
+            let root = tempfile::tempdir()?;
+            let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+            let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+            let local = Journal::open(&a.db)?;
+            let peer = Journal::open(&b.db)?;
+            for (db, note) in [(&a.db, "old"), (&b.db, "remote")] {
+                db.execute(
+                    "INSERT INTO marks(id,kind,note,updated_at) VALUES('m','note',?,1)",
+                    [note],
+                )?;
+            }
+            local.capture_local()?;
+            peer.capture_local()?;
+            let remote = Segment::new("b", 1, 1, None, &peer.versions()?)?;
+            let conflict = local.replay(&remote.path, &remote.bytes)?.remove(0);
+            a.db.execute("UPDATE marks SET note='edited'", [])?;
+            if choice == "keep_both" {
+                local.keep_both(&conflict.id)?
+            } else {
+                local.resolve_mark(&conflict.id, choice == "keep_remote")?
+            }
+            let pending = local.outgoing("dest")?;
+            assert!(pending.iter().any(|v| v.parents.len() == 2));
+            let segment = Segment::new("a", 1, 1, None, &pending)?;
+            peer.replay(&segment.path, &segment.bytes)?;
+            peer.apply_cloud()?;
+            for journal in [&local, &peer] {
+                assert!(journal.pending_conflicts()?.is_empty());
+                assert_eq!(
+                    journal
+                        .0
+                        .query_row("SELECT note FROM marks WHERE id='m'", [], |r| r
+                            .get::<_, String>(0))?,
+                    if choice == "keep_remote" {
+                        "remote"
+                    } else {
+                        "edited"
+                    }
+                );
+                assert_eq!(
+                    journal.versions()?.len(),
+                    if choice == "keep_both" { 2 } else { 1 }
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cloud_replaces_clean_rows_and_tracks_composite_key_deletions() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+        let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+        let local = Journal::open(&a.db)?;
+        let peer = Journal::open(&b.db)?;
+        a.db.execute_batch("CREATE TABLE client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            INSERT INTO client_settings VALUES('hide:b','true'),('memo:b','\"words\"'),('unrelated','\"excluded\"');
+            INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at) VALUES('b','local','book','test','TXT',1);
+            INSERT INTO shelves(id,name,sort_order,created_at) VALUES('s','before',1,1);")?;
+        let create = "INSERT INTO bookmarks VALUES('m','b',0,'ch','chapter','excerpt',1);
+           INSERT INTO reading_progress(book_id,updated_at) VALUES('b',1);
+           INSERT INTO chapter_completions VALUES('b',1,'ch',1);";
+        a.db.execute_batch(create)?;
+        let mut previous = None;
+        for seq in 1..=3 {
+            if seq == 2 {
+                a.db.execute_batch("DELETE FROM bookmarks;DELETE FROM reading_progress;DELETE FROM chapter_completions;UPDATE shelves SET name='after'")?;
+            }
+            if seq == 3 {
+                a.db.execute_batch(create)?;
+            }
+            local.capture_local()?;
+            let segment = Segment::new("a", 1, seq, previous.as_deref(), &local.versions()?)?;
+            assert!(!String::from_utf8_lossy(&segment.bytes).contains("excluded"));
+            previous = Some(segment.digest());
+            peer.replay(&segment.path, &segment.bytes)?;
+            peer.apply_cloud()?;
+            assert!(peer.pending_conflicts()?.is_empty());
+            for table in ["bookmarks", "reading_progress", "chapter_completions"] {
+                assert_eq!(
+                    b.db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                        .get::<_, usize>(0))?,
+                    usize::from(seq != 2)
+                );
+            }
+            assert_eq!(
+                b.db.query_row("SELECT name FROM shelves", [], |r| r.get::<_, String>(0))?,
+                if seq == 1 { "before" } else { "after" }
+            );
+            assert_eq!(
+                b.db.query_row(
+                    "SELECT count(*) FROM client_settings WHERE key IN ('memo:b','hide:b')",
+                    [],
+                    |r| r.get::<_, usize>(0)
+                )?,
+                2
+            );
+        }
+        Ok(())
     }
 }

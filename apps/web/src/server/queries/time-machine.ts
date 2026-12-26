@@ -17,7 +17,6 @@ import {
   isCacheTag,
   toPublicCommentDto,
   type EventRow,
-  type WorkChapterRow,
   type WorkRow,
 } from "@powlshaw/contracts";
 import { TIME_MACHINE_COPY } from "../../config/time-machine-copy";
@@ -31,7 +30,6 @@ import {
   readNumber,
   readString,
   safeBylines,
-  toChapterRow,
   toCommentRow,
   toEventRow,
   toWorkRow,
@@ -1326,7 +1324,7 @@ async function buildPastPostDetailFromSnapshot(
     loadWorkCredits(client, work.id),
     work.structure_mode === "multi_chapter"
       ? client.execute({
-          sql: `SELECT *
+          sql: `SELECT slug, title, sort_order
                   FROM work_chapters
                  WHERE work_id = ? AND visibility = 'published'
                  ORDER BY sort_order ASC, slug ASC`,
@@ -1335,23 +1333,34 @@ async function buildPastPostDetailFromSnapshot(
       : Promise.resolve({ rows: [] as RowRecord[] }),
   ]);
 
-  const chapters: WorkChapterRow[] = chaptersRes.rows.map((row) => toChapterRow(row as RowRecord));
-  const activeChapter =
-    chapters.length > 0
-      ? (chapters.find((c) => c.slug === options.chapterSlug) ?? chapters[0] ?? null)
-      : null;
-
-  const contentHtml =
-    work.structure_mode === "multi_chapter" && activeChapter !== null
-      ? activeChapter.content_html
-      : work.content_html;
+  const chapters = chaptersRes.rows.map((row) => {
+    const rec = row as RowRecord;
+    const chapterSlug = readString(rec, "slug");
+    return {
+      slug: chapterSlug,
+      title: readString(rec, "title"),
+      href: `${postHref(work.slug)}?chapter=${encodeURIComponent(chapterSlug)}`,
+    };
+  });
+  const activeChapter = chapters.find((c) => c.slug === options.chapterSlug) ?? chapters[0];
+  const [bodyRes, { nodes: comments, totalCount: commentCount }] = await Promise.all([
+    activeChapter
+      ? client.execute({
+          sql: `SELECT content_html
+                  FROM work_chapters
+                 WHERE work_id = ? AND slug = ? AND visibility = 'published'
+                 LIMIT 1`,
+          args: [work.id, activeChapter.slug],
+        })
+      : null,
+    loadReadOnlyCommentsForWork(client, work, credits),
+  ]);
+  const body = bodyRes?.rows[0];
+  // The selected chapter may have been unpublished since the index was read.
+  if (activeChapter && !body) return { sidebar: snapshot.sidebar, post: null };
+  const contentHtml = body ? readString(body as RowRecord, "content_html") : work.content_html;
 
   const attachments = extractAttachmentsMeta(work.slug, work.attachment_keys_json);
-  const { nodes: comments, totalCount: commentCount } = await loadReadOnlyCommentsForWork(
-    client,
-    work,
-    credits,
-  );
 
   // Adjacent prev/next posts in the same primary leaf category.
   const leafCat = indexed.primaryBreadcrumb[indexed.primaryBreadcrumb.length - 1];
@@ -1374,11 +1383,7 @@ async function buildPastPostDetailFromSnapshot(
     structureMode: work.structure_mode,
     layoutPreset: work.layout_preset,
     contentHtml,
-    chapters: chapters.map((chapter) => ({
-      slug: chapter.slug,
-      title: chapter.title,
-      href: `${postHref(work.slug)}?chapter=${encodeURIComponent(chapter.slug)}`,
-    })),
+    chapters,
     activeChapterSlug: activeChapter?.slug ?? null,
     activeChapterTitle: activeChapter?.title ?? null,
     galleryImages: work.layout_preset === "long_gallery" ? attachments.galleryImages : [],

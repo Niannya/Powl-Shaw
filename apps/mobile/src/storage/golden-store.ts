@@ -12,7 +12,8 @@
  */
 import type { PureFootnoteRun, TextLocator } from "@powlshaw/contracts";
 import type { BunkoBookItem, ComicPageItem, ReadingDayRecord } from "./ui-types";
-import { exportBackup, importBackup, type BackupFormat, type RestoreConflict } from "../backup";
+import { backupFormat, exportBackup, packBackup, type BackupFormat } from "../backup";
+import { readPersonalBackup } from "../backup/local-backup";
 import {
   ByosEngine,
   entity,
@@ -37,6 +38,7 @@ import {
 } from "../co-reading";
 import { flushSalonOutbox, queueSalonNote, type SalonDraft } from "../salon-outbox";
 import { importBook, txtParagraphs } from "../formats/importer";
+import { cleanDocument, sanitizeChapter } from "../formats/html-sanitizer";
 import { defaultMobileTransport } from "../native/device-bridge";
 import { SITE_ORIGIN } from "../co-reading/client";
 import { rebindTextAnchor, type SyncReadingProgressInput } from "@powlshaw/contracts";
@@ -783,21 +785,14 @@ export async function exportPersonalPartitionBackup(
     memos: personalMemos,
     prefs: { ...state.prefs, hideSharedBubblesByBook: personalHidePrefs },
   };
-  const jsonText = JSON.stringify(payload, null, 2);
-  const mdLines = ["# 破晓个人阅读笔记备份"];
-  for (const m of personalMarks) {
-    const title = personalBooks.find((b) => b.id === m.bookId)?.title ?? "未分类";
-    mdLines.push(`## 《${title}》\n\n> ${m.quote}\n\n${m.note || ""}`);
-  }
-  const mdBody = mdLines.join("\n\n");
-  const enc = new TextEncoder();
-  if (format === "json") return enc.encode(jsonText);
-  if (format === "md") return enc.encode(`${mdBody}\n\n~~~powlshaw-json\n${jsonText}\n~~~\n`);
-  const { ZipWriter, Uint8ArrayWriter, TextReader } = await import("@zip.js/zip.js");
-  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false, level: 0 });
-  await writer.add("library.json", new TextReader(jsonText));
-  await writer.add("notes.md", new TextReader(mdBody));
-  return writer.close();
+  return packBackup(format, JSON.stringify(payload, null, 2), () => {
+    const mdLines = ["# 破晓个人阅读笔记备份"];
+    for (const m of personalMarks) {
+      const title = personalBooks.find((b) => b.id === m.bookId)?.title ?? "未分类";
+      mdLines.push(`## 《${title}》\n\n> ${m.quote}\n\n${m.note || ""}`);
+    }
+    return mdLines.join("\n\n");
+  });
 }
 
 export interface BackupImportConflict {
@@ -852,6 +847,7 @@ export async function mergePersonalPartitionIntoState(
   personalStore: StoragePartition,
   currentState: GoldenStateSnapshot,
   preferPartition = false,
+  restoreReaderPrefs = preferPartition,
 ): Promise<GoldenStateSnapshot> {
   const [booksRows, progressRows, marksRows, prefsRows, tombstoneRows] = await Promise.all([
     personalStore.list("local_books"),
@@ -860,7 +856,72 @@ export async function mergePersonalPartitionIntoState(
     personalStore.list("preferences"),
     personalStore.list("byos_tombstones"),
   ]);
-  const tombstonedRefs = new Set(tombstoneRows.map((t) => t.entity_ref));
+  return mergePersonalRows(
+    {
+      local_books: booksRows,
+      reading_progress: progressRows,
+      marks: marksRows,
+      preferences: prefsRows,
+    },
+    currentState,
+    new Set(tombstoneRows.map((t) => t.entity_ref)),
+    preferPartition,
+    restoreReaderPrefs,
+  );
+}
+
+// Only reader settings are portable. Keep account preferences and BYOS writer identity local.
+function restoreReaderPreferences(
+  current: ReaderPrefs,
+  incoming: unknown,
+  personalBookIds: ReadonlySet<string>,
+  tombstones: ReadonlySet<string>,
+): ReaderPrefs {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return current;
+  const prefs = incoming as Record<string, unknown>;
+  const device = Object.fromEntries(
+    Object.entries(prefs).filter(([key, value]) => {
+      if (key === "hideSharedBubblesByBook" || !Object.hasOwn(DEFAULT_READER_PREFS, key))
+        return false;
+      const fallback = DEFAULT_READER_PREFS[key as keyof ReaderPrefs];
+      return (
+        typeof value === typeof fallback && (typeof value !== "number" || Number.isFinite(value))
+      );
+    }),
+  );
+  const hidden = { ...current.hideSharedBubblesByBook };
+  for (const values of [prefs["hideAnnotations"], prefs["hideSharedBubblesByBook"]]) {
+    if (!values || typeof values !== "object" || Array.isArray(values)) continue;
+    for (const [id, value] of Object.entries(values)) {
+      if (!personalBookIds.has(id) || typeof value !== "boolean") continue;
+      const ref = entity("preferences", {
+        scope_key: "device",
+        target_kind: "book",
+        target_id: id,
+        key: "hide_shared_bubbles",
+      });
+      if (!tombstones.has(ref)) hidden[id] = value;
+    }
+  }
+  return { ...current, ...device, hideSharedBubblesByBook: hidden };
+}
+
+type PersonalReaderRows = {
+  [K in "local_books" | "reading_progress" | "marks" | "preferences"]: readonly Rows[K][];
+};
+
+function mergePersonalRows(
+  {
+    local_books: booksRows,
+    reading_progress: progressRows,
+    marks: marksRows,
+    preferences: prefsRows,
+  }: PersonalReaderRows,
+  currentState: GoldenStateSnapshot,
+  tombstonedRefs: ReadonlySet<string>,
+  preferPartition: boolean,
+  restoreReaderPrefs: boolean,
+): GoldenStateSnapshot {
   const prevPersonalBookIds = new Set(currentState.books.filter(isPersonalBook).map((b) => b.id));
   const partitionPersonalBookIds = new Set(
     booksRows
@@ -982,7 +1043,6 @@ export async function mergePersonalPartitionIntoState(
     if (row.kind === "bookmark") continue;
     restoredPersonalMarks.push(storedMark(row));
   }
-  let mergedPrefs: ReaderPrefs = currentState.prefs;
   const nextHidePrefs: Record<string, boolean> = Object.fromEntries(
     Object.entries(currentState.prefs.hideSharedBubblesByBook).filter(([id]) => {
       if (!prevPersonalBookIds.has(id)) return true;
@@ -1000,30 +1060,33 @@ export async function mergePersonalPartitionIntoState(
       );
     }),
   );
+  let mergedPrefs: ReaderPrefs = { ...currentState.prefs, hideSharedBubblesByBook: nextHidePrefs };
+  const bookOverrides: Record<string, boolean> = {};
   for (const pref of prefsRows) {
     if (tombstonedRefs.has(entity("preferences", pref))) continue;
     if (
-      preferPartition &&
+      restoreReaderPrefs &&
       pref.target_kind === "global" &&
       pref.target_id === "reader" &&
       pref.key === "golden_prefs"
     ) {
       try {
-        const parsedPrefs = JSON.parse(pref.value_json) as Partial<ReaderPrefs>;
-        mergedPrefs = {
-          ...DEFAULT_READER_PREFS,
-          ...mergedPrefs,
-          ...parsedPrefs,
-        };
+        mergedPrefs = restoreReaderPreferences(
+          mergedPrefs,
+          JSON.parse(pref.value_json),
+          personalBookIds,
+          tombstonedRefs,
+        );
       } catch {
         // Ignore malformed global prefs
       }
     } else if (
       pref.target_kind === "book" &&
-      pref.key === "hide_shared_bubbles" &&
+      (pref.key === "hide_shared_bubbles" || pref.key === "hideAnnotations") &&
+      (pref.value_json === "true" || pref.value_json === "false") &&
       personalBookIds.has(pref.target_id)
     ) {
-      nextHidePrefs[pref.target_id] = pref.value_json === "true";
+      bookOverrides[pref.target_id] = pref.value_json === "true";
     }
   }
   return {
@@ -1032,34 +1095,51 @@ export async function mergePersonalPartitionIntoState(
     progress: nextProgress,
     marks: [...nonPersonalMarks, ...restoredPersonalMarks],
     memos: nextMemos,
-    prefs: { ...mergedPrefs, hideSharedBubblesByBook: nextHidePrefs },
+    prefs: {
+      ...mergedPrefs,
+      hideSharedBubblesByBook: { ...mergedPrefs.hideSharedBubblesByBook, ...bookOverrides },
+    },
   };
 }
 
+// Project validated rows onto an empty library before comparing with the live notes.
+function snapshotFromBackupRows(data: PersonalReaderRows, currentState: GoldenStateSnapshot) {
+  const restored = mergePersonalRows(
+    data,
+    {
+      ...currentState,
+      books: [],
+      progress: {},
+      marks: [],
+      memos: {},
+      prefs: { ...currentState.prefs, hideSharedBubblesByBook: {} },
+    },
+    new Set(),
+    false,
+    true,
+  );
+  return { ...restored, personalBooks: restored.books };
+}
+
 /**
- * Format-aware personal backup restore (`P1-4`): handles `.json`, `.md`, and `.zip`, delegates to
- * `importBackup(dual.personal, ...)` on native SQLite (honoring `byos_tombstones`), reloads restored
- * rows into `mergedState`, and parses exact `[table, key]` `entity_ref` tuples for conflict UI.
+ * Native table restores retain transactional conflicts. Snapshot restores use the same
+ * personal merge on both backends and are mirrored by the caller's normal state commit.
  */
 export async function importPersonalPartitionBackup(
   fileName: string,
   bytes: Uint8Array,
   currentState: GoldenStateSnapshot,
 ): Promise<BackupImportOutcome> {
-  const lower = fileName.toLowerCase();
-  const format: BackupFormat = lower.endsWith(".zip")
-    ? "zip"
-    : lower.endsWith(".md")
-      ? "md"
-      : "json";
+  const backup = await readPersonalBackup(backupFormat(fileName), bytes);
   const dual = await ensureDualStore();
-  if (dual) {
-    const res: { inserted: number; conflicts: RestoreConflict[] } = await importBackup(
+  if (backup.kind === "tables" && dual) {
+    const res = await backup.restore(dual.personal);
+    const mergedState = await mergePersonalPartitionIntoState(
       dual.personal,
-      format,
-      bytes,
+      currentState,
+      false,
+      true,
     );
-    const mergedState = await mergePersonalPartitionIntoState(dual.personal, currentState);
     return {
       inserted: res.inserted,
       mergedState,
@@ -1091,60 +1171,48 @@ export async function importPersonalPartitionBackup(
     };
   }
 
-  let jsonText = "";
-  const dec = new TextDecoder();
-  if (format === "json") {
-    jsonText = dec.decode(bytes);
-  } else if (format === "md") {
-    const md = dec.decode(bytes).replaceAll("\r\n", "\n");
-    const marker = "\n\n~~~powlshaw-json\n";
-    const pos = md.lastIndexOf(marker);
-    if (pos < 0 || !md.endsWith("\n~~~\n")) throw new Error("Markdown 备份缺少可校验的恢复区块");
-    jsonText = md.slice(pos + marker.length, -5);
-  } else {
-    const { ZipReader, Uint8ArrayReader, TextWriter } = await import("@zip.js/zip.js");
-    const reader = new ZipReader(new Uint8ArrayReader(bytes), { useWebWorkers: false });
-    try {
-      for await (const entry of reader.getEntriesGenerator()) {
-        if (!entry.directory && entry.filename === "library.json") {
-          jsonText = await entry.getData(new TextWriter());
-          break;
-        }
-      }
-    } finally {
-      await reader.close();
-    }
-    if (!jsonText) throw new Error("ZIP 备份缺少 library.json");
-  }
-
-  const parsed = JSON.parse(jsonText) as {
-    personalBooks?: StoredBook[];
-    marks?: StoredMark[];
-    memos?: Record<string, string>;
-    prefs?: Partial<ReaderPrefs>;
-  };
-  if (!Array.isArray(parsed.marks)) throw new Error("备份格式无效");
-
-  const tombstoned = new Set(currentState.tombstonedMarkIds ?? []);
-  const personalBookIds = new Set(
-    [...currentState.books, ...(parsed.personalBooks ?? [])]
-      .filter((b) => b.sourceKind === "local" || b.sourceKind === "personal_cloud")
-      .map((b) => b.id),
+  const parsed =
+    backup.kind === "snapshot"
+      ? { ...backup.snapshot, progress: {} as GoldenStateSnapshot["progress"] }
+      : snapshotFromBackupRows(backup.data, currentState);
+  const tombstones = new Set(
+    dual ? (await dual.personal.list("byos_tombstones")).map((row) => row.entity_ref) : [],
   );
+  const tombstoned = new Set(currentState.tombstonedMarkIds ?? []);
   const nextBooks = [...currentState.books];
-  for (const incomingBook of parsed.personalBooks ?? []) {
-    if (
-      (incomingBook.sourceKind === "local" || incomingBook.sourceKind === "personal_cloud") &&
-      !nextBooks.some((b) => b.id === incomingBook.id)
-    ) {
-      nextBooks.push(incomingBook);
+  const existing = new Map(nextBooks.map((b) => [b.id, b]));
+  const personalBookIds = new Set(
+    nextBooks
+      .filter(isPersonalBook)
+      .map((b) => b.id)
+      .filter((id) => !tombstones.has(entity("local_books", { id }))),
+  );
+  for (const book of (parsed.personalBooks ?? []).filter(isPersonalBook).map(restoreStoredBook)) {
+    if (tombstones.has(entity("local_books", { id: book.id }))) continue;
+    const local = existing.get(book.id);
+    if (local) {
+      if (local.stableIdentity !== book.stableIdentity) personalBookIds.delete(book.id);
+      continue;
     }
+    existing.set(book.id, book);
+    personalBookIds.add(book.id);
+    nextBooks.push(book);
+  }
+  const progress = { ...currentState.progress };
+  for (const [id, incoming] of Object.entries(parsed.progress)) {
+    if (personalBookIds.has(id) && (!progress[id] || incoming.updatedAt >= progress[id].updatedAt))
+      progress[id] = incoming;
   }
   const conflicts: BackupImportConflict[] = [];
   const nextMarks = [...currentState.marks];
   let inserted = 0;
   for (const m of parsed.marks) {
-    if (!personalBookIds.has(m.bookId) || tombstoned.has(m.id)) continue;
+    if (
+      !personalBookIds.has(m.bookId) ||
+      tombstoned.has(m.id) ||
+      tombstones.has(entity("marks", { id: m.id }))
+    )
+      continue;
     const local = nextMarks.find((x) => x.id === m.id);
     if (!local) {
       nextMarks.push(m);
@@ -1164,7 +1232,12 @@ export async function importPersonalPartitionBackup(
   }
   const nextMemos = { ...currentState.memos };
   for (const [bookId, incomingMemo] of Object.entries(parsed.memos ?? {})) {
-    if (!personalBookIds.has(bookId) || typeof incomingMemo !== "string") continue;
+    if (
+      !personalBookIds.has(bookId) ||
+      typeof incomingMemo !== "string" ||
+      tombstones.has(entity("marks", { id: `memo:${bookId}` }))
+    )
+      continue;
     const localMemo = nextMemos[bookId];
     if (!localMemo) {
       nextMemos[bookId] = incomingMemo;
@@ -1182,19 +1255,21 @@ export async function importPersonalPartitionBackup(
       });
     }
   }
-  const nextHidePrefs = {
-    ...(parsed.prefs?.hideSharedBubblesByBook ?? {}),
-    ...currentState.prefs.hideSharedBubblesByBook,
-  };
   return {
     inserted,
     conflicts,
     mergedState: {
       ...currentState,
       books: nextBooks,
+      progress,
       marks: nextMarks,
       memos: nextMemos,
-      prefs: { ...currentState.prefs, hideSharedBubblesByBook: nextHidePrefs },
+      prefs: restoreReaderPreferences(
+        currentState.prefs,
+        parsed.prefs,
+        personalBookIds,
+        tombstones,
+      ),
     },
   };
 }
@@ -1418,6 +1493,51 @@ export async function syncAccountCoReadingBooks(
   return { synced, purged, ...(hydratedBooks ? { hydratedBooks } : {}) };
 }
 
+function isChapterImage(assetPath: string, mimeType: string) {
+  return (
+    /^epub-\d+-\d+\.(?:png|jpg|webp|avif|gif|svg)$/.test(assetPath) &&
+    assetPath.endsWith("." + imageExtension(mimeType))
+  );
+}
+
+/** Stored chapters are HTML fragments (including HTML void tags), not XHTML documents. */
+function sanitizeStoredHtml(source: string, images: BookChapter["images"] = []) {
+  if (!source || typeof document === "undefined") return "";
+  const raw = cleanDocument();
+  const template = raw.createElement("template");
+  template.innerHTML = source;
+  raw.body.append(template.content);
+  // The sanitizer prefixes IDs. Keep them stable across repeated snapshot loads.
+  for (const el of raw.body.querySelectorAll('[id^="ps-"]')) el.id = el.id.slice(3);
+
+  const paths = new Set(images.map(({ assetPath }) => assetPath));
+  const clean = sanitizeChapter(raw, (path) => (paths.has(path) ? "blob:" + path : undefined));
+  // Only the book's validated local handles survive. Resolve them at display time.
+  for (const img of clean.images) img.setAttribute("src", img.getAttribute("src")!.slice(5));
+  return clean.body.innerHTML;
+}
+
+function restoreStoredBook(book: StoredBook): StoredBook {
+  if (typeof book?.id !== "string" || !book.id || !Array.isArray(book.chapters))
+    throw new Error("书目格式无效");
+  const chapters = book.chapters.map((chapter: BookChapter) => {
+    if (
+      !Array.isArray(chapter?.paragraphs) ||
+      (chapter.images !== undefined &&
+        (!Array.isArray(chapter.images) ||
+          chapter.images.some(({ assetPath, mimeType }) => !isChapterImage(assetPath, mimeType))))
+    )
+      throw new Error("章节格式无效");
+    if (chapter.sanitizedHtml === undefined) return chapter;
+    if (typeof chapter.sanitizedHtml !== "string") throw new Error("章节内容无效");
+    return {
+      ...chapter,
+      sanitizedHtml: sanitizeStoredHtml(chapter.sanitizedHtml, chapter.images),
+    };
+  });
+  return { ...book, chapters };
+}
+
 function htmlToParagraphs(html: string): string[] {
   if (typeof DOMParser !== "undefined") {
     try {
@@ -1520,21 +1640,15 @@ export async function hydrateAccountBooksFromPartition(
           ? priorByKey.get(`work:${s.canonical_work_slug}`)
           : undefined);
       let paragraphs: readonly string[] = matchedPrior?.paragraphs ?? [];
-      let sanitizedHtml: string | undefined = matchedPrior?.sanitizedHtml;
       const asset = s.asset_id ? assetById.get(s.asset_id) : undefined;
-      if (asset?.relative_path) {
-        const rawHtml = await files.read(asset.relative_path).catch(() => null);
-        check();
-        if (typeof rawHtml === "string" && rawHtml.trim()) {
-          paragraphs = htmlToParagraphs(rawHtml);
-          sanitizedHtml = rawHtml;
-        }
-      } else {
-        const legacyHtml = legacyHtmlByRef.get(s.id);
-        if (legacyHtml) {
-          paragraphs = htmlToParagraphs(legacyHtml);
-          sanitizedHtml = legacyHtml;
-        }
+      const cached = asset?.relative_path
+        ? await files.read(asset.relative_path).catch(() => null)
+        : legacyHtmlByRef.get(s.id);
+      check();
+      const source = typeof cached === "string" && cached.trim() ? cached : undefined;
+      const sanitizedHtml = sanitizeStoredHtml(source ?? matchedPrior?.sanitizedHtml ?? "");
+      if (source) {
+        paragraphs = htmlToParagraphs(typeof document === "undefined" ? source : sanitizedHtml);
       }
       const cachedShared = sharedByRef.has(`${bookId}:${s.href}`)
         ? sharedByRef.get(`${bookId}:${s.href}`)
@@ -2744,7 +2858,7 @@ export async function loadAccountPartitionState(
     const raw = window.localStorage.getItem(`${ACCOUNT_BROWSER_STATE_PREFIX}${accountScope}`);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AccountPartitionState>;
-      const books = Array.isArray(parsed.books) ? parsed.books : [];
+      const books = Array.isArray(parsed.books) ? parsed.books.map(restoreStoredBook) : [];
       const bookIds = new Set(books.map((b) => b.id));
       return {
         books,
@@ -3024,7 +3138,7 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
       const personalSeedBooks = seed.books.filter(isPersonalBook);
       const tombstonedRefs = await readNativePersonalTombstoneRefs(db);
       const filtered = filterPersonalSliceByTombstones(
-        parsed.books ?? personalSeedBooks,
+        parsed.books?.map(restoreStoredBook) ?? personalSeedBooks,
         parsed.progress ?? {},
         parsed.marks ?? [],
         parsed.memos ?? {},
@@ -3068,7 +3182,8 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
     }
     const parsed = JSON.parse(raw) as Partial<GoldenStateSnapshot>;
     const seed = buildSeedState();
-    const personalBooks = (parsed.books ?? seed.books).filter(isPersonalBook);
+    const books = parsed.books?.map(restoreStoredBook) ?? seed.books;
+    const personalBooks = books.filter(isPersonalBook);
     const personalBookIds = new Set(personalBooks.map((b) => b.id));
     const basePersonal: GoldenStateSnapshot = {
       storageBackend: "browser-localstorage",
@@ -3077,7 +3192,7 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
       revokedBookIds: [],
       ownedAuthorSlugs: [],
       tombstonedMarkIds: parsed.tombstonedMarkIds ?? [],
-      books: parsed.accountScope ? personalBooks : (parsed.books ?? seed.books),
+      books: parsed.accountScope ? personalBooks : books,
       progress: parsed.accountScope
         ? Object.fromEntries(
             Object.entries(parsed.progress ?? {}).filter(([id]) => personalBookIds.has(id)),
@@ -3322,11 +3437,7 @@ export async function resolveEpubChapterHtml(
   };
   try {
     for (const { assetPath, mimeType } of chapter.images ?? []) {
-      if (
-        !/^epub-\d+-\d+\.(?:png|jpg|webp|avif|gif|svg)$/.test(assetPath) ||
-        !mimeType.startsWith("image/")
-      )
-        throw Error("Invalid chapter image");
+      if (!isChapterImage(assetPath, mimeType)) throw Error("Invalid chapter image");
       const bytes = await loadAsset({ ...partition, bookId: book.id, path: assetPath, mimeType });
       const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
       urls.push(url);
@@ -3770,26 +3881,24 @@ export async function redecodeTxtBookFromStoredBytes(
   };
 }
 
-export async function revalidateAccountBooksOnStartup({
-  accountScope,
-  bearer,
-  activeBookId,
-  state,
-}: {
+interface AccountBookCheck {
   accountScope: string | null;
   bearer: string | null;
   activeBookId?: string | null;
   state: GoldenStateSnapshot;
-}) {
+}
+
+// The snapshot only selects requests. Never persist it after awaiting a response.
+export async function checkAccountBookRevocations({
+  accountScope,
+  bearer,
+  activeBookId,
+  state,
+}: AccountBookCheck) {
   const revokedBookIds: string[] = [];
   const revokedBookSlugs: string[] = [];
-  const unchanged = {
-    revokedBookIds,
-    revokedBookSlugs,
-    activeBookRevoked: false,
-    nextState: state,
-  };
-  if (!accountScope || !bearer || globalThis.navigator?.onLine === false) return unchanged;
+  if (!accountScope || !bearer || globalThis.navigator?.onLine === false)
+    return { revokedBookIds, revokedBookSlugs };
   if (state.accountScope && state.accountScope !== accountScope)
     throw Error("Account partition mismatch");
   const check = guardAccount(accountScope);
@@ -3812,9 +3921,21 @@ export async function revalidateAccountBooksOnStartup({
     revokedBookIds.push(book.id);
     if (bookSlug) revokedBookSlugs.push(bookSlug);
   }
-  if (!revokedBookIds.length) return unchanged;
-  const revoked = new Set(revokedBookIds);
-  const revokedAliases = revokedBookSlugs.flatMap((s) => [`reading:${s}`, `reading_${s}`]);
+  return { revokedBookIds, revokedBookSlugs };
+}
+
+export function applyBookRevocations(
+  state: GoldenStateSnapshot,
+  revoked: ReadonlySet<string>,
+  slugs: readonly string[] = [],
+): GoldenStateSnapshot {
+  if (!revoked.size) return state;
+  // Feed aliases are not local book IDs. Only an exact ID may remove a book or its data.
+  const feedIds = new Set([...(state.revokedBookIds ?? []), ...revoked]);
+  for (const slug of slugs) {
+    feedIds.add(`reading:${slug}`);
+    feedIds.add(`reading_${slug}`);
+  }
   const live = state.books.filter((b) => !revoked.has(b.id));
   const marks: StoredMark[] = state.marks.flatMap((m): StoredMark[] =>
     !revoked.has(m.bookId)
@@ -3834,7 +3955,7 @@ export async function revalidateAccountBooksOnStartup({
           ]
         : [],
   );
-  const nextState: GoldenStateSnapshot = {
+  return {
     ...state,
     books: live,
     marks,
@@ -3847,20 +3968,19 @@ export async function revalidateAccountBooksOnStartup({
       ),
     },
     readingDays: filterReadingDays(state.readingDays, new Set(live.map((b) => b.id))),
-    revokedBookIds: [
-      ...new Set([...(state.revokedBookIds ?? []), ...revokedBookIds, ...revokedAliases]),
-    ],
+    revokedBookIds: [...feedIds],
   };
-  if (!hasNativeSqlite() && typeof window !== "undefined") {
-    const saved = await saveGoldenState(nextState);
-    if (!saved.ok) throw Error(saved.error);
-  }
-  check();
+}
+
+// Compatibility projection for snapshot callers. The live reader consumes only IDs above.
+export async function revalidateAccountBooksOnStartup(options: AccountBookCheck) {
+  const { revokedBookIds, revokedBookSlugs } = await checkAccountBookRevocations(options);
+  const revoked = new Set(revokedBookIds);
   return {
     revokedBookIds,
     revokedBookSlugs,
-    activeBookRevoked: !!activeBookId && revoked.has(activeBookId),
-    nextState,
+    activeBookRevoked: !!options.activeBookId && revoked.has(options.activeBookId),
+    nextState: applyBookRevocations(options.state, revoked, revokedBookSlugs),
   };
 }
 

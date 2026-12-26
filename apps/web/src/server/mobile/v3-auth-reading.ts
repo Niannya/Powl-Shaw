@@ -2,6 +2,8 @@ import { createHmac, randomBytes } from "node:crypto";
 import { decodeHtmlEntities } from "../../lib/server/epub-splitter";
 import {
   MOBILE_V3_ENDPOINTS,
+  cacheTag,
+  isCacheTag,
   mobileErrorCodeV3Schema,
   deviceMetadataSchema,
   readingEssaySchema,
@@ -25,7 +27,7 @@ import {
 } from "../auth/identity";
 import { checkAuthRateLimit, recordAuthFailure, enforceActionRateLimit } from "../auth/rate-limit";
 import { getLiveDevice, SESSION_TTL_MS, type DeviceSessionOptions } from "../auth/session-store";
-import { opaqueAccountScope } from "../auth/session";
+import { getSessionActor, opaqueAccountScope } from "../auth/session";
 import { clientIpFromHeaders, hashIp, sha256Hex } from "../auth/tokens";
 import {
   getProfileSettings,
@@ -53,6 +55,9 @@ import {
 } from "../reading/bubbles";
 import { upsertBookBookmark, deleteBookBookmark } from "../reading/bookmarks";
 import { upsertReadingEssay, sanitizeReadingEssayHtml } from "../reading/essays";
+import { loadPublicAccountBadges } from "../auth/public-badges";
+import { schedulePendingTagDrain } from "../cache/drain";
+import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { resolveBookMedia } from "../media/access";
 import { getStorageProvider } from "../storage";
 import { issueSubscription, retryRevocations } from "../reading/revocation-push";
@@ -165,12 +170,18 @@ export function routeV3(id: RouteId) {
   const endpoint = MOBILE_V3_ENDPOINTS.find((entry) => entry.id === id)!;
   return async (request: Request): Promise<Response> => {
     try {
+      // A progress pull must not trigger getLiveDevice's periodic last_seen_at write.
+      const progressPull =
+        id === "GET reading/overview" && new URL(request.url).searchParams.has("includeProgress");
       if (request.headers.has("cookie") && endpoint.auth !== "optional") fail("unauthorized", 401);
       const { client } = await getDatabase();
       const token = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(
         request.headers.get("authorization") ?? "",
       )?.[1];
-      const device = endpoint.auth !== "none" && token ? await getLiveDevice(client, token) : null;
+      const device =
+        !progressPull && endpoint.auth !== "none" && token
+          ? await getLiveDevice(client, token)
+          : null;
       if (!device && endpoint.auth === "required") fail("unauthorized", 401);
       const parsed = endpoint.input.safeParse(await inputBody(request));
       if (!parsed.success) {
@@ -196,7 +207,14 @@ export function routeV3(id: RouteId) {
       }
       const operation = { id, input: parsed.data } as Operation;
       const execute = async (db: Db) => {
-        const data = await dispatch(db, operation, device, request);
+        const data =
+          progressPull && operation.id === "GET reading/overview"
+            ? await overview(
+                db,
+                (await getSessionActor(db, token ?? null, new Date(), "device"))?.id ?? null,
+                operation.input,
+              )
+            : await dispatch(db, operation, device, request);
         if (data instanceof Response) return data;
         return endpoint.output.parse({ version: "v3", ok: true, data });
       };
@@ -205,6 +223,12 @@ export function routeV3(id: RouteId) {
         device && "operationId" in input && !id.startsWith("POST auth/")
           ? await withDeviceV3(client, device, id, input as { operationId: string }, execute)
           : await execute(client);
+      if (
+        device &&
+        "operationId" in input &&
+        (id.includes(" profile/") || id.startsWith("POST reading/"))
+      )
+        schedulePendingTagDrain();
       return output instanceof Response ? output : Response.json(output, { headers });
     } catch (error) {
       const e =
@@ -320,6 +344,7 @@ export async function withDeviceV3(
     }
     const scoped = withCommitHook(db, async (tx) => {
       await verify(tx);
+      await invalidateProfile(tx, uid);
       const output = { version: "v3", ok: true, data: profileOutput.parse(await profile(tx, uid)) };
       await receipt(tx, uid, input.operationId, digest, output);
     });
@@ -489,17 +514,38 @@ async function page<T>(
   };
 }
 
+async function invalidateProfile(db: Db, uid: string) {
+  const pens = await db.execute({
+    sql: "SELECT slug FROM authors WHERE claimed_by_user_id=?",
+    args: [uid],
+  });
+  const tags = pens.rows.flatMap(({ slug }) =>
+    isCacheTag("author:" + String(slug)) ? [cacheTag.author(String(slug))] : [],
+  );
+  // The account service already enqueues publicProfiles, user and salon:folios.
+  if (tags.length) await mergePendingTagsInTransaction(db, tags, new Date());
+}
+
+async function invalidateReading(db: Db, slug: string) {
+  await mergePendingTagsInTransaction(
+    db,
+    [cacheTag.reading(slug), cacheTag.readingIndex()],
+    new Date(),
+  );
+}
+
 async function profile(db: Db, uid: string, patch?: MobileV3Request<"PATCH profile/update">) {
   const settings = await getProfileSettings(db, uid);
   if (!settings) missing();
   const key = "mobile.primary-pen." + opaqueAccountScope(uid);
-  const preference = await one(
+  const identity = await one(
     db,
-    "SELECT value_json FROM site_settings WHERE key=? AND updated_by_id=?",
+    "SELECT u.username,u.role,s.value_json FROM users u LEFT JOIN site_settings s ON s.key=? AND s.updated_by_id=u.id WHERE u.id=?",
     [key, uid],
   );
-  let pen = preference
-    ? settings.pens.find((p) => p.slug === JSON.parse(String(preference["value_json"])))
+  if (!identity) missing();
+  let pen = identity["value_json"]
+    ? settings.pens.find((p) => p.slug === JSON.parse(String(identity["value_json"])))
     : settings.pens[0];
   const { nickname, signature, avatarUrl } = settings.profile;
   if (patch) {
@@ -521,8 +567,12 @@ async function profile(db: Db, uid: string, patch?: MobileV3Request<"PATCH profi
         expectedVersion: patch.expectedRevision,
       }),
     );
+    await invalidateProfile(db, uid);
   }
   return {
+    username: identity["username"],
+    role: identity["role"],
+    authorSlug: pen?.slug ?? null,
     nickname: patch?.nickname ?? nickname,
     bio: patch?.bio ?? settings.bio,
     avatarUrl,
@@ -532,7 +582,16 @@ async function profile(db: Db, uid: string, patch?: MobileV3Request<"PATCH profi
 }
 
 const viewerJoin = `LEFT JOIN users viewer ON viewer.id=? LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id`;
-const summaryColumns = `b.id,b.slug,b.title,b.book_author,b.status,b.total_chapters,b.content_revision,enr.id AS membership`;
+// Shared by the lobby, manifests, feed and both checks around the object-store read.
+const summaryColumns = `b.id,b.slug,b.title,b.book_author,b.status,b.total_chapters,b.content_revision,
+  b.intro_markdown,b.deleted_at,enr.id AS membership,
+  (SELECT COUNT(*) FROM reading_enrollments e WHERE e.book_id=b.id) AS enrolled_count,
+  (SELECT COUNT(*) FROM reading_chapters ch JOIN margin_bubbles m ON m.target_type='book_chapter'
+    AND m.target_id=ch.id WHERE ch.book_id=b.id AND m.visibility='co_reading_shared' AND m.note_text<>?) AS bubble_count,
+  (SELECT COUNT(*) FROM reading_essays e WHERE e.book_id=b.id AND (e.visibility='public' OR
+    (e.visibility='members_only' AND viewer.status='active' AND viewer.is_active=1))) AS essay_count,
+  (SELECT COUNT(*)+1 FROM (SELECT created_at,id FROM reading_books b WHERE ${readingPublicSql()}) prior
+    WHERE (prior.created_at,prior.id)<(b.created_at,b.id)) AS edition_no`;
 function summary(r: Row) {
   return {
     bookRef: r.id,
@@ -543,6 +602,14 @@ function summary(r: Row) {
     enrolled: !!r.membership,
     contentRevision: r.content_revision,
     chapterCount: r.total_chapters,
+    description: String(r.intro_markdown ?? "").trim(),
+    editionNo: "NO. " + String(r.edition_no).padStart(2, "0"),
+    // Chapter images have no separate grant for public cover use.
+    coverMediaRef: null,
+    coverUrl: null,
+    enrolledCount: Number(r.enrolled_count),
+    bubbleCount: Number(r.bubble_count),
+    essayCount: Number(r.essay_count),
   };
 }
 const chapterColumns = `c.chapter_index,c.title,(SELECT COUNT(*) FROM margin_bubbles m WHERE m.target_type='book_chapter' AND m.target_id=c.id AND m.visibility='co_reading_shared' AND m.note_text<>?) AS bubble_count`;
@@ -556,10 +623,19 @@ async function overview(
   manifest = false,
 ) {
   const gate = manifest ? readingBodySql() : readingOverviewSql();
+  const includeProgress = !manifest && uid !== null && input.includeProgress === "1";
+  const columns = manifest
+    ? "b.id,b.content_revision"
+    : includeProgress
+      ? `${summaryColumns},${readingInteractionSql()} AS can_view_progress,
+         enr.current_chapter_index,enr.current_scroll_paragraph,enr.current_scroll_ratio,
+         enr.last_chapter_index,enr.last_scroll_paragraph,enr.completed_chapters_json,
+         enr.reading_seconds,enr.updated_at AS progress_updated_at`
+      : summaryColumns;
   const row = await one(
     db,
-    `SELECT ${summaryColumns},b.intro_markdown,b.deleted_at FROM reading_books b ${viewerJoin} WHERE b.slug=? AND ${gate}`,
-    [uid, input.bookSlug],
+    `SELECT ${columns} FROM reading_books b ${viewerJoin} WHERE b.slug=? AND ${gate}`,
+    [...(manifest ? [] : [WITHDRAWN_BUBBLE_PLACEHOLDER]), uid, input.bookSlug],
   );
   if (!row) missing();
   const chapters = await page(
@@ -581,14 +657,34 @@ async function overview(
   if (manifest)
     return {
       kind: "manifest",
+      coverMediaRef: null,
       bookRef: row["id"],
       contentRevision: row["content_revision"],
       ...chapters,
     };
   return {
     ...summary(row),
-    description: row["intro_markdown"],
     softDeleted: !!row["deleted_at"],
+    ...(includeProgress && row["can_view_progress"]
+      ? {
+          viewerProgress: {
+            currentLocator: {
+              chapterIndex: Number(row["current_chapter_index"]),
+              paragraphIndex: Number(row["current_scroll_paragraph"]),
+              offsetUtf16: 0,
+              scrollRatio: Number(row["current_scroll_ratio"]),
+            },
+            furthestLocator: {
+              chapterIndex: Number(row["last_chapter_index"]),
+              paragraphIndex: Number(row["last_scroll_paragraph"]),
+              offsetUtf16: 0,
+            },
+            chapterCompletions: parseCompletedIndices(String(row["completed_chapters_json"])),
+            readingSeconds: Number(row["reading_seconds"]),
+            revision: Date.parse(String(row["progress_updated_at"])),
+          },
+        }
+      : {}),
     chapters,
   };
 }
@@ -600,7 +696,7 @@ async function book(db: Db, uid: string, input: MobileV3Request<"POST reading/bo
         db,
         input,
         `SELECT enr.enrolled_at AS sk,b.id AS rid,${summaryColumns} FROM reading_books b JOIN reading_enrollments enr ON enr.book_id=b.id JOIN users viewer ON viewer.id=enr.user_id WHERE viewer.id=? AND ${readingInteractionSql()}`,
-        [uid],
+        [WITHDRAWN_BUBBLE_PLACEHOLDER, uid],
         summary,
         true,
       )),
@@ -631,6 +727,7 @@ async function book(db: Db, uid: string, input: MobileV3Request<"POST reading/bo
   return {
     ...chapter(row),
     kind: "chapter",
+    coverMediaRef: null,
     bookRef: row["id"],
     contentRevision: row["content_revision"],
     sanitizedHtml,
@@ -669,26 +766,44 @@ async function status(db: Db, device: Device, input: MobileV3Request<"POST readi
   return { books, subscription };
 }
 
+async function boundedImage(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    size += value.byteLength;
+    if (size > 32 * 1024 * 1024) {
+      await reader.cancel();
+      fail("payload_too_large", 413);
+    }
+    chunks.push(value);
+  }
+}
+
 async function media(
   db: Db,
-  device: Device,
+  device: Device | null,
   input: MobileV3Request<"GET reading/media">,
   request: Request,
 ) {
-  const asset = await one(
+  if (!device) fail("unauthorized", 401);
+  const book = await one(
     db,
-    `SELECT b.id,a.mime_type FROM reading_books b JOIN media_assets a ON a.owner_id=b.id AND a.owner_type='reading_book' AND a.status='active' WHERE b.slug=? AND a.file_name=? AND ${readingLiveSql}`,
-    [input.bookSlug, input.mediaRef],
+    `SELECT b.id FROM reading_books b WHERE b.slug=? AND ${readingLiveSql}`,
+    [input.bookSlug],
   );
-  if (!asset) missing();
+  if (!book) missing();
   const authorize = () =>
     resolveBookMedia(db, {
       actor: device.actor,
-      bookId: String(asset["id"]),
+      bookId: String(book["id"]),
       fileName: input.mediaRef,
     });
   const decision = await authorize();
   if (!decision.allow) fail(decision.status === 403 ? "forbidden" : "not_found", decision.status);
+  if (input.kind === "cover" && !/^image\/(png|jpeg|webp|gif)$/.test(decision.mimeType)) missing();
   const storage = getStorageProvider();
   let body: ReadableStream<Uint8Array> | null;
   if (storage.mode === "r2") {
@@ -706,15 +821,34 @@ async function media(
     if (!bytes) missing();
     body = new Blob([new Uint8Array(bytes)]).stream();
   }
-  const latest = await authorize();
-  if (!latest.allow || latest.storageKey !== decision.storageKey) {
+  if (input.kind === "thumbnail") {
+    if (!body) missing();
+    const bytes = await boundedImage(body);
+    const { default: sharp } = await import("sharp");
+    const image = sharp(bytes, { limitInputPixels: 32_000_000, pages: 1 }).rotate();
+    const { data, info } = await image
+      .resize({ width: Number(input.width), height: 8192, fit: "inside" })
+      .png()
+      .toBuffer({ resolveWithObject: true });
+    if (info.width !== Number(input.width) || data.length > 8 * 1024 * 1024) missing();
+    body = new Blob([new Uint8Array(data)]).stream();
+  }
+  const latest = await authorize().catch(async (error: unknown) => {
+    await body?.cancel();
+    throw error;
+  });
+  if (
+    !latest.allow ||
+    latest.storageKey !== decision.storageKey ||
+    latest.mimeType !== decision.mimeType
+  ) {
     await body?.cancel();
     missing();
   }
   return new Response(body, {
     headers: {
       ...headers,
-      "Content-Type": String(asset["mime_type"]),
+      "Content-Type": input.kind === "thumbnail" ? "image/png" : decision.mimeType,
       "Content-Security-Policy": "default-src 'none'; sandbox",
     },
   });
@@ -735,22 +869,36 @@ async function matrix(db: Db, uid: string, input: MobileV3Request<"GET reading/m
   const target = await findReaderBook(db, input.bookSlug, uid);
   if (!target) missing();
   if (!target.canInteract) fail("not_enrolled", 403);
-  return page(
+  const result = await page(
     db,
     input,
-    `SELECT member.last_chapter_index AS sk,member.id AS rid,member.user_id,member.reading_seconds,member.completed_chapters_json,
+    `SELECT COALESCE(member.current_chapter_index,member.last_chapter_index) AS sk,member.id AS rid,member.user_id,member.reading_seconds,member.completed_chapters_json,
  COALESCE(NULLIF(a.display_name,''),NULLIF(u.profile_nickname,''),'共读成员') AS display_name
  FROM reading_books b ${viewerJoin} JOIN reading_enrollments member ON member.book_id=b.id JOIN users u ON u.id=member.user_id LEFT JOIN authors a ON a.id=member.author_id WHERE b.id=? AND ${readingInteractionSql()}`,
     [uid, target.id],
-    (r) => ({
-      readerRef: readerRef(target.id, String(r.user_id)),
-      displayName: r.display_name,
-      chapterIndex: r.sk,
-      completed: parseCompletedIndices(String(r.completed_chapters_json)).includes(Number(r.sk)),
-      readingSeconds: r.reading_seconds,
-    }),
+    (r) => r,
     true,
   );
+  const badges = await loadPublicAccountBadges(
+    db,
+    result.items.map((r) => String(r.user_id)),
+  );
+  return {
+    ...result,
+    items: result.items.map((r) => {
+      const completedChapterIndices = parseCompletedIndices(String(r.completed_chapters_json));
+      return {
+        readerRef: readerRef(target.id, String(r.user_id)),
+        avatarUrl: badges.get(String(r.user_id))?.avatarUrl ?? null,
+        completedChapterIndices,
+        totalMinutes: Math.floor(Number(r.reading_seconds) / 60),
+        displayName: r.display_name,
+        chapterIndex: r.sk,
+        completed: completedChapterIndices.includes(Number(r.sk)),
+        readingSeconds: r.reading_seconds,
+      };
+    }),
+  };
 }
 
 async function sync(
@@ -827,6 +975,11 @@ async function bubbles(db: Db, uid: string, input: MobileV3Request<"GET reading/
       quoteExact: string;
       quotePrefix: string;
       quoteSuffix: string;
+      authorAvatarUrl: string | null;
+      isMine: boolean;
+      viewerLiked: boolean;
+      likeCount: number;
+      rootRef: string;
       cleverCount: number;
       agreeCount: number;
       revision: number;
@@ -848,6 +1001,11 @@ async function bubbles(db: Db, uid: string, input: MobileV3Request<"GET reading/
       authorSlug: b.authorSlug,
       displayName: b.displayName,
       parentRef: null,
+      rootRef: b.bubbleRef,
+      isMine: b.isMine,
+      authorAvatarUrl: b.publicProfile?.avatarUrl ?? null,
+      likeCount: b.reactions.agreeCount,
+      viewerLiked: b.reactions.myAgree,
       cleverCount: b.reactions.cleverCount,
       agreeCount: b.reactions.agreeCount,
       revision: b.isWithdrawnPlaceholder ? 2 : 1,
@@ -859,6 +1017,11 @@ async function bubbles(db: Db, uid: string, input: MobileV3Request<"GET reading/
         authorSlug: reply.authorSlug,
         displayName: reply.displayName,
         parentRef: reply.parentReplyRef ?? b.bubbleRef,
+        rootRef: b.bubbleRef,
+        authorAvatarUrl: reply.publicProfile?.avatarUrl ?? null,
+        isMine: reply.isMine,
+        likeCount: 0,
+        viewerLiked: false,
         cleverCount: 0,
         agreeCount: 0,
         revision: 1,
@@ -949,7 +1112,7 @@ function essayHeader(row: Row) {
     revision: Date.parse(String(row.sk)),
   };
 }
-const essaysSql = `SELECT e.id AS rid,e.updated_at AS sk,e.title,e.visibility,e.has_spoiler_warning,a.slug AS author_slug`;
+const essaysSql = `SELECT a.claimed_by_user_id AS owner,a.display_name AS author_name,e.content_html,e.content_doc_json,e.id AS rid,e.updated_at AS sk,e.title,e.visibility,e.has_spoiler_warning,a.slug AS author_slug`;
 const essaySource = `FROM reading_essays e JOIN authors a ON a.id=e.author_id JOIN reading_books b ON b.id=e.book_id ${viewerJoin}
  WHERE ${readingOverviewSql()} AND (e.visibility='public' OR (e.visibility='members_only' AND viewer.status='active' AND viewer.is_active=1))`;
 // 0016 has no private visibility in reading_essays. Keep a single owner-scoped
@@ -963,39 +1126,80 @@ const draftSource = `FROM site_settings s
 function draftScope(uid: string) {
   return draftPrefix + opaqueAccountScope(uid) + ".";
 }
-function essays(db: Db, uid: string | null, input: MobileV3Request<"GET reading/essays">) {
+function essayText(blocks: Save["blocks"]) {
+  const body = blocks.map((block) => block.text).join("\n");
+  return {
+    body,
+    excerpt: Array.from(body).slice(0, 100).join(""),
+    quoteCountChars: quoted(blocks),
+  };
+}
+async function essays(db: Db, uid: string | null, input: MobileV3Request<"GET reading/essays">) {
   const args: SqlArgs = [uid, input.bookSlug];
   let sql = `${essaysSql} ${essaySource} AND b.slug=?`;
   if (uid) {
-    sql += ` UNION ALL SELECT json_extract(s.value_json,'$.ref'),s.updated_at,
+    sql += ` UNION ALL SELECT a.claimed_by_user_id,a.display_name,NULL,json_extract(s.value_json,'$.doc'),json_extract(s.value_json,'$.ref'),s.updated_at,
  json_extract(s.value_json,'$.doc.title'),'draft',json_extract(s.value_json,'$.doc.hasSpoilerWarning'),a.slug
  ${draftSource} AND s.key GLOB ? AND b.slug=?`;
     args.push(uid, draftScope(uid) + "*", input.bookSlug);
   }
-  return page(db, input, sql, args, essayHeader, true);
+  const result = await page(db, input, sql, args, (r) => r, true);
+  const badges = await loadPublicAccountBadges(
+    db,
+    result.items.map((r) => (r.owner ? String(r.owner) : null)),
+  );
+  return {
+    ...result,
+    items: result.items.map((row) => {
+      const blocks =
+        row.visibility === "draft"
+          ? readingEssaySchema.parse(JSON.parse(String(row.content_doc_json))).blocks
+          : essayBlocks(row);
+      return {
+        ...essayHeader(row),
+        ...essayText(blocks),
+        authorName: String(row.author_name),
+        authorAvatarUrl: badges.get(String(row.owner))?.avatarUrl ?? null,
+      };
+    }),
+  };
 }
 async function detail(db: Db, uid: string | null, ref: string) {
   if (ref.startsWith("draft-")) {
     if (!uid) missing();
-    const draft = await one(db, `SELECT s.value_json,s.updated_at ${draftSource} AND s.key=?`, [
-      uid,
-      draftScope(uid) + ref,
-    ]);
+    const draft = await one(
+      db,
+      `SELECT s.value_json,s.updated_at,b.id AS book_ref,a.display_name AS author_name ${draftSource} AND s.key=?`,
+      [uid, draftScope(uid) + ref],
+    );
     if (!draft) missing();
     const doc = readingEssaySchema.parse(JSON.parse(String(draft["value_json"])).doc);
     return {
       ...doc,
+      ...essayText(doc.blocks),
+      authorName: String(draft["author_name"]),
+      authorAvatarUrl: (await loadPublicAccountBadges(db, [uid])).get(uid)?.avatarUrl ?? null,
+      bookRef: draft["book_ref"],
       essayRef: ref,
       updatedAt: draft["updated_at"],
       revision: Date.parse(String(draft["updated_at"])),
     };
   }
-  const row = await one(
-    db,
-    `${essaysSql},e.content_html,e.content_doc_json ${essaySource} AND e.id=?`,
-    [uid, ref],
-  );
+  const row = await one(db, `${essaysSql},b.id AS book_ref ${essaySource} AND e.id=?`, [uid, ref]);
   if (!row) missing();
+  const blocks = essayBlocks(row);
+  const owner = String(row["owner"] ?? "");
+  return {
+    ...essayHeader(row),
+    ...essayText(blocks),
+    authorName: String(row["author_name"]),
+    authorAvatarUrl: (await loadPublicAccountBadges(db, [owner])).get(owner)?.avatarUrl ?? null,
+    bookRef: row["book_ref"],
+    blocks,
+    quotedOriginalWordsCount: quoted(blocks),
+  };
+}
+function essayBlocks(row: Row) {
   const html = sanitizeReadingEssayHtml(String(row["content_html"]));
   // Old Web essays may contain rich markup instead of native blocks.
   let blocks: Save["blocks"] = [];
@@ -1016,39 +1220,46 @@ async function detail(db: Db, uid: string | null, ref: string) {
     }
     if (!blocks.length) blocks.push({ kind: "paragraph", text: "" });
   }
-  return { ...essayHeader(row), blocks, quotedOriginalWordsCount: quoted(blocks) };
+  return blocks;
 }
 async function save(db: Db, uid: string, input: Save) {
   const book = await findReaderBook(db, input.bookSlug, uid);
   if (!book) missing();
-  const prior = await one(
-    db,
-    `SELECT e.id,e.updated_at FROM reading_essays e JOIN authors a ON a.id=e.author_id WHERE e.book_id=? AND a.slug=? AND a.claimed_by_user_id=? ORDER BY e.created_at DESC LIMIT 1`,
-    [book.id, input.authorSlug, uid],
-  );
-  const previous = prior ? Date.parse(String(prior["updated_at"])) : 0;
   const draftRef = "draft-" + sha256Hex(JSON.stringify([uid, book.id, input.authorSlug]));
   const draftKey = draftScope(uid) + draftRef;
   const fromDraft = input.essayRef === draftRef;
+  let essayId = input.essayRef ?? null;
+  let expected = input.expectedRevision;
   if (fromDraft || input.visibility === "draft") {
     const draft = await one(
       db,
-      "SELECT updated_at,json_extract(value_json,'$.base') AS base FROM site_settings WHERE key=? AND updated_by_id=?",
+      `SELECT updated_at,json_extract(value_json,'$.base') AS base,
+              json_extract(value_json,'$.essayId') AS essay_id
+         FROM site_settings WHERE key=? AND updated_by_id=?`,
       [draftKey, uid],
     );
     if (fromDraft && !draft) missing();
     if (draft && !fromDraft) fail("revision_conflict", 409);
     if (draft) {
       revision(Date.parse(String(draft["updated_at"])), input.expectedRevision);
-      revision(previous, Number(draft["base"]));
+      expected = Number(draft["base"]);
+      essayId = typeof draft["essay_id"] === "string" ? draft["essay_id"] : null;
     }
   }
-  if (!fromDraft) {
-    if (input.essayRef && input.essayRef !== prior?.["id"]) missing();
-    revision(previous, input.expectedRevision);
-    if (prior && !input.essayRef) fail("revision_conflict", 409);
-  }
-  const now = new Date(Math.max(Date.now(), input.expectedRevision + 1));
+  const { rows } = await db.execute({
+    sql: `SELECT e.id,e.updated_at FROM reading_essays e JOIN authors a ON a.id=e.author_id
+          WHERE e.book_id=? AND a.slug=? AND a.claimed_by_user_id=? AND (? IS NULL OR e.id=?)
+          ORDER BY e.updated_at DESC,e.id DESC LIMIT 2`,
+    args: [book.id, input.authorSlug, uid, essayId, essayId],
+  });
+  const prior = rows[0];
+  // Older drafts only recorded a base revision. Never guess between two possible targets.
+  if (essayId && !prior) fail("revision_conflict", 409);
+  if (!essayId && prior && (!fromDraft || !expected || rows.length > 1))
+    fail("revision_conflict", 409);
+  const previous = prior ? Date.parse(String(prior["updated_at"])) : 0;
+  revision(previous, expected);
+  const now = new Date(Math.max(Date.now(), input.expectedRevision + 1, previous + 1));
   const { title, blocks, visibility, hasSpoilerWarning, authorSlug, bookSlug } = input;
   const quotedOriginalWordsCount = Math.max(input.quotedOriginalWordsCount, quoted(blocks));
   const doc = {
@@ -1078,6 +1289,7 @@ async function save(db: Db, uid: string, input: Save) {
       bookId: book.id,
       authorId: pen["id"],
       base: previous,
+      essayId: prior?.["id"] ?? null,
       ref: draftRef,
     });
     await db.execute({
@@ -1100,6 +1312,7 @@ async function save(db: Db, uid: string, input: Save) {
         maxSpoilerChapterIndex: null,
       },
       now,
+      prior ? { essayId: String(prior["id"]), revision: String(prior["updated_at"]) } : null,
     ),
   );
   if (fromDraft)
@@ -1119,12 +1332,14 @@ async function dispatch(db: Db, op: Operation, device: Device | null, request: R
     case "POST auth/change-password":
     case "POST auth/reset-password":
       return authenticate(db, id, input, device, request);
+    case "GET reading/media":
+      return media(db, device, input, request);
     case "GET reading/lobby":
       return page(
         db,
         input,
         `SELECT b.created_at AS sk,b.id AS rid,${summaryColumns} FROM reading_books b ${viewerJoin} WHERE ${readingPublicSql()} ${input.status ? "AND b.status=?" : ""}`,
-        [viewer, ...(input.status ? [input.status] : [])],
+        [WITHDRAWN_BUBBLE_PLACEHOLDER, viewer, ...(input.status ? [input.status] : [])],
         summary,
         true,
       );
@@ -1140,7 +1355,7 @@ async function dispatch(db: Db, op: Operation, device: Device | null, request: R
   const current = String(device.device["id"]);
   switch (id) {
     case "GET session/me":
-      return me(device);
+      return { ...me(device), ...(await profile(db, uid)) };
     case "GET session/devices":
       return page(
         db,
@@ -1202,14 +1417,13 @@ async function dispatch(db: Db, op: Operation, device: Device | null, request: R
       domain(await enrollReadingBook(db, uid, { bookSlug: input.bookSlug, authorSlug: null }));
       const target = await findReaderBook(db, input.bookSlug, uid);
       if (!target?.canInteract) missing();
+      await invalidateReading(db, input.bookSlug);
       return { bookRef: target.id, bookSlug: input.bookSlug, enrolled: true };
     }
     case "POST reading/status":
       return status(db, device, input);
     case "POST reading/book":
       return book(db, uid, input);
-    case "GET reading/media":
-      return media(db, device, input, request);
     case "GET reading/matrix":
       return matrix(db, uid, input);
     case "GET reading/bubbles":
@@ -1229,6 +1443,13 @@ async function dispatch(db: Db, op: Operation, device: Device | null, request: R
         targetRef = String(chapter["id"]);
       }
       const result = domain(await createMarginBubble(db, uid, { ...input, targetRef }));
+      const parent = await one(
+        db,
+        `SELECT b.slug FROM reading_chapters c JOIN reading_books b ON b.id=c.book_id WHERE c.id=? AND ${readingLiveSql}`,
+        [targetRef],
+      );
+      if (!parent) missing();
+      await invalidateReading(db, String(parent["slug"]));
       return { id: result.bubbleRef, revision: 1 };
     }
     case "POST reading/bubbles/withdraw":
@@ -1236,11 +1457,13 @@ async function dispatch(db: Db, op: Operation, device: Device | null, request: R
     case "POST reading/bubbles/react": {
       const root = await one(
         db,
-        `SELECT m.id,m.note_text FROM margin_bubbles m JOIN reading_chapters c ON c.id=m.target_id JOIN reading_books b ON b.id=c.book_id ${viewerJoin}
+        `SELECT m.id,m.note_text,b.slug FROM margin_bubbles m JOIN reading_chapters c ON c.id=m.target_id JOIN reading_books b ON b.id=c.book_id ${viewerJoin}
  WHERE m.id=? AND m.target_type='book_chapter' AND (m.visibility='co_reading_shared' OR m.user_id=viewer.id) AND ${readingInteractionSql()}`,
         [uid, input.bubbleRef],
       );
       if (!root) missing();
+      // Queue in the same transaction as the mutation and receipt. A failed write rolls both back.
+      await invalidateReading(db, String(root["slug"]));
       if (id === "POST reading/bubbles/withdraw") {
         revision(
           root["note_text"] === WITHDRAWN_BUBBLE_PLACEHOLDER ? 2 : 1,
@@ -1265,8 +1488,11 @@ async function dispatch(db: Db, op: Operation, device: Device | null, request: R
         count: input.kind === "clever" ? result.cleverCount : result.agreeCount,
       };
     }
-    case "POST reading/essays/save":
-      return save(db, uid, input);
+    case "POST reading/essays/save": {
+      const saved = await save(db, uid, input);
+      await invalidateReading(db, input.bookSlug);
+      return saved;
+    }
     case "POST reading/sync":
     case "POST reading/time":
       return sync(db, uid, input);

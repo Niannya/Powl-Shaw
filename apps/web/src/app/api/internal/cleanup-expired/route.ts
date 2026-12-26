@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDatabase } from "../../../../../../../packages/db/src/client";
 import { cleanupEnabled, runCleanupExpired } from "../../../../server/backup/cleanup";
+import { privateJson } from "../../../../server/http/private-response";
 import { getBackupReadProvider, getStorageProvider } from "../../../../server/storage";
 
 export const maxDuration = 300;
@@ -22,7 +23,7 @@ function authorized(request: Request): "ok" | "unauthorized" | "unconfigured" {
   return "ok";
 }
 
-export async function POST(request: Request): Promise<NextResponse> {
+export async function POST(request: Request): Promise<Response> {
   const auth = authorized(request);
   if (auth === "unconfigured") {
     return NextResponse.json(
@@ -56,12 +57,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 503, headers: { "cache-control": "private, no-store" } },
     );
   }
-  const { client } = await getDatabase();
-  const result = await runCleanupExpired({
-    client,
-    provider,
-    gateProvider,
-  });
+  let result;
+  try {
+    const { client } = await getDatabase();
+    result = await runCleanupExpired({ client, provider, gateProvider });
+  } catch {
+    return privateJson({ ok: false, error: "internal_error" }, 500);
+  }
   if (!result.ok) {
     const gateFailed = result.verifiedAt === null;
     return NextResponse.json(

@@ -79,9 +79,20 @@
   }
 
   .ps-bindery-root {
+    --bg-sheet: #ffffff;
+    --ink-primary: #1b1a18;
+    --ink-secondary: #504d47;
+    --ink-muted: #6a665e;
+    --accent-indigo-ink: #1d364d;
+    --accent-vermilion-ink: #9e2a22;
     background: #ffffff;
     padding: 0;
     min-height: 0;
+  }
+
+  .ps-bindery-root .ps-bindery-prose a[href] {
+    color: var(--accent-indigo-ink);
+    text-decoration-line: underline;
   }
 
   .ps-bindery-sheet {

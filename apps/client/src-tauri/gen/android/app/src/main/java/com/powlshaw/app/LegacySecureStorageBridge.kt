@@ -2,9 +2,14 @@ package com.powlshaw.app
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyNotYetValidException
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -17,14 +22,37 @@ internal class LegacySecureStorageBridge(context: Context) {
     private val alias = "com.powlshaw.app.v3"
     private val transform = "AES/GCM/NoPadding"
 
-    private fun decrypt(encoded: String, key: String, aad: String?): String {
-        val parts = encoded.split('\u0010')
-        require(parts.size == 2)
-        val cipher = Cipher.getInstance(transform)
-        cipher.init(Cipher.DECRYPT_MODE, store.getKey(key, null) as SecretKey,
-            GCMParameterSpec(128, Base64.decode(parts[1], Base64.DEFAULT)))
-        aad?.let { cipher.updateAAD(it.toByteArray()) }
-        return cipher.doFinal(Base64.decode(parts[0], Base64.DEFAULT)).decodeToString()
+    // Null means the stored ciphertext cannot be recovered. Let provider,
+    // keystore and I/O failures reach the caller so a later read can retry.
+    private fun decrypt(encoded: String, key: String, aad: String?): String? {
+        val parts = encoded.split('\u0010', limit = 3)
+        if (parts.size != 2) return null
+        val ciphertext: ByteArray
+        val iv: ByteArray
+        try {
+            ciphertext = Base64.decode(parts[0], Base64.DEFAULT)
+            iv = Base64.decode(parts[1], Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        // AndroidKeyStore AES-GCM uses a 96-bit IV and our 128-bit tag.
+        if (iv.size != 12 || ciphertext.size < 16) return null
+        return try {
+            val secret = store.getKey(key, null) as? SecretKey ?: return null
+            val cipher = Cipher.getInstance(transform)
+            cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, iv))
+            aad?.let { cipher.updateAAD(it.toByteArray()) }
+            cipher.doFinal(ciphertext).decodeToString()
+        } catch (_: AEADBadTagException) {
+            null
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            null
+        } catch (error: InvalidKeyException) {
+            // Authentication, clock and wrapped provider errors may resolve on retry.
+            if (error is UserNotAuthenticatedException || error is KeyNotYetValidException ||
+                error.cause != null) throw error
+            null
+        }
     }
 
     @Synchronized
@@ -37,17 +65,19 @@ internal class LegacySecureStorageBridge(context: Context) {
                 val old = "capacitor-storage_$key"
                 val encoded = legacy.getString(old, null) ?: return null
                 if (!store.containsAlias(old)) return null
-                return try {
-                    decrypt(encoded, old, null)
-                } catch (_: javax.crypto.AEADBadTagException) {
-                    null
-                } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
-                    null
-                } catch (_: IllegalArgumentException) {
+                return decrypt(encoded, old, null)
+            }
+            "get" -> {
+                val encoded = try {
+                    current.getString(key, null) ?: return null
+                } catch (_: ClassCastException) {
+                    // A non-string preference cannot be a V3 ciphertext.
                     null
                 }
+                val value = encoded?.let { decrypt(it, alias, key) }
+                if (value == null) current.edit().remove(key).apply()
+                return value
             }
-            "get" -> return current.getString(key, null)?.let { decrypt(it, alias, key) }
             "remove" -> check(current.edit().remove(key).commit())
             "set" -> {
                 val secret = store.getKey(alias, null) as? SecretKey ?: KeyGenerator

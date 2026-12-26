@@ -3,12 +3,12 @@ import type { SessionActor } from "../auth/session";
 import { readingBodySql } from "../reading/permissions.ts";
 
 export type MediaDenialStatus = 403 | 404;
-export type MediaDecision =
-  | { allow: true; storageKey: string; fileName: string }
+export type MediaDecision<Details = unknown> =
+  | ({ allow: true; storageKey: string; fileName: string } & Details)
   | { allow: false; status: MediaDenialStatus; reason: string };
 
-const DENY_NOT_FOUND: MediaDecision = { allow: false, status: 404, reason: "not_found" };
-const DENY_FORBIDDEN: MediaDecision = { allow: false, status: 403, reason: "forbidden" };
+const DENY_NOT_FOUND = { allow: false, status: 404, reason: "not_found" } as const;
+const DENY_FORBIDDEN = { allow: false, status: 403, reason: "forbidden" } as const;
 
 async function findAsset(
   client: LibsqlClient,
@@ -86,7 +86,7 @@ export async function resolveWorkMedia(
 export async function resolveBookMedia(
   client: LibsqlClient,
   input: { bookId: string; fileName: string; actor: SessionActor | null },
-): Promise<MediaDecision> {
+): Promise<MediaDecision<{ mimeType: string }>> {
   const result = await client.execute({
     sql: `SELECT a.storage_key, a.file_name, a.mime_type, a.chapter_index,
                  ${readingBodySql()} AS can_read
@@ -115,6 +115,7 @@ export async function resolveBookMedia(
     allow: true,
     storageKey: String(row["storage_key"]),
     fileName: String(row["file_name"]),
+    mimeType: String(row["mime_type"]).toLowerCase(),
   };
 }
 

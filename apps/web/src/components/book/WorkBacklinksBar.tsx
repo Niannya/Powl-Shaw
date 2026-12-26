@@ -1,7 +1,7 @@
 "use client";
 
 import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
-import { useState, useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { boxHref } from "@/components/askbox/box-route";
 import type {
@@ -71,19 +71,26 @@ export function WorkBacklinksBar({
     const controller = new AbortController();
     void fetch("/api/profile?preferences", { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
-        if (res.ok) {
+        if (res.ok && !controller.signal.aborted) {
           const pref: { defaultMarkPublic: boolean } = await res.json();
           if (!controller.signal.aborted) setPublicDefault(pref.defaultMarkPublic);
         }
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [isLoggedIn, viewerState?.myMark]);
+  }, [workSlug, isLoggedIn, viewerState?.myMark]);
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string>(
     viewerState?.myMark?.authorSlug ?? viewerState?.ownAuthors[0]?.slug ?? "",
   );
   const [markEditorOpen, setMarkEditorOpen] = useState<boolean>(false);
   const [savingMark, setSavingMark] = useState<boolean>(false);
+  const markRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    return () => {
+      markRequest.current?.abort();
+      markRequest.current = null;
+    };
+  }, [workSlug, isLoggedIn]);
   const [notice, setNotice] = useState<{
     variant: "success" | "error" | "info";
     text: string;
@@ -119,11 +126,16 @@ export function WorkBacklinksBar({
       .filter((t) => t.length > 0)
       .slice(0, 5);
 
+    markRequest.current?.abort();
+    const controller = new AbortController();
+    markRequest.current = controller;
+    const { signal } = controller;
     setSavingMark(true);
     setNotice(null);
     try {
       const res = await fetch(`/api/works/${encodeURIComponent(workSlug)}/mark`, {
         method: "POST",
+        signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           targetType: "work",
@@ -136,11 +148,13 @@ export function WorkBacklinksBar({
           ...(publicChoice === null ? {} : { isPublic }),
         }),
       });
+      if (signal.aborted) return;
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as {
           error?: string;
           retryAfterSeconds?: number;
         };
+        if (signal.aborted) return;
         if (res.status === 429 || err.error === "rate_limited") {
           const seconds = parseRetryAfterSeconds(res, err);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
@@ -162,9 +176,12 @@ export function WorkBacklinksBar({
       }
       setNotice({ variant: "success", text: p2Work.markSavedNotice });
     } catch {
-      setNotice({ variant: "error", text: p2Copy.auth.errorNetwork });
+      if (!signal.aborted) setNotice({ variant: "error", text: p2Copy.auth.errorNetwork });
     } finally {
-      setSavingMark(false);
+      if (markRequest.current === controller) {
+        markRequest.current = null;
+        setSavingMark(false);
+      }
     }
   };
 

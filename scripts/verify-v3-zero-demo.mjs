@@ -30,17 +30,15 @@ const FORBIDDEN_PATTERNS = [
   { name: "legacy-debug-btn-2", re: /\u9694\u79bb\u5bb9\u5668\u5df2\u5c31\u7eea/ },
 ];
 
-const TEXT_EXTS = new Set([
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".css",
-  ".html",
-  ".json",
-  ".txt",
-  ".xml",
-  ".svg",
-]);
+const SCRIPT_EXTS = new Set([".js", ".mjs", ".cjs", ".json"]);
+const TEXT_EXTS = new Set([...SCRIPT_EXTS, ".css", ".html", ".txt", ".xml", ".svg"]);
+
+function decodeUnicodeEscapes(text) {
+  return text.replace(/\\u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]+)\})/g, (escape, fixed, braced) => {
+    const codePoint = Number.parseInt(fixed ?? braced, 16);
+    return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : escape;
+  });
+}
 
 async function collectFiles(dir) {
   const out = [];
@@ -70,11 +68,16 @@ async function scanTarget(targetPath) {
       continue;
     }
     const buf = await readFile(file);
-    const content = TEXT_EXTS.has(ext) ? buf.toString("utf8") : buf.toString("latin1");
+    // Binary payloads can embed UTF-8 labels alongside arbitrary non-UTF-8 bytes.
+    const utf8 = buf.toString("utf8");
+    let alternate = TEXT_EXTS.has(ext) ? null : buf.toString("latin1");
+    if (SCRIPT_EXTS.has(ext) && utf8.includes("\\u")) {
+      alternate = decodeUnicodeEscapes(utf8);
+    }
     scannedFiles += 1;
     const rel = st.isDirectory() ? relative(resolved, file).replaceAll("\\", "/") : file;
     for (const rule of FORBIDDEN_PATTERNS) {
-      if (rule.re.test(content)) {
+      if (rule.re.test(utf8) || (alternate !== null && rule.re.test(alternate))) {
         violations.push(`[zero-demo:${rule.name}] ${rel}`);
       }
     }

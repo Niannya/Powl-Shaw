@@ -60,17 +60,51 @@ export function syncTime(client: LibsqlClient, userId: string, input: z.infer<ty
   });
 }
 
-// Only invoked after the daily backup gate. Match the existing 30-day
-// idempotency window used by syncReadingProgress.
-export async function pruneMobileHistory(client: LibsqlClient, now: Date) {
-  return withWriteTransaction(client, async (tx) => {
-    const receipts = await tx.execute({
+// Only invoked after the daily backup gate. Each DELETE commits independently
+// so a large backlog never holds the stream compaction transaction open.
+export async function pruneExpiredMobileReceipts(
+  client: LibsqlClient,
+  now: Date,
+  budget: { maxBatches: number; maxMs: number },
+) {
+  const cutoff = new Date(now.getTime() - 30 * 86400000).toISOString();
+  const deadline = Date.now() + Math.min(10_000, budget.maxMs);
+  const limit = Math.min(32, Math.trunc(budget.maxBatches));
+  let deleted = 0;
+  let batches = 0;
+  while (batches < limit && Date.now() < deadline) {
+    const receipts = await client.execute({
       sql: `DELETE FROM mobile_mutation_receipts WHERE (user_id,operation_id) IN (
         SELECT user_id,operation_id FROM mobile_mutation_receipts INDEXED BY idx_mobile_receipts_created
         WHERE created_at < ? ORDER BY created_at LIMIT 500
       )`,
-      args: [new Date(now.getTime() - 30 * 86400000).toISOString()],
+      args: [cutoff],
     });
+    batches++;
+    deleted += receipts.rowsAffected;
+    if (receipts.rowsAffected < 500) break;
+  }
+  // An index probe, never COUNT(*) across an unbounded backlog.
+  const oldest = (
+    await client.execute({
+      sql: `SELECT created_at FROM mobile_mutation_receipts INDEXED BY idx_mobile_receipts_created
+          WHERE created_at < ? ORDER BY created_at LIMIT 1`,
+      args: [cutoff],
+    })
+  ).rows[0]?.["created_at"];
+  const timestamp = Date.parse(String(oldest));
+  return {
+    deleted,
+    batches,
+    hasBacklog: oldest != null,
+    oldestAgeSeconds: Number.isFinite(timestamp)
+      ? Math.floor((now.getTime() - timestamp) / 1000)
+      : null,
+  };
+}
+
+export async function pruneMobileChanges(client: LibsqlClient, now: Date) {
+  return withWriteTransaction(client, async (tx) => {
     // Keyset pagination bounds the work even if all streams are idle. Seek
     // by the composite primary key, including rows below an earlier reset.
     const streams = await tx.execute(`SELECT id, head_seq FROM mobile_streams
@@ -79,15 +113,17 @@ export async function pruneMobileHistory(client: LibsqlClient, now: Date) {
       ORDER BY id LIMIT 64`);
     const candidates = streams.rows
       .filter((row) => Number(row["head_seq"]) > 2000)
-      .map((row) => [row["id"], Number(row["head_seq"]) - 2000]);
+      .map((row) => [String(row["id"]), Number(row["head_seq"]) - 2000]);
     let removed = 0;
     let cursor = streams.rows.length === 64 ? String(streams.rows.at(-1)!["id"]) : "";
     if (candidates.length) {
+      // Merge up to 64 ordered primary-key ranges. The global limit can cut
+      // only a prefix of a stream, even after a reset or a gap in its history.
+      const range = "SELECT stream_id, seq FROM mobile_changes WHERE stream_id=? AND seq<=?";
       const expired = await tx.execute({
-        sql: `SELECT c.stream_id, c.seq FROM json_each(?) j CROSS JOIN mobile_changes c
-          WHERE c.stream_id=json_extract(j.value,'$[0]') AND c.seq<=json_extract(j.value,'$[1]')
-          LIMIT 500`,
-        args: [JSON.stringify(candidates)],
+        sql: `${candidates.map(() => range).join(" UNION ALL ")}
+              ORDER BY stream_id ASC, seq ASC LIMIT 500`,
+        args: candidates.flat(),
       });
       const floors = new Map<string, number>();
       for (const row of expired.rows) {
@@ -118,8 +154,17 @@ export async function pruneMobileHistory(client: LibsqlClient, now: Date) {
         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`,
       args: [JSON.stringify(cursor), now.toISOString()],
     });
-    return { mobile_mutation_receipts: receipts.rowsAffected, mobile_changes: removed };
+    return removed;
   });
+}
+
+// Keep the one-pass contract for callers that only have room for one batch.
+export async function pruneMobileHistory(client: LibsqlClient, now: Date) {
+  const receipts = await pruneExpiredMobileReceipts(client, now, { maxBatches: 1, maxMs: 5000 });
+  return {
+    mobile_mutation_receipts: receipts.deleted,
+    mobile_changes: await pruneMobileChanges(client, now),
+  };
 }
 
 const scopeSql = `SELECT b.id AS ref,b.content_revision FROM reading_books b

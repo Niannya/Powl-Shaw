@@ -335,7 +335,7 @@ export async function createMarginBubble(
     const book = target.book;
     if (book === undefined) return failure("not_found", 404);
     if (!target.chapter?.isEnrolled) return failure("not_enrolled", 403);
-    cacheTags = [cacheTag.reading(book.slug)];
+    if (input.visibility === "co_reading_shared") cacheTags = [cacheTag.reading(book.slug)];
   }
 
   const pen = await resolvePenName(

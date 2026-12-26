@@ -6,6 +6,7 @@ import {
   resetPasswordInputSchema,
 } from "../../dto/actions.ts";
 import { cursorPageRequestSchema, cursorPageResponseSchema } from "./pagination.ts";
+import { profileOutput } from "./profile.ts";
 import { empty, ref, timestamp, write } from "./shared.ts";
 
 export const deviceMetadataSchema = z.strictObject({
@@ -20,13 +21,14 @@ export const authRegisterInput = issue.extend(registerWithInviteInputSchema.shap
 export const authChangePasswordInput = issue.extend(changePasswordInputSchema.shape);
 export const authResetPasswordInput = issue.extend(resetPasswordInputSchema.shape);
 export const sessionMeInput = empty;
-export const sessionMeOutput = deviceMetadataSchema.extend({
+const session = deviceMetadataSchema.extend({
   kind: z.literal("device"),
   sessionRef: ref,
   opaqueAccountScope: opaqueAccountScopeSchema,
   expiresAt: timestamp,
 });
-export const deviceGrantSchema = sessionMeOutput.extend({
+export const sessionMeOutput = session.extend(profileOutput.partial().shape);
+export const deviceGrantSchema = session.extend({
   tokenType: z.literal("Bearer"),
   token: z.string().min(1),
 });

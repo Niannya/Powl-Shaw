@@ -1,7 +1,8 @@
 "use client";
 
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { IndexTab, IndexTabPanel } from "@/components/primitives/IndexTab";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DeskAdminShell, managementTabs } from "@/components/desk/DeskAdminShell";
@@ -11,7 +12,6 @@ import {
   HairlineInput,
   HairlineTextarea,
   Icon,
-  IndexTab,
   PaperButton,
   StatusNotice,
 } from "@/components/primitives";
@@ -161,6 +161,7 @@ export function AdminBulletinsClient({
   const p3Copy = useExtraCopy("p3");
 
   const router = useRouter();
+  const tabBaseId = useId();
   const [activeTab, setActiveTab] = useState<BulletinsTabKey>("bulletins");
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
@@ -444,13 +445,20 @@ export function AdminBulletinsClient({
 
       <div role="tablist" aria-label={p3Copy.adminP3.bulletinsPageTitle} className={managementTabs}>
         <IndexTab
+          mode="tabs"
+          tabId={`${tabBaseId}-bulletins`}
           active={activeTab === "bulletins"}
           count={affairsBulletins.length}
           onClick={() => handleSwitchTab("bulletins")}
         >
           {p3Copy.adminP3.bulletinsTabList}
         </IndexTab>
-        <IndexTab active={activeTab === "about"} onClick={() => handleSwitchTab("about")}>
+        <IndexTab
+          mode="tabs"
+          tabId={`${tabBaseId}-about`}
+          active={activeTab === "about"}
+          onClick={() => handleSwitchTab("about")}
+        >
           {p3Copy.adminP3.bulletinsTabAbout}
         </IndexTab>
       </div>
@@ -461,12 +469,8 @@ export function AdminBulletinsClient({
         </StatusNotice>
       ) : null}
 
-      {activeTab === "bulletins" ? (
-        <div
-          role="tabpanel"
-          aria-label={p3Copy.adminP3.bulletinsTabList}
-          className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]"
-        >
+      <IndexTabPanel tabId={`${tabBaseId}-bulletins`} active={activeTab === "bulletins"}>
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
           {/* Left: Clean Two-Field Composer */}
           <GroupCard
             title={editingId ? "编辑公告" : p3Copy.adminP3.bulletinNewAction}
@@ -813,10 +817,10 @@ export function AdminBulletinsClient({
             ) : null}
           </div>
         </div>
-      ) : null}
+      </IndexTabPanel>
 
-      {activeTab === "about" ? (
-        <div role="tabpanel" aria-label={p3Copy.adminP3.bulletinsTabAbout}>
+      <IndexTabPanel tabId={`${tabBaseId}-about`} active={activeTab === "about"}>
+        <div>
           <GroupCard title={p3Copy.about.pageTitle}>
             <div className="mb-4 flex justify-end">
               <Link
@@ -858,7 +862,7 @@ export function AdminBulletinsClient({
             </form>
           </GroupCard>
         </div>
-      ) : null}
+      </IndexTabPanel>
     </DeskAdminShell>
   );
 }

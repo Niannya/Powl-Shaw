@@ -18,17 +18,22 @@ function loadClockQuotes(hhmm: string): Promise<readonly LiteraryClockQuoteDto[]
       priority: "low",
     };
     const res = await fetch(`/api/literary-clock?hhmm=${encodeURIComponent(hhmm)}`, clockInit);
-    if (!res.ok) return [] as readonly LiteraryClockQuoteDto[];
+    if (!res.ok) throw new Error(`Literary clock request failed with ${res.status}`);
     const payload = (await res.json()) as { quotes?: readonly LiteraryClockQuoteDto[] };
     return payload.quotes ?? ([] as readonly LiteraryClockQuoteDto[]);
-  })().catch(() => [] as readonly LiteraryClockQuoteDto[]);
+  })();
   clockMemo = { hhmm, promise };
+  void promise.catch(() => {
+    if (clockMemo?.promise === promise) clockMemo = null;
+  });
   return promise;
 }
 
 export interface LiteraryClockWidgetProps {
   readonly initialQuote: LiteraryClockQuoteDto | null;
 }
+
+type ClockLoadState = "pending" | "ready" | "empty" | "error";
 
 function formatCurrentHhmm(date: Date): { readonly hhmm: string; readonly display: string } {
   const hours = String(date.getHours()).padStart(2, "0");
@@ -59,14 +64,19 @@ function pickSiteWorkQuote(quotes: readonly LiteraryClockQuoteDto[]): LiteraryCl
  * Pure-Whitespace Literary Clock (`09 §2.2`, `09 §3 R1`):
  * - Queries `GET /api/literary-clock?hhmm=HHMM` on client mount and every minute boundary.
  * - Strictly displays published in-site works only (exact ±15 min match first, otherwise a random in-site work).
- * - Never displays off-site fallback lines; hides cleanly if the visible site corpus is empty.
+ * - Never displays off-site fallback lines; keeps a stable row when the visible site corpus is empty.
  */
 export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidgetProps>) {
   const validInitial = initialQuote && isSiteWorkQuote(initialQuote) ? initialQuote : null;
   const [quote, setQuote] = useState<LiteraryClockQuoteDto | null>(validInitial);
-  const [loaded, setLoaded] = useState<boolean>(validInitial !== null);
+  const [loadState, setLoadState] = useState<ClockLoadState>(validInitial ? "ready" : "pending");
   const [clockDisplay, setClockDisplay] = useState<string>(validInitial?.timeLabel ?? "");
+  const quoteStateRef = useRef<LiteraryClockQuoteDto | null>(quote);
   const quoteRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    quoteStateRef.current = quote;
+  }, [quote]);
 
   useLayoutEffect(() => {
     const paragraph = quoteRef.current;
@@ -85,7 +95,7 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     const observer = new ResizeObserver(updateAlignment);
     observer.observe(paragraph);
     return () => observer.disconnect();
-  }, [quote]);
+  }, [quote, loadState]);
 
   useEffect(() => {
     let active = true;
@@ -96,18 +106,21 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     const syncClock = async (requested: number) => {
       const { hhmm, display } = formatCurrentHhmm(new Date());
       if (active) {
-        setClockDisplay(display);
+        if (quoteStateRef.current === null) setClockDisplay(display);
+        setLoadState((current) => (current === "ready" ? current : "pending"));
       }
       try {
         const quotes = await loadClockQuotes(hhmm);
         const picked = pickSiteWorkQuote(quotes);
         if (active && minute === requested) {
+          setClockDisplay(display);
           setQuote(picked);
-          setLoaded(true);
+          setLoadState(picked ? "ready" : "empty");
         }
       } catch {
         if (active && minute === requested) {
-          setLoaded(true);
+          if (quoteStateRef.current === null) setClockDisplay(display);
+          setLoadState("error");
         }
       }
     };
@@ -132,20 +145,16 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     };
   }, []);
 
-  if (quote === null) {
-    return loaded ? null : (
-      <section aria-label="当刻引句" aria-hidden="true" className="relative z-[10]">
-        <div className="ps-home-track py-5">
-          <div className="min-h-[4.2rem]" />
-        </div>
-      </section>
-    );
-  }
-
-  const shownTime = clockDisplay || quote.timeLabel || "";
+  const shownTime = clockDisplay || quote?.timeLabel || "";
+  const fallbackMessage =
+    loadState === "error"
+      ? "引句暂时无法载入"
+      : loadState === "empty"
+        ? "此刻暂无引句"
+        : "正在载入引句…";
 
   return (
-    <section aria-label="当刻引句" className="relative z-[10]">
+    <section aria-label="当刻引句" data-clock-state={loadState} className="relative z-[10]">
       <div aria-hidden="true" className="ps-pierced-hairline-1px w-full" />
       <div className="ps-home-track py-5">
         <blockquote className="m-0 grid min-h-[4.2rem] grid-cols-[auto_minmax(0,1fr)] items-center gap-4 px-4 sm:grid-cols-[8.5rem_minmax(0,1fr)_8.5rem] sm:gap-x-4">
@@ -155,29 +164,45 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
           {/* Column span must not depend on `data-single-line`: changing the span
               re-wraps the quote, flips the attribute, and oscillates forever. */}
           <div className="flex min-w-0 flex-col justify-center gap-1.5 sm:col-start-2">
-            <p
-              ref={quoteRef}
-              className="m-0 text-left font-[family-name:var(--font-marginalia)] text-[1.125rem] leading-[1.82] text-[var(--ink-primary)] data-[single-line]:text-center sm:text-[1.18rem]"
-            >
-              {quote.quoteBefore}
-              {quote.matchedTimePhrase ? (
-                <strong className="font-semibold text-[var(--ink-primary)]">
-                  {quote.matchedTimePhrase}
-                </strong>
-              ) : null}
-              {quote.quoteAfter}
-            </p>
-            <footer className="flex items-baseline justify-end text-right">
-              <Link
-                href={`/works/${encodeURIComponent(quote.workSlug!)}`}
-                className="font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-secondary)] no-underline underline-offset-[0.22em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
+            {quote ? (
+              <>
+                <p
+                  ref={quoteRef}
+                  className="m-0 text-left font-[family-name:var(--font-marginalia)] text-[1.125rem] leading-[1.82] text-[var(--ink-primary)] data-[single-line]:text-center sm:text-[1.18rem]"
+                >
+                  {quote.quoteBefore}
+                  {quote.matchedTimePhrase ? (
+                    <strong className="font-semibold text-[var(--ink-primary)]">
+                      {quote.matchedTimePhrase}
+                    </strong>
+                  ) : null}
+                  {quote.quoteAfter}
+                </p>
+                <footer className="flex items-baseline justify-end text-right">
+                  <Link
+                    href={`/works/${encodeURIComponent(quote.workSlug!)}`}
+                    className="font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-secondary)] no-underline underline-offset-[0.22em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
+                  >
+                    ——《{quote.workTitle}》
+                  </Link>
+                </footer>
+              </>
+            ) : (
+              <p
+                ref={quoteRef}
+                className="m-0 text-left font-[family-name:var(--font-marginalia)] text-[1.125rem] leading-[1.82] text-[var(--ink-secondary)] sm:text-[1.18rem]"
               >
-                ——《{quote.workTitle}》
-              </Link>
-            </footer>
+                {fallbackMessage}
+              </p>
+            )}
           </div>
         </blockquote>
       </div>
+      {loadState === "error" && quote ? (
+        <span className="sr-only" role="status">
+          引句暂时无法刷新，仍显示上一条引句
+        </span>
+      ) : null}
     </section>
   );
 }

@@ -319,20 +319,14 @@ export function OfflineShelfClient({
       </section>
 
       {notice ? (
-        <div role="status" aria-live="polite">
-          <StatusNotice
-            variant={notice === mobileAppCopy.offlineFailureNotice ? "error" : "success"}
-          >
-            {notice}
-          </StatusNotice>
-        </div>
+        <StatusNotice variant={notice === mobileAppCopy.offlineFailureNotice ? "error" : "success"}>
+          {notice}
+        </StatusNotice>
       ) : null}
 
       {loadFailed ? (
         <div className="flex flex-wrap items-center gap-3">
-          <div role="alert">
-            <StatusNotice variant="error">{mobileAppCopy.offlineShelfReadError}</StatusNotice>
-          </div>
+          <StatusNotice variant="error">{mobileAppCopy.offlineShelfReadError}</StatusNotice>
           <PaperButton type="button" variant="secondary" onClick={() => setReload((n) => n + 1)}>
             {mobileAppCopy.offlineRetryAction}
           </PaperButton>

@@ -134,11 +134,13 @@ export function EditorialHeader({
   const accountAnchorName = `--ps-account-anchor-${accountPopoverId}`;
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountPopoverRef = useRef<HTMLDivElement | null>(null);
+  const openSubmenuTriggerRef = useRef<HTMLAnchorElement | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [openSubmenuKey, setOpenSubmenuKey] = useState<string | null>(null);
   const [liveUnreadCount, setLiveUnreadCount] = useState<number | null>(null);
   const [accountPanelPos, setAccountPanelPos] = useState<{ top: number; right: number }>({
@@ -157,14 +159,16 @@ export function EditorialHeader({
   const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
+    setLogoutError(null);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error(`Logout failed with status ${res.status}`);
       window.dispatchEvent(new Event("ps-auth-change"));
       accountPopoverRef.current?.hidePopover?.();
       setDrawerOpen(false);
       router.push("/home");
       router.refresh();
-    } finally {
+
       setLiveUnreadCount(null);
       clearClientAccountScope();
       clearPendingReadingProgress();
@@ -183,6 +187,13 @@ export function EditorialHeader({
         clearOfflineReadingEntries("restricted"),
         clearReviewDraftsOnLogout(),
       ]);
+    } catch (error) {
+      setLogoutError(
+        error instanceof TypeError
+          ? catalog.errors.serviceUnavailableTitle
+          : catalog.errors.unexpectedErrorDescription,
+      );
+    } finally {
       setLoggingOut(false);
     }
   };
@@ -197,12 +208,20 @@ export function EditorialHeader({
         setSearchOpen((prev) => !prev);
       }
       if (e.key === "Escape") {
+        const trigger = openSubmenuTriggerRef.current;
+        if (trigger?.parentElement?.contains(document.activeElement)) {
+          trigger.focus();
+        }
         setOpenSubmenuKey(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!searchOpen) window.dispatchEvent(new Event("ps-search-close"));
+  }, [searchOpen]);
 
   useEffect(() => {
     const onOpenDrawer = () => setDrawerOpen(true);
@@ -459,6 +478,12 @@ export function EditorialHeader({
         <div className="mx-auto flex h-[var(--header-main-h)] max-w-[1200px] items-center justify-between gap-3 px-4 pr-[max(1rem,var(--safe-area-right))] pl-[max(1rem,var(--safe-area-left))] max-[399px]:gap-1 max-[399px]:px-2 sm:px-6">
           {/* Left: Brand + EST. 2017 + primary channels + independent pages */}
           <div className="flex min-w-0 items-center gap-4 max-sm:@container max-sm:flex-1 xl:gap-6">
+            <a
+              href="#main-content"
+              className="absolute z-10 inline-flex items-center bg-[var(--bg-sheet)] px-4 font-[family-name:var(--font-ui)] text-sm font-medium whitespace-nowrap text-[var(--ink-primary)] not-focus:sr-only focus:min-h-[44px]"
+            >
+              跳到正文
+            </a>
             <Link
               href="/home"
               aria-label={nav.brandHomeAriaLabel}
@@ -503,9 +528,11 @@ export function EditorialHeader({
                     }
                   >
                     <Link
+                      ref={isSubOpen ? openSubmenuTriggerRef : null}
                       href={ch.href}
                       aria-current={isActive ? "page" : undefined}
-                      onFocus={hasSub ? () => setOpenSubmenuKey(ch.key) : undefined}
+                      aria-expanded={hasSub ? isSubOpen : undefined}
+                      onFocus={hasSub && !isSubOpen ? () => setOpenSubmenuKey(ch.key) : undefined}
                       className={`ps-tap-44 inline-flex items-center py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
                         isActive
                           ? "border-b-2 border-[var(--zone-accent)] text-[var(--ink-primary)]"
@@ -682,6 +709,14 @@ export function EditorialHeader({
                       {topbar.accountMenuManage}
                     </Link>
                     <div className="my-1 border-t border-[var(--border-hair)]" />
+                    {logoutError ? (
+                      <p
+                        role="alert"
+                        className="m-0 px-2 py-1 font-[family-name:var(--font-body-serif)] text-[12px] text-[var(--accent-vermilion-ink)]"
+                      >
+                        {logoutError}
+                      </p>
+                    ) : null}
                     <button
                       type="button"
                       disabled={loggingOut}
@@ -830,6 +865,14 @@ export function EditorialHeader({
                   <Icon name="lock" size={12} />
                   <span>{topbar.accountMenuDrawer}</span>
                 </Link>
+                {logoutError ? (
+                  <p
+                    role="alert"
+                    className="m-0 px-2 py-1 font-[family-name:var(--font-body-serif)] text-[12px] text-[var(--accent-vermilion-ink)]"
+                  >
+                    {logoutError}
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   disabled={loggingOut}

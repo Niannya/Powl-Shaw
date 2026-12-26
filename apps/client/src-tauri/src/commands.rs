@@ -1,6 +1,5 @@
 use crate::{native, reader, remote, sync};
 use anyhow::{Context, Result, ensure};
-use ps_api_client::Reconciler;
 use ps_db::Partition;
 use ps_keystore::KeyStore;
 use ps_reader_host::ReaderHost;
@@ -9,6 +8,9 @@ use serde_json::{Value as V, json};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tauri::AppHandle;
 
+#[path = "book_tools.rs"]
+mod book_tools;
+
 pub struct Client {
     pub personal: Partition,
     pub account: Option<Partition>,
@@ -16,7 +18,7 @@ pub struct Client {
     pub root: PathBuf,
     pub host: Arc<ReaderHost>,
     pub sessions: HashMap<String, String>,
-    pub reconciler: Arc<std::sync::Mutex<Reconciler>>,
+    pub reconciler: remote::SharedAccess,
     pub epoch: Arc<std::sync::atomic::AtomicU64>,
     pub verified: bool,
 }
@@ -62,7 +64,7 @@ fn defaults(k: &str) -> V {
             json!({"fontSizePx":18,"lineHeight":1.85,"marginPreset":"standard","fontKey":"default","usePublisherStyles":false,"dayPaper":"warm","nightPaper":"obsidian","extraDim":0,"pageTurnMode":"cover","writingDirection":"horizontal","twoColumnDesktop":true,"oneHandNextOnly":false,"showHeaderFooterMeta":true,"immersiveHideStatusBar":false,"volumeKeyTurn":false,"defaultHighlightStyle":"fill"})
         }
         _ => {
-            json!({"enabled":false,"hasPin":false,"biometricEnabled":false,"idleLockSeconds":300,"privacyMaskOnBackground":false,"hideTitleInShortcuts":false})
+            json!({"enabled":false,"hasPin":false,"biometricEnabled":false,"biometricSupported":false,"idleLockSeconds":300,"privacyMaskOnBackground":false,"hideTitleInShortcuts":false})
         }
     }
 }
@@ -75,6 +77,13 @@ fn settings(k: &str, input: &V) -> V {
     }
     result
 }
+fn lock_config(input: &V) -> V {
+    let mut config = settings("lock", input);
+    config["biometricSupported"] = json!(false);
+    config["biometricEnabled"] = json!(false);
+    config
+}
+
 impl Client {
     pub fn open(app: &AppHandle, host: Arc<ReaderHost>) -> Result<Self> {
         let (root, vault) = native::init(app)?;
@@ -99,18 +108,78 @@ impl Client {
             && c.vault.get(&format!("device_token_{scope}"))?.is_some()
         {
             c.activate(scope)?;
-            c.refresh_subscription(app);
+            c.foreground(app);
         }
         Ok(c)
     }
     pub fn parts(&self) -> impl Iterator<Item = &Partition> {
         std::iter::once(&self.personal).chain(self.account.as_ref())
     }
+    fn readable_book_ref(p: &Partition, id: &str) -> Result<Option<String>> {
+        Ok(p.db.query_row(
+            "SELECT coalesce(remote_ref,id) FROM local_books
+             WHERE id=? AND status!='taken_down' AND availability!='quarantine'
+               AND (source_kind IN ('local','personal_cloud') OR (source_kind='reading_book' AND enrolled=1))",
+            [id],
+            |r| r.get(0),
+        ).optional()?)
+    }
+    pub(crate) fn book_reference(p: &Partition, id: &str) -> Result<Option<String>> {
+        Ok(p.db
+            .query_row(
+                "SELECT coalesce(remote_ref,id) FROM local_books WHERE id=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
     pub fn part(&self, id: &str) -> Result<&Partition> {
         for p in self.parts() {
-            if p.db.query_row("SELECT EXISTS(SELECT 1 FROM local_books WHERE id=? AND status!='taken_down' AND availability!='quarantine' AND (source_kind IN ('local','personal_cloud') OR (source_kind='reading_book' AND enrolled=1)))",[id],|r|r.get::<_,bool>(0))?{return Ok(p)}
+            if let Some(reference) = Self::readable_book_ref(p, id)? {
+                self.ensure_readable(p, id)?;
+                if p.scope != "device" {
+                    let _gate = remote::lock_readable(&self.reconciler, id, &reference)?;
+                }
+                return Ok(p);
+            }
         }
         anyhow::bail!("book unavailable")
+    }
+    pub(super) fn reload_txt(
+        &mut self,
+        args: &V,
+        open_link: impl FnOnce(&str) -> Result<std::fs::File>,
+    ) -> Result<V> {
+        let book = text(args, "bookId")?;
+        let result = ps_importer::reload_txt_encoding(
+            &self.personal,
+            book,
+            text(args, "encoding")?,
+            open_link,
+            || {
+                // Plain TXT has no image resources. Return the same paragraph DTO
+                // as reader_load_chapters without publishing a session pre-commit.
+                let mut st = self.personal.db.prepare(
+                    "SELECT ordinal,coalesce(stable_chapter_key,href),title,html,paragraphs_json
+                     FROM spine_items WHERE book_id=? ORDER BY ordinal",
+                )?;
+                let mut rows = st.query([book])?;
+                let mut chapters = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let lines: Vec<String> = serde_json::from_str(row.get_ref(4)?.as_str()?)?;
+                    chapters.push(reader::chapter_dto(row, row.get(3)?, lines)?);
+                }
+                let mut view = json!({});
+                view["chapters"] = V::Array(chapters);
+                view["marks"] = reader::execute(self, "reader_list_marks", args)?;
+                view["bookmarks"] = reader::execute(self, "reader_list_bookmarks", args)?;
+                Ok(view)
+            },
+        )?;
+        if let Some(old) = self.sessions.remove(&format!("chapters:{book}")) {
+            self.host.close(&old);
+        }
+        Ok(result)
     }
     pub fn execute(&mut self, name: &str, a: &V, app: &AppHandle) -> Result<V> {
         let p = &self.personal;
@@ -125,6 +194,18 @@ impl Client {
         };
         let null = V::Null;
         match name {
+            "media_save_png" => native::save_png(app, text(a, "filename")?, text(a, "base64Png")?),
+            "fonts_list_custom" | "fonts_import_custom" | "fonts_remove_custom" => {
+                crate::media::fonts(self, name, a)
+            }
+            "library_import_bytes" => {
+                let ids = crate::media::import_files(&mut self.personal, &a["files"])?;
+                if ids.is_empty() {
+                    Ok(json!([]))
+                } else {
+                    self.shelf(Some(&ids))
+                }
+            }
             "prefs_get_appearance" | "prefs_get_typography" => {
                 let key = &name[10..];
                 get(p, key, defaults(key))
@@ -134,6 +215,13 @@ impl Client {
                 set(p, key, &settings(key, &a["prefs"]))?;
                 Ok(null)
             }
+            "prefs_get_book_typography" => self.book_typography(book, None),
+            "prefs_patch_book_typography" => {
+                self.book_typography(book, Some(a.get("patch").context("patch")?))
+            }
+            "library_get_book_journey" => self.book_journey(book, &a["cursor"]),
+            "wishlist_list" => self.wishlist(None),
+            "wishlist_set" => self.wishlist(Some(&a["input"])),
             "library_list_shelf" => {
                 #[cfg(desktop)]
                 {
@@ -186,16 +274,45 @@ impl Client {
                     set(p, &format!("hide:{book}"), &json!(h))?;
                     return Ok(null);
                 }
-                if let Some(memo) = patch["bookMemo"].as_str() {
+                let patch = patch.as_object().context("metadata patch")?;
+                let title = patch
+                    .get("title")
+                    .map(|value| value.as_str().context("title"))
+                    .transpose()?;
+                let author = patch
+                    .get("author")
+                    .map(|value| value.as_str().context("author"))
+                    .transpose()?;
+                let description = patch
+                    .get("description")
+                    .map(|value| value.as_str().context("description"))
+                    .transpose()?;
+                let memo = patch
+                    .get("bookMemo")
+                    .map(|value| value.as_str().context("book memo"))
+                    .transpose()?;
+                let cover = match patch.get("coverUrl") {
+                    None => None,
+                    Some(value) if value.is_null() => Some(None),
+                    Some(value) => {
+                        let cover = value.as_str().context("cover")?;
+                        ensure!(cover.starts_with("data:image/") || cover.starts_with("https://"));
+                        Some(Some(cover))
+                    }
+                };
+                // All patch values, including a supplied cover, are validated before
+                // any memo or title write can occur.
+                p.override_metadata(book, title, author, description, None)?;
+                if let Some(memo) = memo {
                     set(p, &format!("memo:{book}"), &json!(memo))?;
                 }
-                if let Some(cover) = patch["coverUrl"].as_str() {
-                    ensure!(cover.starts_with("data:image/") || cover.starts_with("https://"));
-                    set(p, &format!("cover:{book}"), &json!(cover))?;
-                } else if patch.get("coverUrl").is_some() {
-                    set(p, &format!("cover:{book}"), &null)?;
+                if let Some(cover) = cover {
+                    set(
+                        p,
+                        &format!("cover:{book}"),
+                        &json!(cover.map(str::to_owned)),
+                    )?;
                 }
-                p.db.execute("INSERT INTO book_metadata_overrides(book_id,title,author) VALUES(?,?,?) ON CONFLICT(book_id) DO UPDATE SET title=coalesce(excluded.title,title),author=coalesce(excluded.author,author),revision=revision+1",params![book,patch["title"].as_str(),patch["author"].as_str()])?;
                 Ok(self.shelf(Some(&[book.into()]))?[0].clone())
             }
             "library_mark_finished" => {
@@ -213,7 +330,6 @@ impl Client {
             "library_reset_progress" => {
                 let p = self.part(book)?;
                 p.clear_progress(book)?;
-                set(p, &format!("finished:{book}"), &null)?;
                 Ok(null)
             }
             "library_remove_books" => {
@@ -254,6 +370,9 @@ impl Client {
                 if name == "library_add_watch_root" {
                     return Ok(null);
                 }
+                if ids.is_empty() {
+                    return Ok(if relink { null } else { json!([]) });
+                }
                 let books = self.shelf(Some(&ids))?;
                 Ok(if relink { books[0].clone() } else { books })
             }
@@ -262,8 +381,27 @@ impl Client {
                 if self.part(book)?.scope != "device" {
                     self.refresh_subscription(app);
                 }
-                self.chapters(book, app)
+                let index: Option<u64> = serde_json::from_value(a["chapterIndex"].clone())?;
+                self.chapters(book, app, index)
             }
+            "reader_reload_txt_encoding" => self.reload_txt(a, |uri| {
+                #[cfg(target_os = "android")]
+                if uri.starts_with("content://") {
+                    return native::descriptor(app, uri, "r");
+                }
+                #[cfg(target_os = "ios")]
+                if uri.starts_with("file://") {
+                    use tauri_plugin_fs::FsExt;
+                    let mut opts = tauri_plugin_fs::OpenOptions::new();
+                    opts.read(true);
+                    return Ok(app
+                        .fs()
+                        .open(tauri_plugin_fs::FilePath::Url(uri.parse()?), opts)?);
+                }
+                let path = std::path::Path::new(uri);
+                ensure!(path.is_absolute() && path.is_file() && !path.is_symlink());
+                Ok(std::fs::File::open(path)?)
+            }),
             "reader_system_lookup" => {
                 let term = text(a, "term")?;
                 ensure!(!term.is_empty() && term.len() < 512);
@@ -281,29 +419,38 @@ impl Client {
             {
                 reader::execute(self, n, a)
             }
-            "applock_get_config" => get(p, "lock", defaults("lock")),
+            "applock_get_config" => {
+                let saved = get(p, "lock", defaults("lock"))?;
+                Ok(lock_config(&saved))
+            }
             "applock_save_config" => {
-                let mut config = settings("lock", &a["config"]);
+                let mut config = lock_config(&a["config"]);
                 let old = self.vault.get("lock_pin")?;
                 if old.is_some() && get(p, "lock", defaults("lock"))?["enabled"] == true {
                     ensure!(self.verified);
                 }
                 if let Some(pin) = a["newPin"].as_str() {
                     self.vault.set("lock_pin", &ps_keystore::hash_pin(pin)?)?;
+                    // The vault update survives a later settings write failure.
+                    self.verified = false;
                 }
                 config["hasPin"] = json!(old.is_some() || a["newPin"].is_string());
                 ensure!(config["enabled"] != true || config["hasPin"] == true);
                 set(p, "lock", &config)?;
+                self.verified = false;
                 Ok(config)
             }
             "applock_verify_pin" => {
+                self.verified = false;
                 self.verified = self
                     .vault
                     .get("lock_pin")?
                     .is_some_and(|h| ps_keystore::verify_pin(a["pin"].as_str().unwrap_or(""), &h));
                 Ok(json!(self.verified))
             }
-            n if n.starts_with("byos_") || n == "backup_export_local" => {
+            n if n.starts_with("byos_")
+                || matches!(n, "backup_export_local" | "backup_import_local") =>
+            {
                 sync::execute(self, n, a, app)
             }
             _ => remote::execute(self, name, a, app),

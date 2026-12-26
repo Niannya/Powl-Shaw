@@ -23,11 +23,22 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm verify:client-copy
+      - name: Check contrast, mobile assets and reader builds
+        run: |
+          node apps/web/scripts/verify-tokens-contrast.mjs
+          pnpm --filter @powlshaw/mobile fonts:verify
+          pnpm --filter @powlshaw/mobile assets:verify
+          pnpm --filter @powlshaw/mobile typecheck
+          pnpm --filter @powlshaw/client typecheck
+          pnpm --filter @powlshaw/mobile build
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-client-chunks.mjs
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
       - run: pnpm verify
-      # `next build` prerenders routes that query `works` / `salon_posts`, so a
-      # clean checkout needs the P1 schema before it can build. `db-fk-check
-      # --url` applies the migrations to the local file (idempotent, ledger
-      # tracked) and then asserts the 53-table / FTS5 / FK invariants.
+      # `next build` prerenders routes that query `works` and `salon_posts`.
+      # `db-fk-check --url` applies pending migrations to the local database
+      # and checks the 65-table (0000–0016) invariant, FTS5 and foreign keys.
       - name: Prepare local database for prerendering
         run: node scripts/db-fk-check.mjs --url "file:${{ github.workspace }}/.local-data/local.db" --keep
       - run: pnpm build
@@ -67,3 +78,19 @@ jobs:
           node --import ./scripts/ts-run.mjs apps/web/scripts/restore-verify.ts \
             --artifact "$smoke_dir/disaster.tar.zst.age" --cas-dir "$smoke_dir/cas" \
             --work-dir "$smoke_dir/restore" --identity-file "$identity"
+
+  windows-utf8:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/verify-client-copy.mjs
+      - run: pnpm exec vitest run tests/flash-p3-migration-docx.test.ts

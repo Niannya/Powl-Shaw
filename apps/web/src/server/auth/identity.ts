@@ -84,17 +84,21 @@ export interface RegisteredAccount {
 
 // A scoped client lets domain services join an outer receipt transaction.
 // Only execute and batch are exposed. The owner alone commits or rolls back.
-const activeWrites = new WeakMap<LibsqlClient, WriteTransaction>();
-function scopedClient(tx: WriteTransaction) {
+type AfterCommit = (effect: () => Promise<void>) => void;
+const activeWrites = new WeakMap<
+  LibsqlClient,
+  { tx: WriteTransaction; afterCommit: AfterCommit }
+>();
+function scopedClient(tx: WriteTransaction, afterCommit: AfterCommit) {
   const scoped = { execute: tx.execute.bind(tx), batch: tx.batch.bind(tx) } as LibsqlClient;
-  activeWrites.set(scoped, tx);
+  activeWrites.set(scoped, { tx, afterCommit });
   return scoped;
 }
 export function withScopedWrite<T>(
   client: LibsqlClient,
   work: (scoped: LibsqlClient) => Promise<T>,
 ) {
-  return withWriteTransaction(client, (tx) => work(scopedClient(tx)));
+  return withWriteTransaction(client, (tx, afterCommit) => work(scopedClient(tx, afterCommit)));
 }
 
 // For staged uploads, allow a receipt to join the domain's own CAS. Storage
@@ -111,21 +115,26 @@ export function withCommitHook(client: LibsqlClient, hook: (db: LibsqlClient) =>
 
 export async function withWriteTransaction<T>(
   client: LibsqlClient,
-  work: (tx: WriteTransaction) => Promise<T>,
+  work: (tx: WriteTransaction, afterCommit: AfterCommit) => Promise<T>,
 ): Promise<T> {
   const active = activeWrites.get(client);
-  if (active) return work(active);
+  if (active) return work(active.tx, active.afterCommit);
   const tx = (await client.transaction("write")) as WriteTransaction;
+  const effects: Array<() => Promise<void>> = [];
+  const afterCommit: AfterCommit = (effect) => effects.push(effect);
+  let value: T;
   try {
-    const value = await work(tx);
+    value = await work(tx, afterCommit);
     const hook = commitHooks.get(client);
-    if (hook && value !== null) await hook(scopedClient(tx));
+    if (hook && value !== null) await hook(scopedClient(tx, afterCommit));
     await tx.commit();
-    return value;
   } catch (error) {
     await tx.rollback().catch(() => undefined);
     throw error;
   }
+  // Only the outer owner reaches this point. A failed effect cannot roll back a commit.
+  for (const effect of effects) await effect();
+  return value;
 }
 
 export function normalizeUsername(value: string): string {

@@ -96,7 +96,7 @@ export default async function ProloguePage() {
 
       <section
         aria-labelledby="ps-prologue-title"
-        className="mx-auto flex w-full max-w-[30rem] flex-col items-center justify-center pt-6 pb-14 text-center sm:pt-8 sm:pb-20"
+        className="mx-auto flex w-full max-w-[30rem] flex-col items-center justify-center py-6 text-center sm:py-8"
       >
         <header className="flex flex-col items-center gap-3.5 sm:gap-4">
           <div className="scale-[0.86] sm:scale-100">

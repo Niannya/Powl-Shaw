@@ -78,6 +78,7 @@ interface BadgeRowProps {
 export async function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
   const foliosCopy = await getResolvedExtraCopyCached("folios");
   const statusLabel = statusLabelFor(entry.status, foliosCopy);
+  const motifTag = entry.motifTag.trim();
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
       {statusLabel.length > 0 ? (
@@ -87,7 +88,7 @@ export async function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
             : statusLabel}
         </span>
       ) : null}
-      {entry.motifTag.length > 0 ? <span>{entry.motifTag}</span> : null}
+      {motifTag.length > 0 && motifTag !== entry.title ? <span>{motifTag}</span> : null}
       {entry.coEvent !== null ? (
         <span className="border-l border-[var(--border-hair)] pl-2.5 text-[var(--zone-accent-ink)]">
           {formatSiteCopy(foliosCopy.coEventTemplate, { title: entry.coEvent.title })}

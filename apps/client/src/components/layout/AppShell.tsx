@@ -1,7 +1,148 @@
-import { useState, type ReactNode } from "react";
-import { BrandMark, Icon, type ClientIconName } from "@/components/primitives";
+import { lazy, useState, type ReactNode } from "react";
+import { BrandMark, Icon, WarmDrawer, type ClientIconName } from "@/components/primitives";
+import type { CoReadingViewProps } from "@/features/coreading/CoReadingView";
+import type { PowlshawSpaceViewProps } from "@/features/powlshaw/PowlshawSpaceView";
+import type { EditorialMedia } from "@/features/powlshaw/RichEditorialHtml";
+import type { SalonTarget } from "@/features/powlshaw/SalonDetailDrawer";
+import type { WorkTarget } from "@/features/powlshaw/libraryHistory";
+import { useWishContext } from "@/features/wishlist/WishProvider";
+import type { WishDrawerProps } from "@/features/wishlist/WishDrawer";
+import type { WishSource } from "@/lib/useWishList";
+import { useBackHandler } from "@/ports/client-port";
 
 export type PrimaryTab = "shelf" | "coreading" | "powlshaw" | "profile";
+
+const WishDrawer = lazy(() =>
+  import("@/features/wishlist/WishDrawer").then(({ WishDrawer }) => ({ default: WishDrawer })),
+);
+
+export function ShellWishDrawer(props: Omit<WishDrawerProps, "items" | "onRemoveWish">) {
+  const { items, removeWish } = useWishContext();
+  useBackHandler(props.open, props.onClose);
+  return <WishDrawer {...props} items={items} onRemoveWish={removeWish} />;
+}
+
+const CoReadingDetail = lazy(() =>
+  import("@/features/coreading/CoReadingDetailDrawer").then(({ CoReadingDetailDrawer }) => ({
+    default: CoReadingDetailDrawer,
+  })),
+);
+
+export function CoReadingWishSource({
+  source,
+  view,
+  onClose,
+}: {
+  source: Extract<WishSource, { kind: "coreading" | "booklist" }>;
+  view: CoReadingViewProps;
+  onClose: () => void;
+}) {
+  useBackHandler(source.kind === "booklist", onClose);
+  if (source.kind === "coreading")
+    return <CoReadingDetail book={source.book} view={view} onClose={onClose} />;
+  const { entry } = source;
+  return (
+    <WarmDrawer open title={entry.listTitle || "书单"} onClose={onClose}>
+      <p className="ps-ui-label text-[13px] text-[var(--ink-secondary)]">{entry.authorName}</p>
+      <p className="whitespace-pre-wrap">{entry.commentary}</p>
+      <ol className="divide-y divide-[var(--border-hair)]">
+        {entry.listItems?.map((item, index) => (
+          <li key={index} className="py-3">
+            <p className="ps-display-title">{item.title}</p>
+            <p className="ps-ui-label text-[13px] text-[var(--ink-secondary)]">{item.author}</p>
+            <p className="whitespace-pre-wrap">{item.recommendation}</p>
+          </li>
+        ))}
+      </ol>
+    </WarmDrawer>
+  );
+}
+
+const WishWorkReader = lazy(async () => {
+  const [{ LibraryWorkReader }, { readRecent, recordRecent }] = await Promise.all([
+    import("@/features/powlshaw/LibraryWorkReader"),
+    import("@/features/powlshaw/libraryHistory"),
+  ]);
+  return {
+    default: function WorkReader(
+      props: Omit<React.ComponentProps<typeof LibraryWorkReader>, "onOpened">,
+    ) {
+      return <LibraryWorkReader {...props} onOpened={(slug) => recordRecent(slug, readRecent())} />;
+    },
+  };
+});
+
+const WishPostDetail = lazy(async () => {
+  const [{ SalonDetailDrawer }, { SalonWorkGuard }] = await Promise.all([
+    import("@/features/powlshaw/SalonDetailDrawer"),
+    import("@/features/powlshaw/SalonQuoteActions"),
+  ]);
+  return {
+    default: function PostDetail(props: React.ComponentProps<typeof SalonDetailDrawer>) {
+      return (
+        <SalonWorkGuard value={props.view.isDeniedWork}>
+          <SalonDetailDrawer {...props} />
+        </SalonWorkGuard>
+      );
+    },
+  };
+});
+const WishMedia = lazy(() =>
+  import("@/features/powlshaw/RichEditorialHtml").then(({ EditorialMediaOverlay }) => ({
+    default: EditorialMediaOverlay,
+  })),
+);
+
+export function PowlshawWishSource({
+  source,
+  view,
+  onClose,
+}: {
+  source: Extract<WishSource, { kind: "salon_collection" | "salon_work" }>;
+  view: PowlshawSpaceViewProps;
+  onClose: () => void;
+}) {
+  const [post, setPost] = useState<SalonTarget | null>(
+    source.kind === "salon_collection"
+      ? { id: source.post.id, kind: source.post.kind, post: source.post }
+      : null,
+  );
+  const [work, setWork] = useState<WorkTarget | null>(
+    source.kind === "salon_work" ? source.work : null,
+  );
+  const [media, setMedia] = useState<EditorialMedia | null>(null);
+  if (work && !view.isDeniedWork?.(work.slug)) {
+    return (
+      <WishWorkReader
+        key={JSON.stringify([work.slug, work.chapterSlug])}
+        target={work}
+        view={view}
+        onRead={setWork}
+        onFollow={(target) => {
+          setWork(null);
+          setPost(target);
+        }}
+        onClose={() => (post ? setWork(null) : onClose())}
+      />
+    );
+  }
+  if (!post) return null;
+  return (
+    <>
+      <WishPostDetail
+        key={post.id}
+        target={post}
+        summary={post.post}
+        view={view}
+        onLoaded={(full) => setPost({ ...post, post: full })}
+        onMedia={setMedia}
+        onRead={setWork}
+        onClose={onClose}
+      />
+      {media && <WishMedia media={media} onClose={() => setMedia(null)} />}
+    </>
+  );
+}
 
 const PRIMARY_TABS: readonly {
   readonly key: PrimaryTab;
@@ -19,7 +160,7 @@ export interface AppShellProps {
   readonly onSelectTab: (tab: PrimaryTab) => void;
   readonly isDark: boolean;
   readonly onToggleDark: () => void;
-  readonly onQuickImport: () => void;
+  readonly onQuickImport?: () => void;
   readonly onGlobalSearch: () => void;
   readonly unreadInboxCount?: number;
   readonly isDesktopTauri?: boolean;
@@ -34,7 +175,7 @@ export interface AppShellProps {
  * - Phone (`< 640px`): Warm 58px + `--ps-safe-bottom` bottom 4-tab bar (`书架 / 共读 / 破晓 / 我的`)
  * - Foldable / Tablet (`640..1023px`): 76px pure-paper left spine rail
  * - Desktop (`>= 1024px`): Collapsible 76px / 216px left sidebar + 38px integrated desktop titlebar
- * Strict breakpoint lock: `640px (sm)` / `1024px (lg)` / `1280px (xl)` — ZERO `md:`!
+ * Strict breakpoint lock: `640px (sm)` / `1024px (lg)` / `1280px (xl)`.
  */
 export function AppShell({
   activeTab,
@@ -51,22 +192,28 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const themeAction = isDark ? "切换到日间模式" : "切换到夜间模式";
 
   return (
     <div className="relative flex min-h-dvh w-full flex-col bg-[var(--bg-page)] text-[var(--ink-primary)] sm:flex-row">
       {/* Left Spine Rail (`640..1023px`: 76px) / Expandable Desktop Sidebar (`>= 1024px`: 216px or 76px) */}
       <aside
         aria-label="主导航"
-        className={`hidden shrink-0 flex-col justify-between border-r border-[var(--border-hair)] bg-[var(--bg-whisper)] py-4 transition-[width] duration-200 sm:sticky sm:top-0 sm:flex sm:h-dvh ${
-          sidebarExpanded ? "w-[76px] lg:w-[216px]" : "w-[76px]"
+        className={`hidden w-[calc(76px+var(--ps-safe-left))] shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-[var(--ps-rail-divider)] bg-[var(--ps-surface-rail)] py-4 transition-[width] duration-200 sm:sticky sm:top-0 sm:flex sm:h-dvh ${
+          sidebarExpanded ? "lg:w-[calc(216px+var(--ps-safe-left))]" : ""
         }`}
-        style={{ paddingTop: "calc(16px + var(--ps-safe-top))" }}
+        style={{
+          paddingTop: "calc(16px + var(--ps-safe-top))",
+          paddingLeft: "var(--ps-safe-left)",
+        }}
       >
-        <div className="flex flex-col gap-5 px-3">
+        <div className="flex shrink-0 flex-col gap-5 px-3">
           {/* Brand Header */}
           <div
             className={`flex items-center ${
-              sidebarExpanded ? "justify-center lg:justify-between lg:px-1.5" : "justify-center"
+              sidebarExpanded
+                ? "justify-center lg:justify-between lg:px-1.5"
+                : "flex-col justify-center gap-2"
             }`}
           >
             <div className="flex items-center gap-2.5">
@@ -86,7 +233,7 @@ export function AppShell({
               type="button"
               aria-label={sidebarExpanded ? "收起侧栏" : "展开侧栏"}
               onClick={() => setSidebarExpanded((prev) => !prev)}
-              className="hidden h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] lg:flex"
+              className="ps-touch-btn hidden shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] lg:flex"
             >
               <Icon name={sidebarExpanded ? "panel-left-close" : "panel-left-open"} size={16} />
             </button>
@@ -103,22 +250,16 @@ export function AppShell({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSelectTab(tab.key)}
-                  className={`group relative flex min-h-[46px] items-center rounded-[12px] border transition-colors cursor-pointer ${
+                  className={`group relative flex min-h-[46px] items-center border-y-0 border-r-0 border-l-2 transition-colors cursor-pointer ${
                     sidebarExpanded
                       ? "flex-col justify-center gap-0.5 px-1.5 lg:flex-row lg:justify-start lg:gap-3 lg:px-3"
                       : "flex-col justify-center gap-0.5 px-1.5"
                   } ${
                     active
-                      ? "border-[var(--ps-border-card)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-[var(--ps-shadow-card)]"
-                      : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:bg-[color-mix(in_oklab,var(--bg-sheet)_60%,transparent)] hover:text-[var(--ink-primary)]"
+                      ? "border-l-[var(--accent-vermilion)] bg-transparent text-[var(--ink-primary)]"
+                      : "border-l-transparent bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  {active ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 h-5 w-[2.5px] rounded-r-full bg-[var(--accent-vermilion)]"
-                    />
-                  ) : null}
                   <span className="relative flex items-center justify-center">
                     <Icon
                       name={tab.icon}
@@ -134,7 +275,7 @@ export function AppShell({
                   </span>
                   <span
                     className={`ps-ui-label leading-none ${
-                      sidebarExpanded ? "text-[11px] lg:text-[14px]" : "text-[11px]"
+                      sidebarExpanded ? "text-[12px] lg:text-[14px]" : "text-[12px]"
                     }`}
                   >
                     {tab.label}
@@ -146,33 +287,38 @@ export function AppShell({
         </div>
 
         {/* Bottom Utility Actions on Rail / Sidebar */}
-        <div className="flex flex-col gap-2 px-3">
+        <div className="flex shrink-0 flex-col gap-2 px-3">
           <button
             type="button"
-            onClick={onQuickImport}
-            className={`flex min-h-[42px] items-center justify-center gap-2 rounded-[11px] border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] cursor-pointer transition-colors hover:border-[var(--accent-vermilion)] ${
-              sidebarExpanded ? "px-2 lg:justify-start lg:px-3" : "px-2"
+            onClick={onGlobalSearch}
+            className={`ps-touch-btn flex items-center justify-center gap-2 border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
+              sidebarExpanded ? "px-2 lg:hidden" : "px-2"
             }`}
-            title="导入电子书"
+            aria-label="搜索与快捷操作"
+            aria-keyshortcuts="Control+k Meta+k"
+            title="搜索与快捷操作 · Ctrl K"
           >
-            <Icon name="plus" size={17} />
+            <Icon name="search" size={17} />
             {sidebarExpanded ? (
-              <span className="ps-ui-label hidden text-[13px] lg:inline">导入电子书</span>
+              <span className="ps-ui-label hidden items-center gap-2 text-[13px] lg:flex">
+                搜索
+                <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                  Ctrl K
+                </kbd>
+              </span>
             ) : null}
           </button>
           <button
             type="button"
             onClick={onToggleDark}
-            aria-label={isDark ? "切换日间素纸" : "切换夜间墨砚"}
-            className={`flex min-h-[42px] items-center justify-center gap-2 rounded-[11px] border border-transparent bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] ${
+            aria-label={themeAction}
+            className={`ps-touch-btn flex items-center justify-center gap-2 border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
               sidebarExpanded ? "px-2 lg:justify-start lg:px-3" : "px-2"
             }`}
           >
             <Icon name={isDark ? "sun" : "moon"} size={17} />
             {sidebarExpanded ? (
-              <span className="ps-ui-label hidden text-[13px] lg:inline">
-                {isDark ? "日间素纸" : "夜间墨砚"}
-              </span>
+              <span className="ps-ui-label hidden text-[13px] lg:inline">{themeAction}</span>
             ) : null}
           </button>
         </div>
@@ -190,65 +336,70 @@ export function AppShell({
         {/* Integrated Desktop Window Titlebar (`>= 1024px`) */}
         <header
           data-tauri-drag-region=""
-          className="hidden h-[var(--ps-desktop-titlebar-h)] shrink-0 items-center justify-between border-b border-[var(--border-hair)] bg-[var(--bg-page)] px-4 select-none lg:flex"
+          className="sticky top-0 z-30 hidden h-[calc(var(--ps-desktop-titlebar-h)+var(--ps-safe-top))] min-h-[calc(48px+var(--ps-safe-top))] shrink-0 items-center justify-between border-b border-[var(--ps-rail-divider)] bg-[var(--ps-surface-rail)] px-4 pt-[var(--ps-safe-top)] select-none lg:flex"
         >
           <div className="flex items-center gap-3" data-tauri-drag-region="">
-            <span className="ps-ui-label text-[12px] text-[var(--ink-muted)]">
-              {PRIMARY_TABS.find((t) => t.key === activeTab)?.label ?? "破晓"}
+            <span className="ps-ui-label tracking-[0.14em] text-[var(--ink-muted)]">
+              破晓 · {PRIMARY_TABS.find((t) => t.key === activeTab)?.label ?? "书架"}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="absolute left-1/2 flex -translate-x-1/2 items-center gap-2">
             <button
               type="button"
               onClick={onGlobalSearch}
-              className="flex h-7 items-center gap-2 rounded-lg border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] px-2.5 text-[12px] text-[var(--ink-muted)] cursor-pointer hover:border-[var(--ps-border-card-strong)] hover:text-[var(--ink-primary)]"
+              aria-keyshortcuts="Control+k Meta+k"
+              className="ps-touch-btn group flex items-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
             >
-              <Icon name="search" size={13} />
-              <span className="ps-ui-label text-[12px]">搜索书架与全文</span>
-              <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
-                Ctrl K
-              </kbd>
+              <span className="ps-ui-label flex h-7 items-center gap-2 border-b border-[var(--border-hair)] px-2.5 group-hover:border-[var(--accent-vermilion)]">
+                <Icon name="search" size={13} />
+                搜索与快捷操作
+                <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                  Ctrl K
+                </kbd>
+              </span>
             </button>
-            {isDesktopTauri ? (
-              <div className="ml-2 flex items-center gap-0.5">
-                <button
-                  type="button"
-                  aria-label="最小化"
-                  onClick={onWindowMinimize}
-                  className="flex h-7 w-8 items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-                >
-                  <Icon name="minus" size={14} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="最大化"
-                  onClick={onWindowMaximize}
-                  className="flex h-7 w-8 items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-                >
-                  <Icon name="square" size={12} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="关闭窗口"
-                  onClick={onWindowClose}
-                  className="flex h-7 w-8 items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--accent-vermilion)] hover:text-white"
-                >
-                  <Icon name="x" size={14} />
-                </button>
-              </div>
-            ) : null}
           </div>
+          {isDesktopTauri && onWindowMinimize && onWindowMaximize && onWindowClose ? (
+            <div data-ps-window-controls="" className="ml-auto flex items-center gap-0.5">
+              {onQuickImport && (
+                <button
+                  type="button"
+                  className="ps-touch-btn ps-ui-label mr-3 cursor-pointer border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  onClick={onQuickImport}
+                >
+                  导入书籍
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="最小化"
+                onClick={onWindowMinimize}
+                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+              >
+                <Icon name="minus" size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label="最大化"
+                onClick={onWindowMaximize}
+                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+              >
+                <Icon name="square" size={12} />
+              </button>
+              <button
+                type="button"
+                aria-label="关闭窗口"
+                onClick={onWindowClose}
+                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--accent-vermilion)] hover:text-white"
+              >
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+          ) : null}
         </header>
 
         {/* Main Scrollable Viewport */}
-        <main
-          className="min-w-0 flex-1 pb-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+18px)] sm:pb-8"
-          style={{
-            paddingTop: "var(--ps-safe-top)",
-            paddingLeft: "var(--ps-safe-left)",
-            paddingRight: "var(--ps-safe-right)",
-          }}
-        >
+        <main className="min-w-0 flex-1 pt-[var(--ps-safe-top)] pr-[var(--ps-safe-right)] pb-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+18px)] pl-[var(--ps-safe-left)] sm:pb-8 sm:pl-0 lg:pt-0">
           {children}
         </main>
       </div>
@@ -273,13 +424,17 @@ export function AppShell({
               type="button"
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectTab(tab.key)}
-              className="ps-pressable relative flex min-h-[48px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-1 cursor-pointer"
+              className="ps-focus-inset ps-pressable relative flex min-h-[48px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-1 cursor-pointer"
             >
+              {active ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-1/2 h-[2px] w-[18px] -translate-x-1/2 bg-[var(--accent-vermilion)]"
+                />
+              ) : null}
               <span
-                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-[background-color,color] duration-150 ${
-                  active
-                    ? "bg-[color-mix(in_oklab,var(--accent-vermilion)_11%,var(--bg-sheet))] text-[var(--accent-vermilion-ink)]"
-                    : "bg-transparent text-[var(--ink-muted)]"
+                className={`relative flex h-7 w-12 items-center justify-center transition-[color] duration-150 ${
+                  active ? "text-[var(--accent-vermilion-ink)]" : "text-[var(--ink-muted)]"
                 }`}
               >
                 <Icon name={tab.icon} size={18} />

@@ -18,7 +18,7 @@ import {
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { creditReadingTime, parseReadingSpans } from "./reading-time.ts";
+import { parseReadingSpans, planReadingTime, writeReadingDays } from "./reading-time.ts";
 import {
   enrollmentFromRow,
   readingLiveSql,
@@ -249,17 +249,7 @@ export async function syncReadingProgress(
           ? (JSON.parse(String(prior["response_json"])) as ProgressSuccess)
           : failure("operation_conflict", 409);
     }
-    if (input.timeOnly && enrollment.spoiler_lock_enabled !== 0) {
-      await tx.execute({
-        sql: "UPDATE reading_enrollments SET spoiler_lock_enabled = 0 WHERE id = ? AND spoiler_lock_enabled <> 0",
-        args: [enrollment.id],
-      });
-    }
-    const position = input.timeOnly
-      ? progressFromRow(row)
-      : await updatePosition(tx, actorId, input, now);
-    if (!position.ok) return position;
-    const { delta, outsideWindowSeconds } = await creditReadingTime(
+    const { delta, outsideWindowSeconds, writes } = await planReadingTime(
       tx,
       enrollment.id,
       spans,
@@ -267,11 +257,24 @@ export async function syncReadingProgress(
       enrollment.enrolled_at,
       enrollment.reading_time_through ?? 0,
     );
-    const response = {
-      ...position,
-      readingSeconds: position.readingSeconds + delta,
-      outsideWindowSeconds,
-    };
+    // Each enrollment UPDATE emits a mobile change. Apply the aggregate in
+    // the position write, or leave the resume fields alone for a time flush.
+    let position: ProgressSuccess | ReadingWriteFailure;
+    if (input.timeOnly) {
+      if (delta || enrollment.spoiler_lock_enabled !== 0) {
+        await tx.execute({
+          sql: `UPDATE reading_enrollments SET reading_seconds=reading_seconds+?,
+                  spoiler_lock_enabled=0 WHERE id=?`,
+          args: [delta, enrollment.id],
+        });
+      }
+      position = { ...progressFromRow(row), readingSeconds: n(row["reading_seconds"]) + delta };
+    } else {
+      position = await updatePosition(tx, actorId, input, now, delta);
+      if (!position.ok) return position;
+    }
+    await writeReadingDays(tx, writes);
+    const response = { ...position, outsideWindowSeconds };
     if (operationId)
       await tx.execute({
         sql: "INSERT INTO mobile_mutation_receipts(user_id,operation_id,digest,response_json,created_at) VALUES (?,?,?,?,?)",
@@ -286,6 +289,7 @@ async function updatePosition(
   actorId: string,
   input: ProgressInput,
   now: Date,
+  creditedSeconds = 0,
 ): Promise<ProgressSuccess | ReadingWriteFailure> {
   const returning = `RETURNING last_chapter_index, last_scroll_paragraph,
                     current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
@@ -323,7 +327,7 @@ async function updatePosition(
   const rewind =
     "(incoming.recorded_at >= enr.updated_at AND enr.current_chapter_index > incoming.chapter)";
   const result = await client.execute({
-    sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, spoiler_lock, recorded_at, server_now, stale_cutoff)
+    sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, credited_seconds, recorded_at, server_now, stale_cutoff)
           AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
           UPDATE reading_enrollments AS enr
              SET last_chapter_index = ${
@@ -391,6 +395,7 @@ async function updatePosition(
                  )`
                  },
                  spoiler_lock_enabled = 0,
+                 reading_seconds = enr.reading_seconds + incoming.credited_seconds,
                  updated_at = ${
                    input.replaceCompleted === true
                      ? "MAX(enr.updated_at, incoming.recorded_at)"
@@ -413,7 +418,7 @@ async function updatePosition(
       targetCurrentParagraph,
       targetCurrentRatio,
       JSON.stringify(input.completedChapterIndices),
-      0,
+      creditedSeconds,
       timestamp,
       serverNowIso,
       staleSessionCutoffIso,

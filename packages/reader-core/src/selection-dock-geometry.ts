@@ -27,6 +27,8 @@ export interface SelectionDockPosition {
   y: number;
   placement: DockPlacement;
   arrowOffsetX: number;
+  /** Use a scrollable bottom bar instead of the floating dock and its arrow. */
+  fallbackBar?: true;
 }
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
@@ -51,8 +53,17 @@ export function solveSelectionDockPosition(input: SelectionDockInput): Selection
   const right = viewport.width - (insets.right ?? 0) - 12;
   const top = insets.top;
   const bottom = viewport.height - Math.max(insets.bottom, insets.imeBottom ?? 0);
-  if (width < 268 || width > 336 || width > right - left || height !== 84)
-    throw new RangeError("Dock width must fit the safe horizontal span");
+  if (right - left < Math.max(268, width) || bottom - top < height) {
+    return {
+      x: left,
+      y: Math.max(top, bottom - height),
+      placement: "bottom",
+      arrowOffsetX: 0,
+      fallbackBar: true,
+    };
+  }
+  if (width < 268 || width > 336 || height !== 84)
+    throw new RangeError("Invalid floating dock dimensions");
   const rects = input.rects.filter((r) => r.width > 0 && r.height > 0);
   const focusX = focus.x + focus.width / 2;
   const x = clamp(focusX - width / 2, left, right - width);

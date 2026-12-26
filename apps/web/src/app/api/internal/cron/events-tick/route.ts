@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { getDatabase } from "../../../../../../../../packages/db/src/client";
 import { schedulePendingTagDrain } from "../../../../../server/cache/drain";
 import { runEventsTick } from "../../../../../server/events/cron";
+import { sweepPendingRevocations } from "../../../../../server/reading/revocation-push";
 
 export const maxDuration = 300;
 
@@ -49,6 +50,11 @@ export async function GET(request: Request): Promise<NextResponse> {
   const { client } = await getDatabase();
   const result = await runEventsTick(client, { reindexLimit: 200 });
   schedulePendingTagDrain();
+  try {
+    await sweepPendingRevocations(client, { limit: 4 });
+  } catch {
+    // Pending records remain durable for the next tick.
+  }
   return NextResponse.json(result, {
     status: 200,
     headers: { "cache-control": "private, no-store" },

@@ -125,6 +125,12 @@ const work = {
   chapterSlug: null,
   sanitizedHtml: "<p>正文</p>",
   hasHeimuSpoiler: true,
+  toc: [],
+  currentChapter: null,
+  sidenotes: [],
+  backlinks: [],
+  adjacent: { prev: null, next: null },
+  comments: [],
 };
 const post = {
   postRef: "post",
@@ -135,6 +141,9 @@ const post = {
   createdAt: grant.expiresAt,
   revision: 1,
   bodyMarkdown: "Note",
+  sanitizedHtml: "<p>Note</p>",
+  likeCount: 0,
+  viewerLiked: false,
   replies: page,
 };
 const summary = { unreadCount: 0 };
@@ -238,7 +247,7 @@ const examples: Record<MobileV3EndpointId, readonly [unknown, unknown]> = {
   "GET powlshaw/library/catalog": [{}, page],
   "GET powlshaw/library/work": [{ slug: "story" }, work],
   "POST powlshaw/salon/notes": [
-    { ...write, bodyMarkdown: "body", visibility: "members_only" },
+    { ...write, kind: "note", bodyMarkdown: "body", visibility: "members_only" },
     receipt,
   ],
   "POST powlshaw/salon/reply": [{ ...write, postRef: "post", bodyMarkdown: "reply" }, receipt],

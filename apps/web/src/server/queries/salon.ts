@@ -59,6 +59,14 @@ import { readNullableString, readNumber, readString, toSalonPostRow } from "../w
 
 type RowRecord = Record<string, unknown>;
 
+export { salonChapterSlug };
+
+export function salonNoteHref(postId: string, createdAt: string): string {
+  const month = createdAt.slice(0, 7);
+  const query = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) ? `?month=${month}` : "";
+  return `/salon/notes${query}#note-${encodeURIComponent(postId)}`;
+}
+
 const PORTAL_NOTE_LIMIT = 5;
 const PORTAL_THREAD_LIMIT = 7;
 /**
@@ -208,14 +216,16 @@ function parseBookChapterQuoteRef(raw: string | null): ParsedBookChapterQuoteRef
  */
 async function loadBlockedQuotePostIds(
   client: LibsqlClient,
-  rows: readonly SalonPostRow[],
+  rows: readonly (Pick<SalonPostRow, "id" | "source_work_id" | "source_ref_json"> & {
+    source_work_slug?: unknown;
+  })[],
   viewer: SessionActor | null,
 ): Promise<Set<string>> {
   const blocked = new Set<string>();
   const chapters: Array<[string, string | null, string]> = [];
   const refs: Array<{ postId: string; ref: BookChapterQuoteRef }> = [];
   for (const row of rows) {
-    const slug = salonChapterSlug(row.source_ref_json, row.source_work_id);
+    const slug = salonChapterSlug(row.source_ref_json, row.source_work_id, row.source_work_slug);
     if (slug === false) blocked.add(row.id);
     else if (slug !== null) chapters.push([row.id, row.source_work_id, slug]);
     const parsed = parseBookChapterQuoteRef(row.source_ref_json);
@@ -302,6 +312,27 @@ async function loadBlockedQuotePostIds(
   return blocked;
 }
 
+/** Apply the gallery's live citation checks to a candidate page before projecting public fields. */
+export async function filterVisibleSalonQuotes<T extends RowRecord>(
+  client: LibsqlClient,
+  rows: readonly T[],
+  postIdColumn: "id" | "post_id" | "entity_id",
+  viewer: SessionActor | null = null,
+): Promise<T[]> {
+  const sources = rows.map((row) => ({
+    id: readString(row, postIdColumn),
+    source_work_id: readNullableString(row, "source_work_id"),
+    source_work_slug: row["source_work_slug"],
+    source_ref_json: readNullableString(row, "source_ref_json"),
+  }));
+  const blocked = await loadBlockedQuotePostIds(client, sources, viewer);
+  return rows.filter(
+    (row) =>
+      (row["source_ref_json"] == null || typeof row["source_ref_json"] === "string") &&
+      !blocked.has(readString(row, postIdColumn)),
+  );
+}
+
 function prepareProjection(
   row: SalonPostRow,
   viewer: SessionActor | null,
@@ -327,11 +358,21 @@ function prepareProjection(
       return null;
     }
   }
+  // Gallery rows resolve their live source separately from the post query.
+  if (
+    source &&
+    snapshot &&
+    (snapshot["workId"] !== undefined
+      ? snapshot["workId"] !== source.workId
+      : snapshot["slug"] !== undefined && snapshot["slug"] !== source.slug)
+  )
+    return null;
   const memberQuote =
     source?.visibility === "members_only" &&
     row.visibility === "members_only" &&
     viewer?.status === "active" &&
-    snapshot?.["slug"] === source.slug &&
+    snapshot !== null &&
+    snapshot["slug"] === source.slug &&
     snapshot["workId"] === source.workId &&
     snapshot[SALON_D22_RESTRICTION_FIELD] !== true;
   if (source && (source.visibility === "published" || memberQuote)) {
@@ -487,43 +528,46 @@ async function loadRepliesForPosts(
 ): Promise<Map<string, ReplyWithFloor[]>> {
   const grouped = new Map<string, ReplyWithFloor[]>();
   if (postIds.length === 0) return grouped;
-  const numberedCte = `WITH numbered AS (
-    SELECT ${REPLY_COLUMNS},
+  // Seek the first replies separately for each post. Detail and OP-only views
+  // need the full ordering to preserve absolute floors before filtering.
+  const preview = onlyOpUserId === undefined && floorLimit === REPLY_PREVIEW_LIMIT;
+  const source = preview
+    ? `FROM json_each(?) posts
+       CROSS JOIN salon_replies r ON r.id IN (
+         SELECT first_reply.id FROM salon_replies first_reply
+          WHERE first_reply.post_id = posts.value
+          ORDER BY first_reply.created_at, first_reply.id LIMIT ?
+       )`
+    : `FROM salon_replies r WHERE r.post_id IN (${placeholders(postIds.length)})`;
+  // A tied timestamp can place a referenced parent beyond the preview. Only
+  // count to that parent when the bounded window lacks its floor.
+  const sql = `WITH numbered AS (
+    SELECT r.id, r.post_id,
            ROW_NUMBER() OVER (
              PARTITION BY r.post_id ORDER BY r.created_at ASC, r.id ASC
            ) AS floor_number
-      FROM salon_replies r
-     WHERE r.post_id IN (${placeholders(postIds.length)})
-  )`;
-  const sql =
-    onlyOpUserId !== undefined
-      ? `${numberedCte}
-         SELECT cur.*,
-                parent.floor_number AS parent_floor_number,
-                CASE
-                  WHEN parent.author_id IS NOT NULL THEN parent.display_name
-                  ELSE COALESCE(pu.profile_nickname, parent.display_name)
-                END AS parent_display_name
-           FROM numbered cur
-           LEFT JOIN numbered parent ON parent.id = cur.parent_reply_id AND parent.post_id = cur.post_id
-           LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'
-          WHERE cur.user_id = ?
-          ORDER BY cur.post_id ASC, cur.floor_number ASC
-          LIMIT ?`
-      : `${numberedCte}
-         SELECT cur.*,
-                parent.floor_number AS parent_floor_number,
-                CASE
-                  WHEN parent.author_id IS NOT NULL THEN parent.display_name
-                  ELSE COALESCE(pu.profile_nickname, parent.display_name)
-                END AS parent_display_name
-           FROM numbered cur
-           LEFT JOIN numbered parent ON parent.id = cur.parent_reply_id AND parent.post_id = cur.post_id
-           LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'
-          WHERE cur.floor_number <= ?
-          ORDER BY cur.post_id ASC, cur.floor_number ASC`;
-  const args =
-    onlyOpUserId !== undefined ? [...postIds, onlyOpUserId, floorLimit] : [...postIds, floorLimit];
+      ${source}
+  )
+  SELECT ${REPLY_COLUMNS}, cur.floor_number,
+         COALESCE(pn.floor_number, CASE WHEN parent.id IS NOT NULL THEN (
+           SELECT COUNT(*) FROM salon_replies prior
+            WHERE prior.post_id = parent.post_id
+              AND (prior.created_at, prior.id) <= (parent.created_at, parent.id)
+         ) END) AS parent_floor_number,
+         CASE WHEN parent.author_id IS NOT NULL THEN parent.display_name
+              ELSE COALESCE(pu.profile_nickname, parent.display_name)
+         END AS parent_display_name
+    FROM numbered cur
+    JOIN salon_replies r ON r.id = cur.id
+    LEFT JOIN salon_replies parent ON parent.id = r.parent_reply_id AND parent.post_id = cur.post_id
+    LEFT JOIN numbered pn ON pn.id = parent.id AND pn.post_id = cur.post_id
+    LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'
+   ${onlyOpUserId !== undefined ? "WHERE r.user_id = ?" : "WHERE cur.floor_number <= ?"}
+   ORDER BY cur.post_id ASC, cur.floor_number ASC
+   ${onlyOpUserId !== undefined ? "LIMIT ?" : ""}`;
+  const args = preview ? [JSON.stringify([...new Set(postIds)]), floorLimit] : [...postIds];
+  if (onlyOpUserId !== undefined) args.push(onlyOpUserId);
+  args.push(floorLimit);
   const result = await client.execute({ sql, args });
   for (const row of result.rows) {
     const postId = readString(row, "post_id");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useMemo, useState } from "react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import {
   ACTIVE_FLEURON_STYLES,
   INDENT_MODES,
@@ -25,7 +25,6 @@ import {
   HairlineSelect,
   HairlineTextarea,
   Icon,
-  IndexTab,
   PaperButton,
   StatusNotice,
 } from "@/components/primitives";
@@ -142,6 +141,49 @@ export function StudioSkinDrawer({
     return exact.length > 0 ? exact : revisions;
   }, [revisions, activeChapterId]);
 
+  const tabBaseId = useId();
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabs = [
+    { key: "skins", label: editorCopy.panePresets, count: 0 },
+    { key: "typography", label: "排印参数", count: 0 },
+    { key: "attachments", label: editorCopy.paneAttachments, count: sidenotes.length },
+    { key: "revisions", label: editorCopy.paneRevisions, count: scopedRevisions.length },
+  ] as const;
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number;
+    switch (event.key) {
+      case "ArrowLeft":
+        nextIndex = (index + tabs.length - 1) % tabs.length;
+        break;
+      case "ArrowRight":
+        nextIndex = (index + 1) % tabs.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = tabs.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = tabs[nextIndex];
+    if (!next) return;
+    onTabChange(next.key);
+    tabRefs.current[nextIndex]?.focus();
+  }
+
+  const panelProps = (key: StudioDrawerTab) => ({
+    role: "tabpanel" as const,
+    id: `${tabBaseId}-panel-${key}`,
+    "aria-labelledby": `${tabBaseId}-tab-${key}`,
+    hidden: activeTab !== key,
+    tabIndex: 0,
+    className: "flex-1 overflow-y-auto p-4",
+  });
+
   const activeRevision = useMemo(() => {
     if (scopedRevisions.length === 0) return null;
     if (selectedRevisionId) {
@@ -176,42 +218,43 @@ export function StudioSkinDrawer({
       <div
         role="tablist"
         aria-label={studioCopy.toolbarDrawerToggle}
-        className="flex flex-nowrap items-center overflow-x-auto border-b border-[var(--border-hair)] px-3"
+        className="flex shrink-0 flex-nowrap items-center overflow-x-auto border-b border-[var(--border-hair)] px-3"
       >
-        <IndexTab
-          active={activeTab === "skins"}
-          onClick={() => onTabChange("skins")}
-          className="shrink-0 whitespace-nowrap"
-        >
-          {editorCopy.panePresets}
-        </IndexTab>
-        <IndexTab
-          active={activeTab === "typography"}
-          onClick={() => onTabChange("typography")}
-          className="shrink-0 whitespace-nowrap"
-        >
-          排印参数
-        </IndexTab>
-        <IndexTab
-          active={activeTab === "attachments"}
-          {...(sidenotes.length > 0 ? { count: sidenotes.length } : {})}
-          onClick={() => onTabChange("attachments")}
-          className="shrink-0 whitespace-nowrap"
-        >
-          {editorCopy.paneAttachments}
-        </IndexTab>
-        <IndexTab
-          active={activeTab === "revisions"}
-          {...(scopedRevisions.length > 0 ? { count: scopedRevisions.length } : {})}
-          onClick={() => onTabChange("revisions")}
-          className="shrink-0 whitespace-nowrap"
-        >
-          {editorCopy.paneRevisions}
-        </IndexTab>
+        {tabs.map((tab, index) => {
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              ref={(button) => {
+                tabRefs.current[index] = button;
+              }}
+              id={`${tabBaseId}-tab-${tab.key}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`${tabBaseId}-panel-${tab.key}`}
+              tabIndex={active ? 0 : -1}
+              onClick={() => onTabChange(tab.key)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+              className={`relative inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 border-b-2 bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[0.82rem] tracking-[0.02em] whitespace-nowrap transition-colors duration-[120ms] ease-[var(--ease-editorial)] focus-visible:-outline-offset-4! ${
+                active
+                  ? "border-[var(--ink-primary)] font-medium text-[var(--ink-primary)]"
+                  : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.count > 0 ? (
+                <span className="font-[family-name:var(--font-mono)] text-[0.72rem] tabular-nums text-[var(--ink-muted)]">
+                  {tab.count}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div {...panelProps("skins")}>
         {activeTab === "skins" ? (
           <div className="flex flex-col gap-5">
             {/* 4 Intuitive Recommended Skin Groups (`WORK_SKIN_GROUPS` -> all 8+2 underlying presets) */}
@@ -389,7 +432,8 @@ export function StudioSkinDrawer({
             )}
           </div>
         ) : null}
-
+      </div>
+      <div {...panelProps("typography")}>
         {activeTab === "typography" ? (
           <div className="flex flex-col gap-5">
             <HairlineSelect
@@ -505,7 +549,8 @@ export function StudioSkinDrawer({
             </fieldset>
           </div>
         ) : null}
-
+      </div>
+      <div {...panelProps("attachments")}>
         {activeTab === "attachments" ? (
           <div className="flex flex-col gap-6">
             {/* Sidenotes Manager */}
@@ -540,7 +585,7 @@ export function StudioSkinDrawer({
                           onClick={() =>
                             onSidenotesChange(sidenotes.filter((item) => item.id !== note.id))
                           }
-                          className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                          className="ps-tap-44 inline-flex min-h-[36px] cursor-pointer items-center justify-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                         >
                           <Icon name="trash-2" size={13} />
                         </button>
@@ -632,7 +677,8 @@ export function StudioSkinDrawer({
             </section>
           </div>
         ) : null}
-
+      </div>
+      <div {...panelProps("revisions")}>
         {activeTab === "revisions" ? (
           <div className="flex flex-col gap-4">
             {scopedRevisions.length === 0 ? (

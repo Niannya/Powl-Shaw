@@ -37,8 +37,10 @@ import {
   splitSentences,
 } from "../../lib/server/search-segmenter.ts";
 import { READING_GATE_SQL, readingPublicSql } from "../reading/permissions.ts";
+import { filterVisibleSalonQuotes, salonNoteHref } from "./salon.ts";
 
 export const SEARCH_HITS_PER_GROUP = 8;
+const SEARCH_GROUP_MAX_LIMIT = 24;
 
 const SEARCH_QUERY_MAX_CHARS = 200;
 const EXCERPT_MAX_CHARS = 160;
@@ -356,19 +358,17 @@ async function executeGroup(client: LibsqlClient, query: GroupQuery): Promise<re
  * Runs one search_documents group through FTS and transparently retries the
  * whole group with LIKE if the MATCH expression is rejected by SQLite.
  */
-async function runDocumentGroup(
+async function runDocumentMatch(
   candidates: () => Promise<string>,
-  client: LibsqlClient,
   raw: string,
   titleColumns: readonly string[],
-  limit: number,
-  build: (match: MatchPredicate, useFts: boolean) => GroupQuery,
+  execute: (match: MatchPredicate, useFts: boolean) => Promise<readonly Row[]>,
 ): Promise<readonly Row[]> {
   if (selectSearchMatchStrategy(raw) === "fts") {
     let ftsError: unknown = null;
     try {
       const match = buildMatchPredicate(raw, null, titleColumns);
-      if (match !== null) return await executeGroup(client, build(match, true));
+      if (match !== null) return await execute(match, true);
     } catch (error) {
       ftsError = error;
     }
@@ -384,7 +384,21 @@ async function runDocumentGroup(
   }
   const match = buildMatchPredicate(raw, await candidates(), titleColumns);
   if (match === null) return [];
-  return executeGroup(client, build(match, false)).then((rows) => rows.slice(0, limit));
+  return execute(match, false);
+}
+
+async function runDocumentGroup(
+  candidates: () => Promise<string>,
+  client: LibsqlClient,
+  raw: string,
+  titleColumns: readonly string[],
+  limit: number,
+  build: (match: MatchPredicate, useFts: boolean) => GroupQuery,
+): Promise<readonly Row[]> {
+  return runDocumentMatch(candidates, raw, titleColumns, async (match, useFts) => {
+    const rows = await executeGroup(client, build(match, useFts));
+    return useFts ? rows : rows.slice(0, limit);
+  });
 }
 
 function toExcerptSegments(
@@ -957,13 +971,16 @@ async function searchSalonGroup(
 ): Promise<SearchHitDto[]> {
   const salonScope =
     actor === null ? "p.visibility = 'public'" : "p.visibility IN ('public', 'members_only')";
-  const bookQuoteGateSql =
+  const workScope =
+    actor?.status === "active"
+      ? "w.visibility IN ('published', 'members_only')"
+      : "w.visibility = 'published'";
+  const quoteGateSql =
     actor === null
-      ? `NOT (p.source_ref_json IS NOT NULL AND json_valid(p.source_ref_json) AND json_extract(p.source_ref_json, '$.targetType') = 'book_chapter')`
+      ? `COALESCE(json_extract(p.source_ref_json, '$.d22AudienceRestricted'), 0) = 0
+         AND COALESCE(json_extract(p.source_ref_json, '$.targetType'), '') <> 'book_chapter'`
       : `(
-          p.source_ref_json IS NULL
-          OR NOT json_valid(p.source_ref_json)
-          OR json_extract(p.source_ref_json, '$.targetType') <> 'book_chapter'
+          COALESCE(json_extract(p.source_ref_json, '$.targetType'), '') <> 'book_chapter'
           OR EXISTS (
             SELECT 1 FROM reading_books b
             LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
@@ -978,21 +995,20 @@ async function searchSalonGroup(
         )`;
   const normalized = normalizeSearchQuery(raw);
   const pattern = likePattern(normalized);
-  const restrictedQuoteSql = `(
-      p.source_ref_json IS NOT NULL
-      AND json_valid(p.source_ref_json)
-      AND COALESCE(json_extract(p.source_ref_json, '$.d22AudienceRestricted'), 0) = 1
-  )`;
+  const restrictedQuoteSql = `(CASE WHEN json_valid(p.source_ref_json)
+    THEN COALESCE(json_extract(p.source_ref_json, '$.d22AudienceRestricted'), 0) = 1
+    ELSE 0 END)`;
   const displayExpr = `CASE WHEN ${restrictedQuoteSql} THEN p.display_name WHEN p.author_id IS NOT NULL THEN a.display_name ELSE COALESCE(NULLIF(trim(u.profile_nickname), ''), '成员') END`;
-  const rows = await runDocumentGroup(
-    candidates,
-    client,
-    raw,
-    ["p.title", displayExpr],
-    limit,
-    (match) => ({
-      sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
-                 p.channel, p.title AS post_title,
+  const rows = await runDocumentMatch(candidates, raw, ["p.title", displayExpr], async (match) => {
+    const visible: Row[] = [];
+    let cursor: SqlArg[] = [];
+    while (visible.length < limit) {
+      // Keep the normal lookup small, but refill in batches even for a one-hit search.
+      const pageSize = cursor.length ? SEARCH_GROUP_MAX_LIMIT : limit;
+      const page = await executeGroup(client, {
+        sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
+                   p.channel, p.title AS post_title, p.created_at, p.last_activity_at,
+                   p.source_work_id, w.slug AS source_work_slug, p.source_ref_json,
                  ${displayExpr} AS display_name,
                  CASE
                    WHEN p.title IS NOT NULL AND LOWER(p.title) = LOWER(?) THEN 0
@@ -1002,6 +1018,7 @@ async function searchSalonGroup(
                  END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN salon_posts p ON p.id = sd.entity_id AND p.deleted_at IS NULL
+            LEFT JOIN works w ON w.id = p.source_work_id
             LEFT JOIN authors a ON a.id=p.author_id AND a.claimed_by_user_id IS NOT NULL
             LEFT JOIN users u
               ON p.author_id IS NULL
@@ -1011,21 +1028,40 @@ async function searchSalonGroup(
              AND u.is_active = 1
            WHERE sd.doc_type = 'salon'
              AND ${salonScope}
-             AND ${bookQuoteGateSql}
+             AND (p.source_work_id IS NULL OR ${workScope})
+             AND (p.source_ref_json IS NULL OR CASE WHEN json_valid(p.source_ref_json) THEN
+               (p.source_work_id IS NOT NULL OR COALESCE(json_extract(p.source_ref_json, '$.targetType'), '') NOT IN ('work', 'work_chapter'))
+               AND ${quoteGateSql}
+               ELSE 0 END)
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
+              ${
+                cursor.length
+                  ? `AND (match_rank > ? OR (match_rank = ? AND
+                (p.last_activity_at < ? OR (p.last_activity_at = ? AND p.id > ?))))`
+                  : ""
+              }
            ORDER BY match_rank ASC, p.last_activity_at DESC, p.id ASC
            LIMIT ?`,
-      args: [
-        normalized,
-        pattern,
-        pattern,
-        ...(actor === null ? [] : [actor.id]),
-        ...match.args,
-        limit,
-      ],
-    }),
-  );
+        args: [
+          normalized,
+          pattern,
+          pattern,
+          ...(actor === null ? [] : [actor.id]),
+          ...match.args,
+          ...cursor,
+          pageSize,
+        ],
+      });
+      visible.push(...(await filterVisibleSalonQuotes(client, page, "entity_id", actor)));
+      const last = page.at(-1);
+      if (!last || page.length < pageSize) break;
+      const rank = Number(last["match_rank"]);
+      const activity = readString(last, "last_activity_at");
+      cursor = [rank, rank, activity, activity, readString(last, "entity_id")];
+    }
+    return visible.slice(0, limit);
+  });
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
@@ -1038,7 +1074,7 @@ async function searchSalonGroup(
         href:
           channel === "threads"
             ? `/salon/threads/${readString(row, "entity_id")}`
-            : `/salon/notes#note-${readString(row, "entity_id")}`,
+            : salonNoteHref(readString(row, "entity_id"), readString(row, "created_at")),
         subtitleMeta: channel === "threads" ? "讨论" : displayName,
         trackVariant: null,
         isSpoilerZone: false,
@@ -1131,7 +1167,7 @@ export async function searchPublicGroups(
 ): Promise<SearchGroupMap> {
   const query = normalizeRawSearchQuery(rawQuery);
   if (query.length === 0) return emptySearchGroups();
-  const limit = Math.max(1, Math.min(limitPerGroup, 24));
+  const limit = Math.max(1, Math.min(limitPerGroup, SEARCH_GROUP_MAX_LIMIT));
   let literal: Promise<string> | undefined;
   const candidates = () => (literal ??= literalCandidateIds(client, query));
   const worksPromise = searchWorksGroup(candidates, client, actor, query, limit);

@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { LiteraryClockQuoteDto } from "@powlshaw/contracts";
+import { CACHE_TAGS, type LiteraryClockQuoteDto } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 
@@ -475,7 +475,7 @@ async function publishedSlugs(client: LibsqlClient): Promise<Set<string>> {
 export async function getPublishedClockCatalog(): Promise<PublishedClockCatalog> {
   "use cache";
   cacheLife("hours");
-  cacheTag("works-index", "home", "site-copy");
+  cacheTag(CACHE_TAGS.home(), CACHE_TAGS.siteCopy());
   const { client } = await getDatabase();
   const [works, settings] = await Promise.all([
     client.execute("SELECT slug FROM works WHERE visibility = 'published'"),

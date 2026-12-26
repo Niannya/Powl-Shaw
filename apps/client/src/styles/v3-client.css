@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "@web-styles/tokens.css";
-@import "@web-styles/generated-fonts.css";
 @import "./v3-tokens.css";
 
 /* Restore V3 warm tactile radius scale in client app (without altering Web V6 0px print tokens) */
@@ -16,8 +15,10 @@
 }
 
 html {
+  scrollbar-gutter: stable;
   background-color: var(--bg-page);
   color: var(--ink-primary);
+  color-scheme: light;
   font-family: var(--font-body-serif);
   font-size: 16px;
   line-height: 1.72;
@@ -88,7 +89,7 @@ button,
 }
 
 .ps-prose {
-  font-family: var(--font-body-serif);
+  font-family: var(--ps-reader-font, var(--font-body-serif));
   text-wrap: pretty;
   line-break: strict;
   overflow-wrap: break-word;
@@ -117,6 +118,116 @@ button,
 .ps-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums lining-nums;
+}
+
+:root[data-theme="dark"],
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+/* Native controls retain their semantics while receiving the same editorial ink. */
+.ps-range {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  accent-color: var(--accent-vermilion);
+}
+
+.ps-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-vermilion) 0 var(--range-pct, 0%),
+    var(--border-control) var(--range-pct, 0%) 100%
+  );
+}
+
+.ps-range::-moz-range-track {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-control);
+}
+
+.ps-range::-moz-range-progress {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent-vermilion);
+}
+
+.ps-range::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6.5px;
+  border: 3px solid var(--bg-sheet);
+  border-radius: 50%;
+  background: var(--accent-vermilion);
+  box-shadow: 0 1px 5px color-mix(in oklab, var(--ink-primary) 26%, transparent);
+}
+
+.ps-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 3px solid var(--bg-sheet);
+  border-radius: 50%;
+  background: var(--accent-vermilion);
+  box-shadow: 0 1px 5px color-mix(in oklab, var(--ink-primary) 26%, transparent);
+}
+
+.ps-range:focus-visible {
+  outline: 2px solid var(--border-control);
+  outline-offset: 3px;
+  border-radius: 999px;
+}
+
+/* Keep scrollbars quiet in desktop shells and embedded WebViews. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink-primary) 18%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink-primary) 13%, transparent);
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+}
+
+.ps-focus-inset:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+
+@keyframes ps-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
 }
 
 .ps-icon-stroke {
@@ -169,11 +280,14 @@ dialog.ps-dialog {
   color: var(--ink-primary);
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - var(--ps-safe-top) - var(--ps-safe-bottom) - 24px);
-  overflow: visible;
+  overflow: hidden;
+  overscroll-behavior: contain;
   opacity: 0;
-  transition-property: opacity, transform, display, overlay;
-  transition-duration: 0.22s;
-  transition-timing-function: var(--ease-editorial);
+  transition:
+    opacity 0.22s var(--ease-editorial),
+    transform 0.22s var(--ease-editorial),
+    display 0.22s,
+    overlay 0.22s;
   transition-behavior: allow-discrete;
 }
 
@@ -206,21 +320,19 @@ dialog.ps-dialog[open]:where(:not([data-closing])) {
 }
 
 dialog.ps-dialog::backdrop {
-  background-color: rgba(0, 0, 0, 0);
+  background-color: var(--ps-dialog-backdrop);
+  overflow: hidden;
   overscroll-behavior: contain;
-  transition-property: background-color, display, overlay;
-  transition-duration: 0.22s;
-  transition-timing-function: ease-out;
+  transition:
+    background-color 0.22s ease-out,
+    display 0.22s,
+    overlay 0.22s;
   transition-behavior: allow-discrete;
-}
-
-dialog.ps-dialog[open]:where(:not([data-closing]))::backdrop {
-  background-color: var(--bg-backdrop);
 }
 
 @starting-style {
   dialog.ps-dialog[open]:where(:not([data-closing]))::backdrop {
-    background-color: rgba(0, 0, 0, 0);
+    background-color: transparent;
   }
 }
 
@@ -254,7 +366,7 @@ dialog.ps-dialog:modal {
   dialog.ps-dialog,
   dialog.ps-dialog::backdrop,
   .ps-animated-surface {
-    transition-duration: 0.1s;
+    transition-duration: 0ms;
   }
 }
 
@@ -262,9 +374,25 @@ dialog.ps-dialog:modal {
 .ps-drawer-scroll {
   min-block-size: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border-control) transparent;
+}
+
+@media (min-width: 640px) {
+  .ps-drawer-floating {
+    margin-block: 24px;
+    margin-inline-end: 20px;
+    border: 1px solid var(--ps-border-card-strong);
+    border-radius: var(--ps-radius-drawer);
+  }
+
+  .ps-drawer-compact {
+    align-self: center;
+    height: auto;
+    max-height: min(680px, calc(100dvh - 48px));
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -275,8 +403,31 @@ dialog.ps-dialog:modal {
   container-name: bookshelf;
 }
 
+@media (pointer: coarse) {
+  .ps-shelf-container {
+    min-width: 0;
+  }
+
+  .ps-shelf-container .ps-no-scrollbar {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ps-shelf-container .ps-no-scrollbar > button.snap-start {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ps-shelf-container header button,
+  .ps-shelf-container header [role="button"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .ps-shelf-grid {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   column-gap: 16px;
   row-gap: 22px;
@@ -318,6 +469,13 @@ dialog.ps-dialog:modal {
   .ps-shelf-grid[data-density="large"] {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
+}
+
+/* Keep desktop cover tiles within the V3 reading grid cap. */
+.ps-book-tile {
+  width: min(100%, 176px);
+  align-self: start;
+  justify-self: center;
 }
 
 /* Asymmetric Hardcover Book Frame (2px left spine, 6px right fore-edge) */
@@ -437,8 +595,9 @@ dialog.ps-dialog:modal {
   }
 }
 
-/* Touch floor & utility */
-.ps-touch-btn {
+/* The shelf filter row also includes user-defined groups and the management action. */
+.ps-touch-btn,
+.ps-shelf-container .snap-x > button.snap-start {
   min-width: 44px;
   min-height: 44px;
 }
@@ -484,6 +643,109 @@ dialog.ps-dialog:modal {
   }
 }
 
+/* Share the radios' grid so the highlight follows their width on resize.
+   Keep the track fixed and move only the ink inside it. */
+.ps-segment-thumb {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: inherit;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.ps-segment-thumb::before {
+  content: "";
+  grid-column: 1;
+  transform: translate3d(calc(var(--ps-segment-index) * 100%), 0, 0);
+  background: var(--bg-sheet);
+  border-radius: inherit;
+  box-shadow:
+    0 1px 3px color-mix(in oklab, var(--ink-primary) 10%, transparent),
+    inset 0 0 0 1px var(--ps-border-card);
+}
+
+.ps-progress-thread {
+  height: 2px;
+  overflow: hidden;
+  background: var(--bg-whisper);
+}
+
+.ps-progress-thread::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--zone-salon-accent) 24%,
+    var(--accent-vermilion) 68%,
+    transparent
+  );
+}
+
+@keyframes ps-thread-travel {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(200%, 0, 0);
+  }
+}
+
+@keyframes ps-like-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.24);
+  }
+  74% {
+    transform: scale(0.94);
+  }
+}
+
+@keyframes ps-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ps-refresh-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ps-segment-thumb::before {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .ps-progress-thread::before {
+    width: 50%;
+    animation: ps-thread-travel 1.2s ease-in-out infinite;
+  }
+
+  .ps-like-pop {
+    animation: ps-like-pulse 260ms ease-out;
+  }
+
+  .ps-tab-fade {
+    animation: ps-panel-enter 180ms ease-out;
+  }
+
+  .ps-spin-smooth {
+    animation: ps-refresh-turn 450ms linear infinite;
+  }
+}
+
 /* Native sheet / drawer & HUD compositor-only entry transitions */
 .ps-sheet-scrim {
   opacity: 1;
@@ -497,6 +759,7 @@ dialog.ps-dialog:modal {
 }
 
 .ps-sheet-panel {
+  background-color: var(--bg-sheet);
   transform: translate3d(0, 0, 0);
   opacity: 1;
   transition:
@@ -573,16 +836,11 @@ dialog.ps-dialog:modal {
   .ps-hud-top,
   .ps-hud-bottom,
   .ps-dock-capsule {
-    transition-duration: 100ms;
+    transition-duration: 0ms;
   }
 }
 
 /* True multi-column horizontal pagination for UnifiedReaderView */
-.ps-reader-paginated-viewport {
-  overflow: hidden;
-  touch-action: pan-y;
-}
-
 .ps-reader-paginated-track {
   height: 100%;
   box-sizing: border-box;

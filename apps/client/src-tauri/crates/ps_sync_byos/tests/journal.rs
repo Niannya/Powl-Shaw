@@ -12,6 +12,7 @@ fn op(key: &str, note: &str) -> Operation {
         base_revision: 0,
         op: "put".into(),
         row: json!({"id":"m","note":note,"book_id":"book"}),
+        writer: String::new(),
         parents: vec![],
     }
 }
@@ -85,5 +86,353 @@ fn demo_never_resurrects() -> Result<()> {
             .get::<_, usize>(0))?,
         1
     );
+    Ok(())
+}
+
+#[test]
+fn deleted_at_dominates_late_put_in_both_orders() -> Result<()> {
+    let mut deletion = op("tombstone", "");
+    deletion.row["deleted_at"] = json!(42);
+    let mut stale = op("stale", "late");
+    stale.generation = 100;
+    for pair in [[stale.clone(), deletion.clone()], [deletion, stale]] {
+        let db = Connection::open_in_memory()?;
+        let j = Journal::open(&db)?;
+        let seg = Segment::new("a", 1, 1, None, &pair)?;
+        assert!(j.replay(&seg.path, &seg.bytes)?.is_empty());
+        let ops = j.versions()?;
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].row["deleted_at"], 42);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_edits_from_one_device_advance_without_conflict() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    let journal = Journal::open(&db)?;
+    let first = journal
+        .stamp(op("snapshot-one", "first"), "device-a")?
+        .expect("first edit");
+    let first_segment = Segment::new("device-a", 1, 1, None, std::slice::from_ref(&first))?;
+    assert!(
+        journal
+            .replay(&first_segment.path, &first_segment.bytes)?
+            .is_empty()
+    );
+
+    let second = journal
+        .stamp(op("snapshot-two", "second"), "device-a")?
+        .expect("second edit");
+    assert_eq!(second.generation, 2);
+    assert_eq!(second.parents, vec![sha256_operation(&first)]);
+    let second_segment = Segment::new(
+        "device-a",
+        1,
+        2,
+        Some(&first_segment.digest()),
+        std::slice::from_ref(&second),
+    )?;
+    assert!(
+        journal
+            .replay(&second_segment.path, &second_segment.bytes)?
+            .is_empty()
+    );
+    assert!(
+        journal
+            .stamp(op("same-snapshot", "second"), "device-a")?
+            .is_none()
+    );
+    assert_eq!(journal.versions()?.len(), 1);
+    assert_eq!(journal.versions()?[0].row["note"], "second");
+    Ok(())
+}
+
+#[test]
+fn concurrent_writers_remain_a_real_conflict_after_local_chain() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    let journal = Journal::open(&db)?;
+    let first = journal
+        .stamp(op("base", "base"), "device-a")?
+        .expect("base edit");
+    let first_segment = Segment::new("device-a", 1, 1, None, std::slice::from_ref(&first))?;
+    journal.replay(&first_segment.path, &first_segment.bytes)?;
+
+    let mut a_edit = op("a-edit", "a");
+    a_edit.writer = "device-a".into();
+    a_edit.generation = 2;
+    a_edit.parents = vec![sha256_operation(&first)];
+    let a_segment = Segment::new(
+        "device-a",
+        1,
+        2,
+        Some(&first_segment.digest()),
+        std::slice::from_ref(&a_edit),
+    )?;
+    journal.replay(&a_segment.path, &a_segment.bytes)?;
+
+    let mut b_edit = op("b-edit", "b");
+    b_edit.writer = "device-b".into();
+    b_edit.generation = 2;
+    b_edit.parents = vec![sha256_operation(&first)];
+    let b_segment = Segment::new("device-b", 1, 1, None, std::slice::from_ref(&b_edit))?;
+    let conflicts = journal.replay(&b_segment.path, &b_segment.bytes)?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(journal.versions()?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn same_writer_cannot_resurrect_a_mark_tombstone() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    let journal = Journal::open(&db)?;
+    let mut first = op("first", "before");
+    first.writer = "device-a".into();
+    let mut deletion = op("deletion", "");
+    deletion.writer = "device-a".into();
+    deletion.generation = 2;
+    deletion.row["deleted_at"] = json!(42);
+    let mut late = op("late", "after");
+    late.writer = "device-a".into();
+    late.generation = 3;
+    let mut previous: Option<String> = None;
+    for (seq, operation) in [(1, first), (2, deletion), (3, late)] {
+        let segment = Segment::new("device-a", 1, seq, previous.as_deref(), &[operation])?;
+        journal.replay(&segment.path, &segment.bytes)?;
+        previous = Some(segment.digest());
+    }
+    let versions = journal.versions()?;
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].row["deleted_at"], 42);
+    Ok(())
+}
+
+fn sha256_operation(op: &Operation) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(serde_json::to_vec(op).unwrap()))
+}
+
+fn capture_note(device: &ps_db::Partition, note: &str) -> Result<Operation> {
+    device.db.execute(
+        "INSERT INTO marks(id,kind,note,updated_at) VALUES('m','note',?1,1)
+         ON CONFLICT(id) DO UPDATE SET note=excluded.note,revision=revision+1,updated_at=updated_at+1",
+        [note],
+    )?;
+    let journal = Journal::open(&device.db)?;
+    journal.capture_local()?;
+    let mut versions = journal.versions()?;
+    assert_eq!(versions.len(), 1);
+    Ok(versions.remove(0))
+}
+
+fn apply_segment(journal: &Journal<'_>, segment: &Segment) -> Result<()> {
+    journal.replay(&segment.path, &segment.bytes)?;
+    journal.apply_cloud()
+}
+
+#[test]
+fn unequal_offline_branches_keep_both_tips_in_either_replay_order() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+    let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+    let base = capture_note(&a, "shared")?;
+    let seed = Segment::new("a", 1, 1, None, std::slice::from_ref(&base))?;
+    apply_segment(&Journal::open(&b.db)?, &seed)?;
+
+    // Capture each offline edit separately before either device sees the other branch.
+    let middle = capture_note(&a, "a2")?;
+    let tip = capture_note(&a, "a3")?;
+    let fork = capture_note(&b, "b2")?;
+    assert_eq!(
+        (
+            base.generation,
+            middle.generation,
+            tip.generation,
+            fork.generation
+        ),
+        (1, 2, 3, 2)
+    );
+    assert_eq!(middle.parents, [sha256_operation(&base)]);
+    assert_eq!(fork.parents, middle.parents);
+    assert_eq!(tip.parents, [sha256_operation(&middle)]);
+    assert_ne!(tip.writer, fork.writer);
+    let a_edits = Segment::new("a", 1, 2, Some(&seed.digest()), &[middle, tip.clone()])?;
+    let b_edit = Segment::new("b", 1, 1, None, std::slice::from_ref(&fork))?;
+
+    for (name, first, second) in [("ab", &a_edits, &b_edit), ("ba", &b_edit, &a_edits)] {
+        let receiver = ps_db::Partition::open(&root.path().join(name), "device")?;
+        let journal = Journal::open(&receiver.db)?;
+        apply_segment(&journal, &seed)?;
+        apply_segment(&journal, first)?;
+        assert!(journal.pending_conflicts()?.is_empty());
+        apply_segment(&journal, second)?;
+        let live = journal.versions()?;
+        assert_eq!(live.len(), 2);
+        for expected in [&tip, &fork] {
+            assert!(
+                live.iter()
+                    .any(|v| v.operation_id == expected.operation_id && v.row == expected.row)
+            );
+        }
+        let conflicts = journal.pending_conflicts()?;
+        assert_eq!(conflicts.len(), 1);
+        let mut notes = [
+            conflicts[0].local_text.as_str(),
+            conflicts[0].remote_text.as_str(),
+        ];
+        notes.sort_unstable();
+        assert_eq!(notes, ["a3", "b2"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn keep_local_publishes_the_edit_made_after_the_conflict_with_both_parents() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+    let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+    let left = capture_note(&a, "old local")?;
+    let right = capture_note(&b, "remote")?;
+    let local = Journal::open(&a.db)?;
+    let peer = Journal::open(&b.db)?;
+    let first = Segment::new("a", 1, 1, None, std::slice::from_ref(&left))?;
+    apply_segment(&peer, &first)?;
+    apply_segment(
+        &local,
+        &Segment::new("b", 1, 1, None, std::slice::from_ref(&right))?,
+    )?;
+    let conflicts = local.pending_conflicts()?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].id, right.operation_id);
+    assert_eq!(peer.pending_conflicts()?.len(), 1);
+
+    // No capture between the user's edit and the decision on the already-open conflict.
+    a.db.execute(
+        "UPDATE marks SET note='fresh',color='blue',revision=2,updated_at=2 WHERE id='m'",
+        [],
+    )?;
+    local.resolve_mark(&conflicts[0].id, false)?;
+    let mut parents = [sha256_operation(&left), sha256_operation(&right)];
+    parents.sort_unstable();
+    let outgoing = local.outgoing("peer")?;
+    let resolution = outgoing
+        .iter()
+        .find(|v| v.parents == parents)
+        .expect("queued resolution");
+    assert_eq!(resolution.generation, 2);
+    assert_eq!(resolution.row["note"], "fresh");
+    assert_eq!(resolution.row["color"], "blue");
+    let decision = Segment::new(
+        "a",
+        1,
+        2,
+        Some(&first.digest()),
+        std::slice::from_ref(resolution),
+    )?;
+    apply_segment(&peer, &decision)?;
+    for (device, journal) in [(&a, &local), (&b, &peer)] {
+        assert!(device.db.query_row(
+            "SELECT note='fresh' AND color='blue' AND revision=2 FROM marks WHERE id='m'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?);
+        journal.capture_local()?;
+        assert!(journal.pending_conflicts()?.is_empty());
+        let live = journal.versions()?;
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].operation_id, resolution.operation_id);
+    }
+    Ok(())
+}
+
+#[test]
+fn sole_remote_successor_replaces_the_local_mark_without_echoing_the_old_row() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+    let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+    let original = capture_note(&a, "original")?;
+    let seed = Segment::new("a", 1, 1, None, std::slice::from_ref(&original))?;
+    apply_segment(&Journal::open(&b.db)?, &seed)?;
+    let successor = capture_note(&b, "updated")?;
+    assert_eq!(successor.parents, [sha256_operation(&original)]);
+    let update = Segment::new("b", 1, 1, None, std::slice::from_ref(&successor))?;
+    let local = Journal::open(&a.db)?;
+    apply_segment(&local, &update)?;
+    assert!(a.db.query_row(
+        "SELECT note='updated' AND revision=2 FROM marks WHERE id='m'",
+        [],
+        |r| r.get::<_, bool>(0),
+    )?);
+    local.capture_local()?;
+    assert!(local.pending_conflicts()?.is_empty());
+    let live = local.versions()?;
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].operation_id, successor.operation_id);
+    Ok(())
+}
+
+#[test]
+fn bookmark_and_progress_tombstones_survive_late_puts_and_recapture() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = ps_db::Partition::open(&root.path().join("source"), "device")?;
+    source.db.execute_batch(
+        "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at)
+         VALUES('b','local','book','Book','TXT',1);
+         INSERT INTO bookmarks VALUES('m','b',0,'ch','Chapter','excerpt',1);
+         INSERT INTO reading_progress(book_id,current_locator,updated_at) VALUES('b','{}',1);
+         INSERT INTO chapter_completions VALUES('b',1,'ch',1);",
+    )?;
+    let journal = Journal::open(&source.db)?;
+    journal.capture_local()?;
+    let initial = journal.versions()?;
+    let puts = Segment::new("original", 1, 1, None, &initial)?;
+    source
+        .db
+        .execute("DELETE FROM bookmarks WHERE id='m'", [])?;
+    source.clear_progress("b")?;
+    journal.capture_local()?;
+    let current = journal.versions()?;
+    for table in ["bookmarks", "reading_progress", "chapter_completions"] {
+        let old = initial.iter().find(|v| v.table == table).unwrap();
+        let deleted = current.iter().find(|v| v.table == table).unwrap();
+        assert_eq!(deleted.op, "delete");
+        assert_eq!(deleted.parents, [sha256_operation(old)]);
+    }
+    // A separate stream can deliver the original puts for the first time after deletion.
+    let deletes = Segment::new("deletions", 1, 1, None, &current)?;
+    for (name, first, second) in [("existing", &puts, &deletes), ("late", &deletes, &puts)] {
+        let device = ps_db::Partition::open(&root.path().join(name), "device")?;
+        let receiver = Journal::open(&device.db)?;
+        apply_segment(&receiver, first)?;
+        if name == "existing" {
+            assert_eq!(device.progress("b")?.completed_chapter_keys, ["ch"]);
+            assert_eq!(
+                device
+                    .db
+                    .query_row("SELECT count(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))?,
+                1
+            );
+        }
+        apply_segment(&receiver, second)?;
+        apply_segment(&receiver, &puts)?;
+        assert!(receiver.pending_conflicts()?.is_empty());
+        assert!(device.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_books WHERE id='b')
+                AND NOT EXISTS(SELECT 1 FROM bookmarks)
+                AND NOT EXISTS(SELECT 1 FROM reading_progress)
+                AND NOT EXISTS(SELECT 1 FROM chapter_completions)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?);
+        receiver.capture_local()?;
+        let live = receiver.versions()?;
+        assert_eq!(live.len(), current.len());
+        for tombstone in current.iter().filter(|v| v.op == "delete") {
+            assert!(
+                live.iter()
+                    .any(|v| v.operation_id == tombstone.operation_id)
+            );
+        }
+    }
     Ok(())
 }

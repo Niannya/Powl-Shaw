@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { cacheTag, extractQuoteParagraphs, isGraphemeRange, z } from "@powlshaw/contracts";
 import { enforceNamedAction } from "../auth/rate-limit";
+import { schedulePendingTagDrain } from "../cache/drain";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import type { LibsqlClient } from "../db";
 import { readingInteractionSql } from "../reading/permissions";
@@ -33,6 +34,7 @@ const quoteSchema = z
 const noteSchema = z
   .object({
     operationId: key,
+    kind: z.enum(["note", "thread"]).default("note"),
     authorSlug: key.nullish(),
     title: z.string().trim().max(160).nullish(),
     bodyMarkdown: z.string(),
@@ -123,8 +125,8 @@ async function resolveSource(
   };
 }
 
-export function postSalonNote(request: Request) {
-  return deviceRequest(request, "write", async (tx, userId, input) => {
+export async function postSalonNote(request: Request) {
+  const response = await deviceRequest(request, "write", async (tx, userId, input) => {
     const parsed = noteSchema.safeParse(input);
     if (!parsed.success) return failure(400, "invalid_input");
     const note = parsed.data;
@@ -179,15 +181,17 @@ export function postSalonNote(request: Request) {
     }
     const postId = randomUUID();
     const stamp = now.toISOString();
+    const channel = note.kind === "thread" ? "threads" : "notes";
     await tx.execute({
       sql: `INSERT INTO salon_posts(id,user_id,author_id,display_name,channel,referenced_work_ids_json,
  title,body_markdown,body_html,source_work_id,source_ref_json,visibility,last_activity_at,created_at)
- VALUES(?,?,?,?,'notes',?,?,?,?,?,?,?,?,?)`,
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       args: [
         postId,
         userId,
         authorId,
         displayName,
+        channel,
         references,
         note.title || null,
         note.bodyMarkdown,
@@ -205,7 +209,14 @@ export function postSalonNote(request: Request) {
       sql: "INSERT INTO mobile_mutation_receipts(user_id,operation_id,digest,response_json,created_at) VALUES (?,?,?,?,?)",
       args: [userId, note.operationId, digest, JSON.stringify(result), stamp],
     });
-    await mergePendingTagsInTransaction(tx, [cacheTag.salon(), cacheTag.salon("notes")], now);
+    await mergePendingTagsInTransaction(
+      tx,
+      [cacheTag.salon(), cacheTag.salon(channel), ...(publicPost ? [cacheTag.feed()] : [])],
+      now,
+    );
     return mobileJson(result);
   });
+  // Both mobile routes reach this point after the post and its tags have committed.
+  if (response.ok) schedulePendingTagDrain();
+  return response;
 }

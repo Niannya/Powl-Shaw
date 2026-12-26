@@ -66,7 +66,7 @@ export async function SalonFoliosPreviewBlock({
                     ? "flex min-w-0 flex-col justify-center gap-3.5 py-6 " +
                       (preview.entries.length === 1
                         ? "lg:col-span-2"
-                        : "lg:row-span-3 lg:border-r lg:border-[var(--border-hair)] lg:pr-8")
+                        : "lg:row-span-3 lg:justify-start lg:border-r lg:border-[var(--border-hair)] lg:pr-8")
                     : "flex min-w-0 flex-col gap-1.5 border-t border-[var(--border-hair)] py-3.5 lg:[&:nth-child(2)]:border-0"
                 }
               >

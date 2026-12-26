@@ -170,7 +170,7 @@ async function resolveEvent(
   slug: string,
 ): Promise<{ kind: OgResolutionKind; title: string | null; subtitle: string | null }> {
   const result = await client.execute({
-    sql: "SELECT title FROM events WHERE slug = ? LIMIT 1",
+    sql: "SELECT title FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
     args: [slug],
   });
   const row = result.rows[0];

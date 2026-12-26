@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
 
-import { cacheTag } from "@powlshaw/contracts";
-
 import { applySessionCookies, authenticateRequest } from "../../../../../server/auth/session-store";
 import { getDatabase } from "../../../../../server/db";
 import { privateJsonHeaders } from "../../../../../server/http/private-response";
@@ -65,9 +63,8 @@ export async function POST(
     );
   }
 
-  // The reading page's own mark widget and the guest FOLIOS read-status counts
-  // both changed at commit time; a failed mark above never reaches this line.
-  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios")]);
+  // The transaction knows whether public profile data or search facets also changed.
+  await revalidateWorkTags(outcome.cacheTags);
 
   return respond(
     {

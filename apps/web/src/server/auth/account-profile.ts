@@ -229,7 +229,7 @@ export async function updateOwnerAccountProfile(
   const parsed = parseAccountProfileInput(input);
   const invalid = { ok: false, code: "invalid_input", status: 400 } as const;
   if (!parsed) return invalid;
-  const result = await withWriteTransaction(client, async (tx) => {
+  return withWriteTransaction(client, async (tx, afterCommit) => {
     const row = (
       await tx.execute({
         sql: `SELECT ${OWNER_COLUMNS},status,is_active FROM users WHERE id=?`,
@@ -289,10 +289,9 @@ export async function updateOwnerAccountProfile(
       cacheTag.user(userId),
       cacheTag.salon("folios"),
     ]);
+    afterCommit(() => invalidatePublicProfiles(userId));
     return { ok: true, profile: dto, version: versionOf(updated) } as const;
   });
-  if (result.ok) await invalidatePublicProfiles(userId);
-  return result;
 }
 
 function detectAvatarFormat(bytes: Uint8Array): "jpeg" | "png" | "webp" | "gif" | null {

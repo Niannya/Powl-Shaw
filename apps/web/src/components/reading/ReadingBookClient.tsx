@@ -481,7 +481,7 @@ export function ReadingBookClient({
                                 dateLabel: item.createdDateLabel,
                               })
                             }
-                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+                            className="ps-tap-44 inline-flex min-h-[36px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
                           >
                             <Icon name="image" size={12} />
                             <span>{p5.shareCardActionShort}</span>

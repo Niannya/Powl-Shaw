@@ -3,8 +3,8 @@
  * Grounded exclusively in live https://powlshaw.com tokens (`@web-styles/tokens.css`).
  *
  * Hard Invariants:
- * - Zero `768px` or `md:` breakpoints (locked to 640 / 1024 / 1280 from tokens.css)
- * - Zero `font-weight: 800`, zero `!important`, zero image paper-grain textures
+ * - Breakpoints stay locked to 640 / 1024 / 1280 from tokens.css
+ * - Display weights stay below the heavy display tier, with no forced declarations or grain textures
  * - `color-mix()` strictly `in oklab`
  * - Dark mode 4-edge subtle rim (`rgba(235, 230, 222, 0.11)`) + OLED pure black (`gallery` night)
  * - Toggleable paper mist (`[data-mist="off"]` degrades cleanly to 100% solid pure paper)
@@ -32,10 +32,14 @@
   --ps-desktop-titlebar-h: 38px;
   --ps-touch-target: 44px;
 
+  /* The rail follows the chosen paper so dark OLED surfaces read as one carved plane. */
+  --ps-surface-rail: #f3f1ec;
+  --ps-rail-divider: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+
   /* Warm tactile geometry radii (eliminates v0.3.0 harsh 0px boxes) */
   --ps-radius-book-spine: 2px;
   --ps-radius-book-edge: 6px;
-  --ps-radius-card: 14px;
+  --ps-radius-card: 12px;
   --ps-radius-drawer: 20px;
   --ps-radius-modal: 16px;
   --ps-radius-pill: 999px;
@@ -81,10 +85,10 @@
 :root[data-theme="dark"],
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   /* Orbis-inspired 4-edge subtle luminance rim in dark mode */
-  --ps-border-card: rgba(235, 230, 222, 0.11);
+  --ps-border-card: rgba(235, 230, 222, 0.09);
   --ps-border-card-strong: rgba(235, 230, 222, 0.18);
   --ps-border-book: rgba(235, 230, 222, 0.12);
-  --ps-shadow-card: inset 0 0 0 1px rgba(235, 230, 222, 0.04), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+  --ps-shadow-card: inset 0 0 0 1px rgba(235, 230, 222, 0.09), 0 4px 14px -7px rgba(0, 0, 0, 0.34);
   --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 6px 16px -4px rgba(0, 0, 0, 0.48);
   --ps-shadow-float: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 14px 36px -6px rgba(0, 0, 0, 0.58);
 
@@ -106,15 +110,87 @@
   --ps-mark-gray-fill: color-mix(in oklab, var(--ps-mark-gray) 20%, transparent);
 
   --ps-reader-scrim: rgba(0, 0, 0, 0.28);
+
+  --ps-surface-rail: #0f0f12;
+  --ps-rail-divider: rgba(235, 230, 222, 0.08);
+}
+
+/* Older WebViews do not inherit custom properties on ::backdrop. */
+:root,
+dialog.ps-dialog::backdrop {
+  --ps-dialog-backdrop-day: rgba(27, 26, 24, 0.46);
+  --ps-dialog-backdrop-dark: rgba(11, 11, 12, 0.76);
+  --ps-dialog-backdrop: var(--ps-dialog-backdrop-day);
+}
+
+:root:is([data-theme="dark"], :has(> head > meta[name="color-scheme"][content="dark"])),
+:root:is([data-theme="dark"], :has(> head > meta[name="color-scheme"][content="dark"]))
+  dialog.ps-dialog::backdrop {
+  --ps-dialog-backdrop: var(--ps-dialog-backdrop-dark);
+}
+
+/* Paper inkstone rails. The gallery night rail is OLED-adjacent and keeps
+   the warm hairline divider that prevents the sidebar from becoming a cool slab. */
+:root[data-theme="dark"][data-paper="washi"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="washi"] {
+  --ps-surface-rail: #13110f;
+}
+
+:root[data-theme="dark"][data-paper="porcelain"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="porcelain"] {
+  --ps-surface-rail: #121315;
+}
+
+:root[data-theme="dark"][data-paper="dawn"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="dawn"] {
+  --ps-surface-rail: #0e1318;
+}
+
+:root[data-theme="dark"][data-paper="gallery"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="gallery"] {
+  --ps-surface-rail: #0f0f12;
+  --ps-rail-divider: rgba(235, 230, 222, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ps-surface-rail: #0f0f12;
+    --ps-rail-divider: rgba(235, 230, 222, 0.08);
+  }
+
+  :root:not([data-theme="light"]),
+  :root:not([data-theme="light"]) dialog.ps-dialog::backdrop {
+    --ps-dialog-backdrop: var(--ps-dialog-backdrop-dark);
+  }
+
+  :root:not([data-theme="light"])[data-paper="washi"],
+  :root:not([data-theme="light"])[data-paper="porcelain"],
+  :root:not([data-theme="light"])[data-paper="dawn"],
+  :root:not([data-theme="light"])[data-paper="gallery"] {
+    --ps-rail-divider: rgba(235, 230, 222, 0.08);
+  }
+
+  :root:not([data-theme="light"])[data-paper="washi"] {
+    --ps-surface-rail: #13110f;
+  }
+  :root:not([data-theme="light"])[data-paper="porcelain"] {
+    --ps-surface-rail: #121315;
+  }
+  :root:not([data-theme="light"])[data-paper="dawn"] {
+    --ps-surface-rail: #0e1318;
+  }
+  :root:not([data-theme="light"])[data-paper="gallery"] {
+    --ps-surface-rail: #0f0f12;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
-    --ps-border-card: rgba(235, 230, 222, 0.11);
+    --ps-border-card: rgba(235, 230, 222, 0.09);
     --ps-border-card-strong: rgba(235, 230, 222, 0.18);
     --ps-border-book: rgba(235, 230, 222, 0.12);
     --ps-shadow-card:
-      inset 0 0 0 1px rgba(235, 230, 222, 0.04), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+      inset 0 0 0 1px rgba(235, 230, 222, 0.09), 0 4px 14px -7px rgba(0, 0, 0, 0.34);
     --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 6px 16px -4px rgba(0, 0, 0, 0.48);
     --ps-shadow-float:
       inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 14px 36px -6px rgba(0, 0, 0, 0.58);

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { powlshawFontCssPlugin } from "./build/fontCss";
 
 const clientRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(clientRoot, "..", "..");
@@ -56,7 +57,12 @@ export default defineConfig({
   base: "./",
   clearScreen: false,
   envPrefix: ["VITE_", "TAURI_ENV_"],
-  plugins: [react(), tailwindcss(), powlshawBundledFontsPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    powlshawBundledFontsPlugin(),
+    powlshawFontCssPlugin(resolve(repoRoot, "apps", "web", "src", "styles", "generated-fonts.css")),
+  ],
   resolve: {
     alias: {
       "@": resolve(clientRoot, "src"),
@@ -94,5 +100,20 @@ export default defineConfig({
     emptyOutDir: true,
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari15",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalizedId = id.replace(/\\/g, "/");
+          if (normalizedId.includes("node_modules/react")) {
+            return "react-vendor";
+          }
+          if (normalizedId.includes("node_modules/lucide-react")) return "lucide-vendor";
+          if (normalizedId.includes("packages/contracts/src")) {
+            return "contracts-vendor";
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

@@ -48,10 +48,11 @@ export type UpsertReadingEssayResult =
       readonly code:
         | "book_unavailable"
         | "author_invalid"
+        | "revision_conflict"
         | "quote_limit_exceeded"
         | "invalid_chapter"
         | "rate_limited";
-      readonly status: 400 | 403 | 404 | 429;
+      readonly status: 400 | 403 | 404 | 409 | 429;
       readonly retryAfterSeconds?: number;
     };
 
@@ -320,6 +321,8 @@ export async function upsertReadingEssay(
   actorId: string,
   input: UpsertReadingEssayInput,
   now: Date = new Date(),
+  // Web upserts omit the target. Mobile passes null for create, or the exact verified row.
+  target?: { essayId: string; revision: string } | null,
 ): Promise<UpsertReadingEssayResult> {
   const limited = await enforceActionRateLimit(client, {
     scopeKey: `reading_essay:${actorId}`,
@@ -375,11 +378,16 @@ export async function upsertReadingEssay(
       return { ok: false, code: "book_unavailable", status: 404 } as const;
     }
     const existing = await tx.execute({
-      sql: "SELECT id FROM reading_essays WHERE book_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
-      args: [book.id, authorId],
+      sql: `SELECT id, visibility, updated_at FROM reading_essays
+            WHERE book_id = ? AND author_id = ? AND (? IS NULL OR id = ?)
+            ORDER BY updated_at DESC, id DESC LIMIT 1`,
+      args: [book.id, authorId, target?.essayId ?? null, target?.essayId ?? null],
     });
     const existingId = existing.rows[0]?.["id"];
     const created = typeof existingId !== "string";
+    if ((target && target.essayId !== existingId) || (target === null && !created)) {
+      return { ok: false, code: "revision_conflict", status: 409 } as const;
+    }
     const essayRef = created ? randomUUID() : existingId;
     if (created) {
       await tx.execute({
@@ -402,11 +410,13 @@ export async function upsertReadingEssay(
         ],
       });
     } else {
-      await tx.execute({
+      const updated = await tx.execute({
         sql: `UPDATE reading_essays
                  SET title = ?, content_html = ?, content_doc_json = ?, has_spoiler_warning = ?,
                      max_spoiler_chapter_index = ?, visibility = ?, updated_at = ?
-               WHERE book_id = ? AND author_id = ?`,
+              WHERE id = ? AND book_id = ? AND author_id = ? AND updated_at = ?
+                AND EXISTS (SELECT 1 FROM authors a
+                             WHERE a.id = reading_essays.author_id AND a.claimed_by_user_id = ?)`,
         args: [
           input.title,
           contentHtml,
@@ -415,14 +425,27 @@ export async function upsertReadingEssay(
           chapter,
           input.visibility,
           nowIso,
+          essayRef,
           book.id,
           authorId,
+          target?.revision ?? String(existing.rows[0]?.["updated_at"]),
+          actorId,
         ],
       });
+      if (updated.rowsAffected !== 1 && target) {
+        return { ok: false, code: "revision_conflict", status: 409 } as const;
+      }
+      if (updated.rowsAffected !== 1) throw new Error("Expected exactly one essay update");
     }
     // 01 §5.5 — converge the essay document in the same transaction as its row.
     await rebuildEssaySearchDocument(tx, essayRef, nowIso);
-    await mergePendingTagsInTransaction(tx, [cacheTag.reading(book.slug)]);
+    const publicChanged =
+      input.visibility === "public" || existing.rows[0]?.["visibility"] === "public";
+    await mergePendingTagsInTransaction(
+      tx,
+      [cacheTag.reading(book.slug), ...(publicChanged ? [cacheTag.user(actorId)] : [])],
+      now,
+    );
     return { ok: true, essayRef, created } as const;
   });
 

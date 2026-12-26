@@ -120,15 +120,47 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith("powlshaw-static-") && key !== CACHE_NAME)
+            .map((key) => caches.delete(key)),
+        ),
       )
+      .catch(() => undefined)
       .then(() => self.clients.claim()),
   );
 });
 
+async function storeStatic(cache, request, response) {
+  if (!isSafeToStore(response)) return;
+  await cache.put(request, response.clone());
+  await trimCache(cache);
+}
+
+async function serveStatic(request, pathname) {
+  let cache;
+  let cached;
+  try {
+    cache = await caches.open(CACHE_NAME);
+    cached = await cache.match(request);
+  } catch {
+    return { response: await fetch(request) };
+  }
+
+  if (cached) {
+    const update = shouldRevalidate(pathname)
+      ? fetch(request).then((fresh) => storeStatic(cache, request, fresh))
+      : undefined;
+    return { response: cached, update };
+  }
+
+  const response = await fetch(request);
+  return { response, update: storeStatic(cache, request, response) };
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
+  if (request.method !== "GET" || request.headers.has("range")) return;
 
   let url;
   try {
@@ -143,42 +175,20 @@ self.addEventListener("fetch", (event) => {
   // falls back to the public static shell only when the network is unreachable.
   if (request.mode === "navigate" && url.pathname === "/offline") {
     event.respondWith(
-      fetch(request).catch(async () => {
-        const cache = await caches.open(CACHE_NAME);
-        return (await cache.match(OFFLINE_SHELL_PATH)) ?? Response.error();
-      }),
+      fetch(request)
+        .catch(async () => {
+          const cache = await caches.open(CACHE_NAME);
+          return (await cache.match(OFFLINE_SHELL_PATH)) ?? Response.error();
+        })
+        .catch(() => Response.error()),
     );
     return;
   }
 
   if (!isCacheableStaticPath(url.pathname)) return;
 
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(request);
-      if (cached) {
-        // Revalidate non-hashed manifest/icons/brand/plate assets silently in the background.
-        if (shouldRevalidate(url.pathname)) {
-          void fetch(request)
-            .then((fresh) => {
-              if (isSafeToStore(fresh)) {
-                return cache.put(request, fresh.clone()).then(() => trimCache(cache));
-              }
-              return undefined;
-            })
-            .catch(() => {});
-        }
-        return cached;
-      }
-
-      const networkResponse = await fetch(request);
-      if (isSafeToStore(networkResponse)) {
-        void cache
-          .put(request, networkResponse.clone())
-          .then(() => trimCache(cache))
-          .catch(() => {});
-      }
-      return networkResponse;
-    }),
-  );
+  // Register both promises during dispatch. Writes may outlive the response.
+  const result = serveStatic(request, url.pathname);
+  event.respondWith(result.then(({ response }) => response));
+  event.waitUntil(result.then(({ update }) => update).catch(() => undefined));
 });

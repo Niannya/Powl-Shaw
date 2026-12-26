@@ -94,7 +94,7 @@ export function PaperSchemePopover({
       if (btn && !supportsAnchor) {
         const rect = btn.getBoundingClientRect();
         const panelW = showReadingPaper
-          ? Math.min(336, window.innerWidth - 24)
+          ? Math.min(360, window.innerWidth - 24)
           : Math.min(228, window.innerWidth - 24);
         const idealRight = Math.round(window.innerWidth - rect.right);
         const maxRight = Math.max(12, window.innerWidth - panelW - 12);
@@ -129,11 +129,12 @@ export function PaperSchemePopover({
 
   const { prologue, chrome } = catalog;
   const triggerStyle = supportsAnchor ? ({ anchorName } as CSSProperties) : undefined;
-  const popoverStyle: CSSProperties = supportsAnchor
+  const popoverStyle: CSSProperties & { "--ps-paper-top"?: string } = supportsAnchor
     ? ({ positionAnchor: anchorName } as CSSProperties)
     : {
         position: "fixed",
-        top: `${panelPos.top}px`,
+        "--ps-paper-top": `${panelPos.top}px`,
+        top: "var(--ps-paper-top)",
         right: `${panelPos.right}px`,
         left: "auto",
         bottom: "auto",
@@ -219,18 +220,19 @@ export function PaperSchemePopover({
         id={popoverId}
         popover="auto"
         data-anchored={supportsAnchor ? "true" : "false"}
+        data-reading={showReadingPaper}
         style={popoverStyle}
         aria-label={
           showReadingPaper ? readingPaperCopy.readerPopoverAria : prologue.paperSelectorTitle
         }
         className={`ps-paper-popover max-w-[calc(100vw-24px)] ${
           showReadingPaper
-            ? "max-h-[min(82dvh,640px)] w-[min(336px,calc(100vw-24px))] overflow-y-auto border-t-2 border-t-[var(--accent-vermilion)]"
+            ? "w-[min(360px,calc(100vw-24px))] border-t-2 border-t-[var(--accent-vermilion)]"
             : "w-[min(228px,calc(100vw-24px))]"
         }`}
       >
         {showReadingPaper ? (
-          <div className="space-y-3">
+          <div className="space-y-2 leading-[1.5]">
             {/* Live Sample Preview Card */}
             <div
               className="ps-swatch-color border border-[var(--border-hair)] px-3 py-2"
@@ -288,7 +290,7 @@ export function PaperSchemePopover({
             </div>
 
             {/* 5 Light / 5 Dark Reading Papers */}
-            <div className="border-t border-[var(--border-hair)] pt-2.5">
+            <div className="border-t border-[var(--border-hair)] pt-2">
               <div className="mb-1.5 flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
                 <span className="shrink-0 tracking-[0.04em] text-[var(--ink-muted)]">
                   {readingPaperCopy.readingSectionTitle}
@@ -360,7 +362,7 @@ export function PaperSchemePopover({
             </div>
 
             {/* Font Size & Leading Controls */}
-            <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-hair)] pt-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+            <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-hair)] pt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:grid-cols-[repeat(auto-fit,minmax(148px,1fr))]">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[var(--ink-muted)]">
                   <span>{readingPaperCopy.fontSectionTitle}</span>
@@ -406,7 +408,7 @@ export function PaperSchemePopover({
                         type="button"
                         aria-pressed={active}
                         onClick={() => applyReadingLeadingToDom(opt.key, true)}
-                        className={`min-h-[34px] cursor-pointer border px-0.5 [@media(pointer:coarse)]:min-h-[44px] ${
+                        className={`min-h-[34px] cursor-pointer border px-0.5 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${
                           active
                             ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
                             : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -420,13 +422,8 @@ export function PaperSchemePopover({
               </div>
             </div>
 
-            {/* Reading Font Switcher (6 OFL + 2 System + Device-Local Custom Fonts) */}
-            <div className="border-t border-[var(--border-hair)] pt-2.5">
-              <ReadingFontPicker />
-            </div>
-
             {/* Independent Global Page Ground Section (clearly labeled in both light & dark modes) */}
-            <div className="border-t border-[var(--border-hair)] pt-2.5">
+            <div className="border-t border-[var(--border-hair)] pt-2">
               <div className="mb-1.5 flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
                 <span className="tracking-[0.04em] text-[var(--ink-muted)]">
                   {readingPaperCopy.pageSectionTitle}
@@ -477,6 +474,11 @@ export function PaperSchemePopover({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Keep the expandable font library below the common appearance controls. */}
+            <div className="border-t border-[var(--border-hair)] pt-2">
+              <ReadingFontPicker />
             </div>
           </div>
         ) : (

@@ -170,9 +170,9 @@ export const SITE_COPY = {
   },
   pages: {
     home: {
-      mainEventEyebrow: "Fly Me to Moon",
-      specialEventEyebrow: "Fly Me to Moon",
-      offseasonEyebrow: "Fly Me to Moon",
+      mainEventEyebrow: "Fly Me To The Moon",
+      specialEventEyebrow: "Fly Me To The Moon",
+      offseasonEyebrow: "Fly Me To The Moon",
       offseasonTitle: "破晓·PawlkMon Going",
       offseasonLead: "历届正赛、活动作品与评议均收录于此。",
       keywordsLabel: "关键词",
@@ -2651,6 +2651,7 @@ export const BULLETINS_PAGE_COPY = {
   collapseDetailAction: "收起全文",
   copyLinkAction: "复制链接",
   copyLinkDone: "已复制",
+  copyLinkFallback: "未能自动复制，请手动复制下方链接。",
   emptyAll: "暂无公告",
   emptyNotices: "暂无站务公告",
   emptyChangelog: "暂无更新日志",

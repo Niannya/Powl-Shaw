@@ -135,11 +135,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Run V2.3 contrast, font, and vector asset gates
+      - name: Run V2.3 contrast, font, vector asset and TypeScript checks
         run: |
           node apps/web/scripts/verify-tokens-contrast.mjs
           node apps/mobile/scripts/verify-mobile-fonts.mjs
           node apps/mobile/scripts/verify-mobile-assets.mjs
+          pnpm --filter @powlshaw/mobile typecheck
 
   build-android:
     env:
@@ -407,6 +408,7 @@ jobs:
           name: ios-artifacts
           path: release-assets
       - name: Merge existing release assets and refresh SHA-256 checksums
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -416,21 +418,35 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p existing-assets
+          if existing_assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[].name' 2>&1)"; then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$existing_assets" == *"(HTTP 404)"* ]]; then
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+            existing_assets=""
+          else
+            echo "$existing_assets" >&2
+            exit 1
+          fi
+
           # Only reuse the unrequested platform for checksums. Never upload it again.
-          case "${PLATFORM}" in
-            android) gh release download "${TAG}" --dir existing-assets --pattern "PowlShaw-v${VERSION}-ios-unsigned.ipa" ;;
-            ios) gh release download "${TAG}" --dir existing-assets --pattern "PowlShaw-v${VERSION}-android-release.apk" --pattern "PowlShaw-v${VERSION}-android-release.aab" ;;
-            all) ;;
-            *) exit 1 ;;
-          esac
+          has_apk=false
+          has_ipa=false
           for asset in android-release.apk android-release.aab ios-unsigned.ipa; do
+            file="PowlShaw-v${VERSION}-${asset}"
             dir=release-assets
             case "${PLATFORM}:${asset}" in
-              android:ios-*|ios:android-*) dir=existing-assets ;;
+              android:ios-*|ios:android-*)
+                grep -Fxq -- "$file" <<< "$existing_assets" || continue
+                dir=existing-assets
+                gh release download "${TAG}" --dir "$dir" --pattern "$file" >&2
+                ;;
             esac
-            file="PowlShaw-v${VERSION}-${asset}"
             test -s "${dir}/${file}" || { echo "::error::Missing ${file}" >&2; exit 1; }
             (cd "${dir}" && sha256sum "${file}")
+            case "$asset" in
+              *.apk) has_apk=true ;;
+              *.ipa) has_ipa=true ;;
+            esac
           done > release-assets/SHA256SUMS.txt
           if compgen -G 'release-assets/*debug*' >/dev/null; then exit 1; fi
 
@@ -439,8 +455,6 @@ jobs:
 
           - **线上站点**：\`${SERVER_URL}\`
           - **应用包名**：\`com.powlshaw.app\`
-          - **Android 签名状态**：正式签名，可覆盖升级
-          - **iOS 构建状态**：未签名 IPA，需自行签名侧载
 
           ### 核心更新亮点（v${VERSION}）
           $(node -e 'const r = require("./apps/web/src/config/mobile-releases/" + process.env.VERSION + ".json"); for (const line of r.highlights) console.log("- " + line)')
@@ -448,15 +462,27 @@ jobs:
           [完整更新日志](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md)
 
           ### 下载与安装说明
+          EOF
 
+          if [[ "$has_apk" == true ]]; then
+            cat <<EOF >> release-notes.md
           #### Android（安卓）
+          - **Android 签名状态**：正式签名，可覆盖升级
           1. 下载 \`PowlShaw-v${VERSION}-android-release.apk\` 直接安装或覆盖升级（保留原有登录态与离线书架）。
           2. 首次安装如提示未知来源，请允许浏览器/文件管理器安装。
+          EOF
+          fi
 
+          if [[ "$has_ipa" == true ]]; then
+            cat <<EOF >> release-notes.md
           #### iOS（苹果）
+          - **iOS 构建状态**：未签名 IPA，需自行签名侧载
           - **侧载安装**：下载 \`PowlShaw-v${VERSION}-ios-unsigned.ipa\`，使用 **AltStore / SideStore / Sideloadly / TrollStore / LiveContainer** 签名安装。
           - **免侧载主屏安装（推荐普通 iOS 用户）**：使用 Safari 打开 \`${SERVER_URL}\`，点击底部分享图标 → **「添加到主屏幕」**，即可从主屏访问网页版。
+          EOF
+          fi
 
+          cat <<EOF >> release-notes.md
           ### 文件校验（SHA-256）
           \`\`\`
           $(cat release-assets/SHA256SUMS.txt)
@@ -465,15 +491,15 @@ jobs:
       - name: Publish or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          PLATFORM: ${{ needs.prepare.outputs.platform }}
+          RELEASE_EXISTS: ${{ steps.merge.outputs.release_exists }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          set -euo pipefail
+          if [[ "$RELEASE_EXISTS" == true ]]; then
             gh release edit "${TAG}" --title "破晓 PowlShaw App v${VERSION}" --notes-file release-notes.md
             gh release upload "${TAG}" release-assets/* --clobber
           else
-            test "${PLATFORM}" = all || exit 1
             gh release create "${TAG}" --target "$GITHUB_SHA" release-assets/* \
               --title "破晓 PowlShaw App v${VERSION}" \
               --notes-file release-notes.md

@@ -504,3 +504,30 @@ describeRealOfficeFixtures("real legacy DOC text reviews", () => {
     expect(result.reviewEntries?.map((entry) => entry.text).join("\n")).not.toContain("总分：");
   }, 30_000);
 });
+
+it("rejects malformed UTF-8 bytes in word/document.xml before residue cleanup", async () => {
+  const documentXml = new Uint8Array([
+    ...strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+        "<w:body><w:p><w:r><w:t>before",
+    ),
+    0xff,
+    0xfe,
+    0x80,
+    ...strToU8("after</w:t></w:r></w:p></w:body></w:document>"),
+  ]);
+  const docx = zipSync({
+    "[Content_Types].xml": strToU8(CONTENT_TYPES),
+    "_rels/.rels": strToU8(ROOT_RELS),
+    "word/document.xml": documentXml,
+  });
+
+  await expect(
+    convertDocx(docx, { sourceId: "malformed.docx", fallbackTitle: "Malformed" }),
+  ).rejects.toMatchObject({
+    name: "ConversionError",
+    reason: "unsupported_type",
+    message: expect.stringMatching(/word\/document\.xml.*UTF-8/),
+  });
+});

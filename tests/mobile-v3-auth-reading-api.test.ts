@@ -1,8 +1,9 @@
 import sharp from "../apps/web/node_modules/sharp";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MOBILE_V3_ENDPOINTS } from "@powlshaw/contracts";
+import { MOBILE_V3_ENDPOINTS, readingOverviewOutput } from "@powlshaw/contracts";
 import { createP2Database, seedUser, seedInviteCode, seedReadingBook } from "./helpers/p2-db";
 import { issuePasswordResetCode } from "../apps/web/src/server/auth/identity";
+import { searchReadingBook } from "../apps/web/src/server/reading/search";
 import {
   setReadingDeleted,
   takeDownReadingBook,
@@ -209,6 +210,17 @@ it("issues device-only grants, deduplicates without persisting secrets, updates 
   };
   const updated = await api("PATCH profile/update", patch);
   expect(updated).toMatchObject({ nickname: "晓", bio: "简介", revision: p.revision + 1 });
+  for (const route of ["GET profile/get", "GET session/me"] as const) {
+    expect(await api(route)).toMatchObject({
+      username: register.username,
+      role: "member",
+      nickname: "晓",
+      bio: "简介",
+      primaryPenName: "作者",
+      authorSlug: register.initialAuthorSlug,
+      avatarUrl: null,
+    });
+  }
   expect(await api("PATCH profile/update", patch)).toEqual(updated);
   expect((await api("PATCH profile/update", { ...patch, nickname: "风" }, token, 409)).code).toBe(
     "operation_conflict",
@@ -251,6 +263,7 @@ it("rotates all sessions on change and reset", async () => {
   await api("GET session/me", {}, next.token);
 });
 const enroll = () => api("POST reading/enroll", { ...book, operationId: "join" });
+const progressQuery = { ...book, includeProgress: "1" };
 const bubble = {
   operationId: "note",
   targetType: "book_chapter",
@@ -265,6 +278,168 @@ const bubble = {
   noteText: "整章批注",
   visibility: "co_reading_shared",
 };
+it("keeps chapter images private even as covers and rechecks access after storage reads", async () => {
+  const bytes = await sharp({
+    create: { width: 120, height: 180, channels: 3, background: "#345678" },
+  })
+    .png()
+    .toBuffer();
+  const getObject = vi.fn(async () => bytes);
+  setStorageProvider({ getObject } as unknown as StorageProvider);
+  const cover = { ...book, mediaRef: "pic.png", kind: "cover" };
+  const expected = {
+    coverMediaRef: null,
+    coverUrl: null,
+    editionNo: "NO. 01",
+    enrolledCount: 0,
+    bubbleCount: 0,
+    essayCount: 0,
+  };
+  expect((await api("GET reading/lobby", {}, "")).items[0]).toMatchObject(expected);
+  expect(await api("GET reading/overview", book, "")).toMatchObject(expected);
+  await api("GET reading/media", { ...book, mediaRef: "pic.png" }, "", 401);
+  await api("GET reading/media", cover, "", 401);
+  await api("GET reading/media", cover, token, 403);
+  expect(getObject).not.toHaveBeenCalled();
+  await enroll();
+  const image = await invoke("GET reading/media", cover);
+  expect(image.status).toBe(200);
+  expect(image.headers.get("cache-control")).toBe("private, no-store");
+  expect(Buffer.from(await image.arrayBuffer())).toEqual(bytes);
+  await db.execute(`INSERT INTO media_assets(id,owner_type,owner_id,file_name,storage_key,mime_type,chapter_index,status,byte_size,sha256,created_at,updated_at)
+    VALUES('vector','reading_book','bk','unsafe.svg','vector','image/svg+xml',1,'active',2,'hash','earlier','earlier')`);
+  await api("GET reading/media", { ...cover, mediaRef: "unsafe.svg" }, token, 404);
+  expect(await api("POST reading/book", { kind: "manifest", ...book })).toMatchObject({
+    coverMediaRef: null,
+  });
+  const thumb = { ...cover, kind: "thumbnail", width: "240" };
+  await api("GET reading/media", thumb, "", 401);
+  expect(
+    await sharp(
+      Buffer.from(await (await invoke("GET reading/media", thumb)).arrayBuffer()),
+    ).metadata(),
+  ).toMatchObject({ width: 240, height: 360, format: "png" });
+  await db.execute("UPDATE reading_books SET deleted_at='now'");
+  await api("GET reading/media", cover, "", 401);
+  expect((await invoke("GET reading/media", cover)).status).toBe(200);
+  expect((await invoke("GET reading/media", { ...book, mediaRef: "pic.png" })).status).toBe(200);
+  await db.execute("UPDATE reading_books SET deleted_at=NULL");
+  getObject.mockImplementationOnce(async () => {
+    await db.execute("UPDATE reading_books SET status='taken_down'");
+    return bytes;
+  });
+  await api("GET reading/media", cover, token, 404);
+  await api("GET reading/media", thumb, token, 404);
+});
+
+it.each(["deleted_at", "taken_down_at"])(
+  "rechecks text hits after a mid-scan %s change",
+  async (field) => {
+    await enroll();
+    const user = String(
+      (await db.execute("SELECT user_id FROM reading_enrollments")).rows[0]?.["user_id"],
+    );
+    await db.execute("UPDATE reading_books SET total_chapters=17");
+    await db.execute(`WITH RECURSIVE chapters(i) AS (
+    SELECT 2 UNION ALL SELECT i+1 FROM chapters WHERE i<17
+  ) INSERT INTO reading_chapters(id,book_id,chapter_index,title,sanitized_html)
+    SELECT 'ch'||i,'bk',i,'More','<p>More</p>' FROM chapters`);
+    let batches = 0;
+    const result = await searchReadingBook(
+      {
+        async execute(stmt) {
+          const sql = typeof stmt === "string" ? stmt : stmt.sql;
+          if (sql.includes("c.sanitized_html") && ++batches === 2) {
+            await db.execute(
+              field === "deleted_at"
+                ? "UPDATE reading_books SET deleted_at='now'"
+                : "UPDATE reading_books SET taken_down_at='now'",
+            );
+          }
+          return db.execute(stmt);
+        },
+      },
+      user,
+      book.bookSlug,
+      { scope: "text", q: "正文" },
+    );
+    expect(batches).toBe(2);
+    if (field === "deleted_at") {
+      expect(result).toMatchObject({ ok: true, textHits: [{ chapterIndex: 1 }] });
+    } else {
+      expect(result).toEqual({ ok: false, code: "not_found", status: 404 });
+    }
+  },
+);
+
+it("reads both progress tracks only on opt-in, without writing or querying progress separately", async () => {
+  await enroll();
+  await db.execute("UPDATE reading_books SET total_chapters=2");
+  await db.execute(
+    `INSERT INTO reading_chapters(id,book_id,chapter_index,title,sanitized_html)
+     VALUES('ch2','bk',2,'Two','<p>Second</p>')`,
+  );
+  await db.execute(
+    `UPDATE reading_enrollments SET current_chapter_index=1,current_scroll_paragraph=4,
+     current_scroll_ratio=0.375,last_chapter_index=2,last_scroll_paragraph=7,
+     completed_chapters_json='[2,1,2]',reading_seconds=185,updated_at='2026-01-02T03:04:05.678Z'`,
+  );
+  const legacy = await api("GET reading/overview", book);
+  expect(legacy).not.toHaveProperty("viewerProgress");
+  expect(legacy).toMatchObject({ status: "concluded", enrolled: true });
+  const viewerProgress = {
+    currentLocator: { chapterIndex: 1, paragraphIndex: 4, offsetUtf16: 0, scrollRatio: 0.375 },
+    furthestLocator: { chapterIndex: 2, paragraphIndex: 7, offsetUtf16: 0 },
+    chapterCompletions: [1, 2],
+    readingSeconds: 185,
+    revision: Date.parse("2026-01-02T03:04:05.678Z"),
+  };
+  await db.execute("UPDATE sessions SET last_seen_at='2000-01-01T00:00:00Z'");
+  await db.execute("PRAGMA query_only=ON");
+  const queries = vi.spyOn(db, "execute");
+  try {
+    expect(await api("GET reading/overview", progressQuery)).toEqual({ ...legacy, viewerProgress });
+    // Device actor, overview (including its enrollment join), chapter page.
+    expect(queries.mock.calls.length).toBe(3);
+  } finally {
+    queries.mockRestore();
+    await db.execute("PRAGMA query_only=OFF");
+  }
+  expect(
+    readingOverviewOutput.safeParse({ ...legacy, enrolled: false, viewerProgress }).success,
+  ).toBe(false);
+  await api("GET reading/overview", { ...book, includeProgress: "true" }, token, 400);
+  await api("GET reading/matrix", progressQuery, token, 400);
+  await api("POST reading/book", { kind: "manifest", ...progressQuery }, token, 400);
+  expect(await api("POST reading/book", { kind: "manifest", ...book })).not.toHaveProperty(
+    "viewerProgress",
+  );
+});
+
+it("isolates overview progress by authenticated enrollment on the same book", async () => {
+  await enroll();
+  await db.execute("UPDATE reading_enrollments SET reading_seconds=91");
+  const other = (
+    await api(
+      "POST auth/register",
+      { ...register, username: "other", initialAuthorSlug: "poet" },
+      "",
+    )
+  ).token;
+  for (const auth of ["", "invalid", other]) {
+    const overview = await api("GET reading/overview", progressQuery, auth);
+    expect(overview.enrolled).toBe(false);
+    expect(overview).not.toHaveProperty("viewerProgress");
+  }
+  await api("GET reading/overview", { ...progressQuery, userId: "reader" }, other, 400);
+  await api("POST reading/enroll", { ...book, operationId: "join" }, other);
+  expect((await api("GET reading/overview", progressQuery, other)).viewerProgress).toMatchObject({
+    chapterCompletions: [],
+    readingSeconds: 0,
+  });
+  expect((await api("GET reading/overview", progressQuery)).viewerProgress.readingSeconds).toBe(91);
+});
+
 it("enrolls late, keeps private notes isolated, supports replies and desired-state reactions", async () => {
   expect((await api("GET reading/lobby", {}, "")).items[0].enrolled).toBe(false);
   expect((await enroll()).enrolled).toBe(true);
@@ -303,6 +478,33 @@ it("enrolls late, keeps private notes isolated, supports replies and desired-sta
   ).toEqual({ count: 1, active: true });
   const list = await api("GET reading/bubbles", thread);
   expect(list.items).toHaveLength(3);
+  expect(list.items.find((i: { bubbleRef: string }) => i.bubbleRef === bubbleRef)).toMatchObject({
+    isMine: true,
+    viewerLiked: false,
+    likeCount: 1,
+  });
+  const otherRows = (await api("GET reading/bubbles", thread, other)).items;
+  expect(otherRows.find((i: { bubbleRef: string }) => i.bubbleRef === bubbleRef)).toMatchObject({
+    isMine: false,
+    viewerLiked: true,
+    likeCount: 1,
+  });
+  expect(otherRows.find((i: { parentRef: string }) => i.parentRef === bubbleRef)).toMatchObject({
+    isMine: true,
+    rootRef: bubbleRef,
+  });
+  expect((await api("GET reading/lobby")).items[0]).toMatchObject({
+    bubbleCount: 1,
+    enrolledCount: 2,
+  });
+  await db.execute("UPDATE reading_books SET total_chapters=4");
+  await db.execute(
+    "UPDATE reading_enrollments SET completed_chapters_json='[1,3,4]',reading_seconds=185",
+  );
+  expect((await api("GET reading/matrix", book)).items[0]).toMatchObject({
+    completedChapterIndices: [1, 3, 4],
+    totalMinutes: 3,
+  });
   expect(list.items.find((i: { parentRef: string }) => i.parentRef === bubbleRef).noteText).toBe(
     "回复",
   );
@@ -312,6 +514,13 @@ it("enrolls late, keeps private notes isolated, supports replies and desired-sta
     operationId: "withdraw",
     expectedRevision: note.revision,
   });
+  expect((await api("GET reading/overview", book)).bubbleCount).toBe(0);
+  const pending = String(
+    (await db.execute("SELECT value_json FROM site_settings WHERE key='cache.pending_tags'"))
+      .rows[0]?.["value_json"],
+  );
+  expect(pending).toContain("reading-index");
+  expect(pending).toContain("reading:dawn");
   expect((await api("GET reading/bubbles", thread)).items[0].noteText).toBe("[批注已撤回]");
 });
 
@@ -329,6 +538,65 @@ const essay = {
   ],
   quotedOriginalWordsCount: 0,
 };
+it("pins direct and draft edits to the verified essay even when a sibling was updated later", async () => {
+  await enroll();
+  const first = await api("POST reading/essays/save", essay);
+  await db.execute(`INSERT INTO reading_essays
+    (id,book_id,author_id,title,content_html,visibility,created_at,updated_at)
+    SELECT 'sibling',book_id,author_id,'Sibling','<p>Other</p>','public',
+      '2000-01-01T00:00:00Z','2099-01-01T00:00:00Z' FROM reading_essays`);
+  const edit = {
+    ...essay,
+    essayRef: first.id,
+    operationId: "edit-first",
+    expectedRevision: first.revision,
+    visibility: "members_only",
+    title: "Edited",
+    blocks: [{ kind: "paragraph", text: "Edited body" }],
+  };
+  const saved = await api("POST reading/essays/save", edit);
+  expect(saved.id).toBe(first.id);
+  await api("POST reading/essays/save", { ...edit, operationId: "stale" }, token, 409);
+  const draft = await api("POST reading/essays/save", {
+    ...edit,
+    expectedRevision: saved.revision,
+    operationId: "draft-first",
+    visibility: "draft",
+  });
+  const published = await api("POST reading/essays/save", {
+    ...edit,
+    essayRef: draft.id,
+    operationId: "publish-first",
+    expectedRevision: draft.revision,
+  });
+  expect(published.id).toBe(first.id);
+  const rows = (
+    await db.execute("SELECT id,title,visibility,content_html FROM reading_essays ORDER BY title")
+  ).rows;
+  expect(rows).toMatchObject([
+    {
+      id: first.id,
+      title: "Edited",
+      visibility: "members_only",
+      content_html: expect.stringContaining("Edited body"),
+    },
+    { id: "sibling", title: "Sibling", visibility: "public", content_html: "<p>Other</p>" },
+  ]);
+  await db.execute(
+    "CREATE TRIGGER skip_essay BEFORE UPDATE ON reading_essays BEGIN SELECT RAISE(IGNORE); END",
+  );
+  await api(
+    "POST reading/essays/save",
+    {
+      ...edit,
+      operationId: "missed-update",
+      expectedRevision: published.revision,
+    },
+    token,
+    409,
+  );
+});
+
 it("recounts quotes, serves unmasked public essays and enforces revisions and visibility", async () => {
   await enroll();
   expect(
@@ -437,6 +705,7 @@ it("signs scoped tickets and committed revisions, streams media privately and bl
   await api("GET reading/media", image, token, 404);
   expect(getObject).toHaveBeenCalledTimes(1);
   await api("GET reading/overview", book, "", 404);
+  await api("GET reading/overview", progressQuery, token, 404);
   await api("POST reading/book", chapter, token, 404);
   expect((await api("GET reading/essays", book, "")).items).toEqual([]);
   expect((await api("POST reading/status", { books })).books[0]).toMatchObject({
@@ -530,6 +799,27 @@ it("limits device touches to one day and validates a multipart avatar with profi
   expect(response.data.avatarUrl).toMatch(/^\/api\/media\/avatars\//);
   expect(await (await upload()).json()).toEqual(response);
   expect(putObject).toHaveBeenCalledTimes(3);
+  await enroll();
+  await api("POST reading/bubbles/create", bubble);
+  await api("POST reading/essays/save", essay);
+  const avatar = response.data.avatarUrl;
+  expect((await api("GET reading/matrix", book)).items[0].avatarUrl).toBe(avatar);
+  expect(
+    (await api("GET reading/bubbles", { ...book, chapterIndex: 1 })).items[0].authorAvatarUrl,
+  ).toBe(avatar);
+  expect((await api("GET reading/essays", book, "")).items[0]).toMatchObject({
+    authorAvatarUrl: avatar,
+    hasSpoilerWarning: true,
+    quoteCountChars: 1000,
+    excerpt: "书".repeat(100),
+    body: essay.blocks.map((b) => b.text).join("\n"),
+  });
+  expect((await api("GET reading/overview", book, "")).essayCount).toBe(1);
+  const pending = String(
+    (await db.execute("SELECT value_json FROM site_settings WHERE key='cache.pending_tags'"))
+      .rows[0]?.["value_json"],
+  );
+  expect(pending).toContain("author:writer");
 });
 it("recovers missed broadcasts on status reconciliation", async () => {
   await enroll();
@@ -540,7 +830,8 @@ it("recovers missed broadcasts on status reconciliation", async () => {
     "UPDATE site_settings SET updated_at='2000-01-01' WHERE key='mobile.revocation.bk'",
   );
   await api("POST reading/status", { books: [{ bookRef: "bk", revision: 1 }] });
-  expect(sent).toHaveLength(1);
+  // Standalone status calls schedule recovery without waiting for the hub.
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
   await api("POST reading/enroll", { ...book, operationId: "join" }, token, 404);
 });
 it("never forwards upstream capabilities or bytes after a mid-fetch takedown", async () => {
@@ -600,6 +891,10 @@ it("separates soft deletion from takedown", async () => {
   await setReadingDeleted(db, "admin", "dawn", true);
   await api("GET reading/overview", book, "", 404);
   expect((await api("GET reading/overview", book)).softDeleted).toBe(true);
+  expect(await api("GET reading/overview", progressQuery)).toMatchObject({
+    softDeleted: true,
+    viewerProgress: { readingSeconds: 0 },
+  });
   await api("POST reading/enroll", { ...book, operationId: "again" });
   const other = (
     await api(
@@ -608,6 +903,7 @@ it("separates soft deletion from takedown", async () => {
       "",
     )
   ).token;
+  await api("GET reading/overview", progressQuery, other, 404);
   await api("POST reading/enroll", { ...book, operationId: "join" }, other, 409);
   expect(sent).toHaveLength(0);
 });

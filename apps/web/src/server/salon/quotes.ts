@@ -381,17 +381,23 @@ export async function loadSalonQuoteSourcesByWorkIds(
   return map;
 }
 
-/** Never fall back to a mutable chapter ordinal for old or malformed references. */
-export function salonChapterSlug(raw: unknown, workId: unknown): string | null | false {
+/** Validate the parent even for whole-work quotes. Never fall back to a chapter ordinal. */
+export function salonChapterSlug(
+  raw: unknown,
+  workId: unknown,
+  workSlug?: unknown,
+): string | null | false {
   if (raw == null) return null;
   if (typeof raw !== "string") return false;
   try {
     const ref = JSON.parse(raw);
-    if (ref.targetType !== "work_chapter" && ref.chapterSlug == null) return null;
-    return typeof workId === "string" &&
-      (!("workId" in ref) || ref.workId === workId) &&
-      typeof ref.chapterSlug === "string" &&
-      ref.chapterSlug.length > 0
+    const isChapter = ref.targetType === "work_chapter" || ref.chapterSlug != null;
+    if (ref.targetType !== "work" && !isChapter) return null;
+    if (typeof workId !== "string" || ("workId" in ref && ref.workId !== workId)) return false;
+    if (!("workId" in ref) && workSlug !== undefined && "slug" in ref && ref.slug !== workSlug)
+      return false;
+    if (!isChapter) return null;
+    return typeof ref.chapterSlug === "string" && ref.chapterSlug.length > 0
       ? ref.chapterSlug
       : false;
   } catch {

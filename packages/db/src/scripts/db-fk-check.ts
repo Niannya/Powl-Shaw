@@ -1,10 +1,10 @@
 /**
  * db-fk-check — rebuilds a throwaway database from migrations/*.sql and asserts
- * the schema invariants (65 TABLE_NAMES, FTS5 virtual table, FK integrity).
+ * the schema invariants (65 tables, FTS5, WITHOUT ROWID layouts, FK integrity).
  * Run with: node scripts/db-fk-check.mjs [--url <libsql-url>] [--keep] [--print-temp-dir]
  */
 import { createClient, type Client } from "@libsql/client";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -82,6 +82,43 @@ export const EXPECTED_TABLES = [
 ] as const;
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations");
+const EXPECTED_WITHOUT_ROWID_COUNT = 5;
+const CREATE_TABLE_NAME = /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:main\s*\.\s*)?(\w+)/i;
+const FTS5_TABLE = /^CREATE\s+VIRTUAL\s+TABLE\s+search_documents_fts\s+USING\s+fts5\s*\(/i;
+
+// SQLite preserves comments and identifier quoting in sqlite_master. Keep simple
+// quoted names, but ignore comments and punctuation inside literals before splitting DDL.
+function normalizeSchemaSql(sql: string): string {
+  return sql.replace(
+    /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    (token) => {
+      if (token.startsWith("--") || token.startsWith("/*")) return " ";
+      const name = token.slice(1, -1);
+      return /^\w+$/.test(name) ? name : " ";
+    },
+  );
+}
+
+// Use the canonical DDL even when checking a separate database via --url.
+// Pin the count independently so dropping a clause from a migration also fails CI.
+function expectedWithoutRowidTables(): Set<string> {
+  const names = new Set<string>();
+  for (const file of readdirSync(MIGRATIONS_DIR)) {
+    if (!file.endsWith(".sql")) continue;
+    const sql = normalizeSchemaSql(readFileSync(join(MIGRATIONS_DIR, file), "utf8"));
+    for (const statement of sql.split(";")) {
+      if (!/\)\s*(?:STRICT\s*,\s*)?WITHOUT\s+ROWID\b/i.test(statement)) continue;
+      const name = CREATE_TABLE_NAME.exec(statement)?.[1];
+      if (name && (EXPECTED_TABLES as readonly string[]).includes(name)) names.add(name);
+    }
+  }
+  if (names.size !== EXPECTED_WITHOUT_ROWID_COUNT) {
+    throw new Error(
+      `expected ${EXPECTED_WITHOUT_ROWID_COUNT} WITHOUT ROWID tables, migrations list ${names.size}`,
+    );
+  }
+  return names;
+}
 
 /** Backoff between removal attempts while Windows still holds the database file open. */
 const REMOVAL_RETRY_DELAYS_MS = [25, 50, 100, 200, 400, 800, 1200, 1600] as const;
@@ -140,13 +177,31 @@ export async function checkDatabase(url: string): Promise<CheckReport> {
       throw new Error("PRAGMA foreign_keys is not enabled");
     }
     const tablesResult = await client.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_documents_fts_%' AND name NOT LIKE '__powlshaw_%' ORDER BY name",
+      `SELECT m.name, m.sql, p.wr
+       FROM sqlite_master AS m
+       LEFT JOIN pragma_table_list AS p ON p.schema = 'main' AND p.name = m.name
+       WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+         AND m.name NOT LIKE 'search_documents_fts_%' AND m.name NOT LIKE '__powlshaw_%'
+       ORDER BY m.name`,
     );
     const tables = tablesResult.rows.map((row) => String(row["name"]));
     const missing = EXPECTED_TABLES.filter((name) => !tables.includes(name));
     const extra = tables.filter((name) => !(EXPECTED_TABLES as readonly string[]).includes(name));
     if (missing.length > 0 || extra.length > 0) {
       throw new Error(`table mismatch missing=[${missing.join(",")}] extra=[${extra.join(",")}]`);
+    }
+    const fts = tablesResult.rows.find((row) => row["name"] === "search_documents_fts");
+    if (!FTS5_TABLE.test(normalizeSchemaSql(String(fts?.["sql"] ?? "")))) {
+      throw new Error("search_documents_fts must be a VIRTUAL TABLE USING fts5");
+    }
+    const withoutRowid = new Set<string>();
+    for (const row of tablesResult.rows) {
+      if (Number(row["wr"]) === 1) withoutRowid.add(String(row["name"]));
+    }
+    for (const name of expectedWithoutRowidTables()) {
+      if (!withoutRowid.has(name)) {
+        throw new Error(`${name} must be created WITHOUT ROWID`);
+      }
     }
     const violations = await client.execute("PRAGMA foreign_key_check");
     const integrity = await client.execute("PRAGMA integrity_check");

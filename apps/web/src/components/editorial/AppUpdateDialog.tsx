@@ -329,7 +329,7 @@ export function AppUpdateDialog({
 
             {canonicalPrimaryUrl ? (
               <div className="flex flex-col gap-2 border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-3 py-2.5">
-                <span className="text-[11.5px] leading-[1.5] text-[var(--ink-muted)]">
+                <span className="font-[family-name:var(--font-ui)] text-[12px] leading-[1.5] font-medium text-[var(--ink-muted)]">
                   {mobileAppCopy.updateDialogFallbackHint}
                 </span>
                 <code
@@ -352,7 +352,7 @@ export function AppUpdateDialog({
                   <span
                     role="status"
                     aria-live="polite"
-                    className={`text-[11.5px] transition-opacity duration-150 motion-reduce:transition-none ${
+                    className={`font-[family-name:var(--font-ui)] text-[12px] font-medium transition-opacity duration-150 motion-reduce:transition-none ${
                       copyStatusText ? "opacity-100" : "opacity-0"
                     } ${
                       copyState === "failed"

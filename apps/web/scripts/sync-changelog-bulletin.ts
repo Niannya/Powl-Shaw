@@ -51,9 +51,16 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   },
 };
 
-const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v3.0.1）";
+const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v3.0.2）";
 
-const DETAIL_HTML = `<h3>v3.0.1（2026-12-25）</h3>
+const DETAIL_HTML = `<h3>v3.0.2（2026-12-26）</h3>
+<ul>
+<li><strong>全平台阅读器深度升级</strong>：新增 EPUB 行内脚注气泡、宽屏右侧固定目录/笔记栏、逐段专注模式与护眼阅读计时、按书独立排版记忆、光学字体并排试排对比、目录搜章/书签/已读标记、漫画单双页与适合宽度及旋转 36% 读线保位、文库多跳一键回到查阅起点与连续回翻接上上一章末尾。</li>
+<li><strong>个人书架、笔记与共读全面进化</strong>：新增全局 <code>Ctrl/⌘K</code> 搜索与 <code>?</code> 快捷键面板、书架偏好记忆与内联作者/格式筛选、书籍详情阅读历程与 <code>2:3</code> 交互封面裁切、「想读」书单抽屉、日历单日可辨认书目、隐私优先 7 日阅读节律长图报告、全部笔记三态筛选与按书章层级 Markdown 导出，以及共读长评同源校读预览。</li>
+<li><strong>主站现态美学、无障碍与性能/隐私治理</strong>：精修展厅/实验室顶对齐、390px 首页标题折行、DK2 零重影、作品页 <code>纸色·A</code> 完整展示、同名去重、评议空轮次降权、装订页 <code>&lt;main&gt;</code> 与 A5 打印暗色/链接色隔离、外刊跳到正文、390px 读本恢复键避让订书机与搜索防陈旧结果；同步加固访客章节可见性、下架 OG 隔离、时光机单章拉取与有界回帖预览。</li>
+<li><strong>全端分包、Rust 底层与 Android 16 原生加固</strong>：客户端主 JS 瘦身 79%（全包 <code>&lt; 500 kB</code>），精修实色弹窗、抽屉还焦与开关比例；Rust 核心加固迁移原子替换、导入器安全恢复、MOBI 流式 UTF-8、BYOS 谱系与 D94 撤书锁序；Android API 36 (16 KiB) 补齐 Keystore 容错隔离与 <code>fontScale</code> Activity 生命周期重绑。</li>
+</ul>
+<h3>v3.0.1（2026-12-25）</h3>
 <ul>
 <li><strong>根治 Android 正式包冷启动闪退与发版 DEX 门禁加固</strong>：修复 <code>v3.0.0</code> Android Release 混淆构建漏引标准 <code>proguard-android-optimize.txt</code> 导致 R8 裁除 Jackson 枚举反射方法引发的启动闪退；补齐 <code>proguard-rules.pro</code> 反射保留规则，并新增发版前 DEX 枚举/类/16 KiB 对齐自动化门禁脚本。</li>
 <li><strong>五端安装包大幅瘦身与按架构分包</strong>：为 Rust Release 启用 <code>opt-level="s"</code>、Thin LTO 与符号剥离；Android 新增精简 <code>arm64-v8a</code> 正式签名安装包（由 156 MB 降至约 25 MB，网页下载默认优先匹配），同时保留瘦身后的四架构通用 APK 与 AAB；macOS 拆分为 Apple Silicon（arm64）与 Intel（x64）独立包。</li>

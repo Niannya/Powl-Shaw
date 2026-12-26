@@ -927,7 +927,7 @@ export function ReviewBookReader({
                                   });
                                 }
                               }}
-                              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 border-0 bg-transparent px-0 text-[var(--accent-vermilion-ink)] hover:underline"
+                              className="ps-tap-44 inline-flex min-h-[38px] cursor-pointer items-center gap-1 border-0 bg-transparent px-0 text-[var(--accent-vermilion-ink)] hover:underline"
                             >
                               <Icon name="quote" size={12} />
                               <span>

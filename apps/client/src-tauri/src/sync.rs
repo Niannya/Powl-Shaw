@@ -1,13 +1,17 @@
 use crate::{commands::*, native, reader};
 use anyhow::{Context, Result, ensure};
 use ps_keystore::KeyStore;
-use ps_sync_byos::{Cloud, Credentials, Journal, MAX_SEGMENT, Operation, Remote, Segment};
+use ps_sync_byos::{
+    Cloud, Credentials, Journal, MAX_BACKUP_EXPANDED, MAX_BACKUP_INPUT, MAX_BACKUP_RATIO,
+    MAX_SEGMENT, Remote, Segment,
+};
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value as V, json};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use tauri::AppHandle;
 fn empty() -> V {
-    json!({"connected":false,"provider":null,"endpointLabel":"","syncBookFiles":false,"lastSyncAt":null,"pendingOps":0,"conflicts":[]})
+    json!({"connected":false,"provider":null,"endpointLabel":"","syncBookFiles":false,"autoSyncOnLaunch":true,"lastSyncAt":null,"pendingOps":0,"conflicts":[]})
 }
 fn cloud(config: &V) -> Result<Remote> {
     let mut endpoint = text(config, "endpointUrl")?.to_owned();
@@ -35,7 +39,35 @@ fn cloud(config: &V) -> Result<Remote> {
     };
     Remote::new(&endpoint, creds)
 }
-fn sync_originals(p: &mut ps_db::Partition, remote: &Remote, device: &str) -> Result<()> {
+fn destination_id(config: &V) -> Result<String> {
+    let mut endpoint = reqwest::Url::parse(text(config, "endpointUrl")?)?;
+    let _ = endpoint.set_username("");
+    let _ = endpoint.set_password(None);
+    let material = format!(
+        "{}|{}|{}|{}|{}",
+        text(config, "provider")?,
+        endpoint,
+        config["bucket"].as_str().unwrap_or(""),
+        config["region"].as_str().unwrap_or(""),
+        config["username"].as_str().unwrap_or("")
+    );
+    Ok(format!("{:x}", Sha256::digest(material.as_bytes())))
+}
+fn state_key(destination: &str, name: &str) -> String {
+    format!("byos_{name}_{destination}")
+}
+fn stream_id(device: &str, destination: &str) -> String {
+    format!(
+        "s{:x}",
+        Sha256::digest(format!("{device}:{destination}").as_bytes())
+    )
+}
+fn sync_originals(
+    p: &mut ps_db::Partition,
+    remote: &Remote,
+    device: &str,
+    destination: &str,
+) -> Result<()> {
     remote.collection("vault/books/")?;
     let bindings=p.db.prepare("SELECT stable_identity,relative_path,format FROM local_books b LEFT JOIN assets a ON a.book_id=b.id AND a.kind='source_book' WHERE b.source_kind='local' AND (b.availability='missing' OR a.state='ready')")?
         .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -50,7 +82,7 @@ fn sync_originals(p: &mut ps_db::Partition, remote: &Remote, device: &str) -> Re
         let size = len.parse::<usize>()?;
         ensure!(size > 0 && size <= ps_importer::MAX as usize);
         let prefix = format!("vault/books/{hash}/");
-        let completed = format!("uploaded:{device}:{hash}");
+        let completed = format!("uploaded:{destination}:{device}:{hash}");
         if let Some(rel) = path {
             if get(p, &completed, V::Null)? == true {
                 continue;
@@ -106,67 +138,151 @@ fn sync_originals(p: &mut ps_db::Partition, remote: &Remote, device: &str) -> Re
     }
     Ok(())
 }
-fn upload(p: &mut ps_db::Partition, remote: &Remote, status: &mut V) -> Result<()> {
+// One durable reservation per destination. Never derive bytes for a
+// reserved sequence from the (possibly edited) library a second time.
+fn pending_schema(p: &ps_db::Partition) -> Result<()> {
+    p.db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS byos_pending(
+      destination TEXT PRIMARY KEY,stream TEXT NOT NULL,seq INTEGER NOT NULL,
+      path TEXT NOT NULL,bytes BLOB NOT NULL) STRICT",
+    )?;
+    Ok(())
+}
+
+fn stage_next(p: &ps_db::Partition, stream: &str, destination: &str) -> Result<bool> {
+    let tx = p.db.unchecked_transaction()?;
+    let journal = Journal::open(&tx)?;
+    // A legacy client could commit a head before its settings checkpoint.
+    // Reconcile that gap before reserving a sequence on the upgraded client.
+    if let Some((head,digest))=tx.query_row(
+        "SELECT seq,digest FROM journal_heads WHERE device=? AND epoch=1 ORDER BY seq DESC LIMIT 1",
+        [stream],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?))).optional()? {
+        let checkpoint=get(p,&state_key(destination,"seq"),json!(0))?.as_u64().context("seq")?;
+        ensure!(checkpoint<=head,"checkpoint ahead of journal");
+        if head!=checkpoint {
+            set(p,&state_key(destination,"seq"),&json!(head))?;
+            set(p,&state_key(destination,"lastDigest"),&json!(digest))?;
+        }
+    }
+    let pending = journal.outgoing(destination)?;
+    if pending.is_empty() {
+        tx.commit()?;
+        return Ok(false);
+    }
+    let seq = get(p, &state_key(destination, "seq"), json!(0))?
+        .as_u64()
+        .context("seq")?
+        .checked_add(1)
+        .context("sequence overflow")?;
+    let last = get(p, &state_key(destination, "lastDigest"), V::Null)?;
+    ensure!(
+        (seq == 1 && last.is_null()) || (seq > 1 && last.is_string()),
+        "missing previous digest"
+    );
+    let mut n = pending.len();
+    while n > 1 && serde_json::to_vec(&pending[..n])?.len() + 100 > MAX_SEGMENT {
+        n /= 2;
+    }
+    let segment = Segment::new(stream, 1, seq, last.as_str(), &pending[..n])?;
+    tx.execute(
+        "INSERT INTO byos_pending VALUES(?,?,?,?,?)",
+        params![destination, stream, seq, segment.path, segment.bytes],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
+fn flush_pending(
+    p: &ps_db::Partition,
+    remote: &impl Cloud,
+    stream: &str,
+    destination: &str,
+    retry: bool,
+) -> Result<()> {
+    let journal = Journal::open(&p.db)?;
+    let Some((reserved, seq, segment)) =
+        p.db.query_row(
+            "SELECT stream,seq,path,bytes FROM byos_pending WHERE destination=?",
+            [destination],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, u64>(1)?,
+                    Segment {
+                        path: r.get(2)?,
+                        bytes: r.get(3)?,
+                    },
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    ensure!(
+        stream == reserved
+            && segment.path
+                == format!(
+                    "vault/journals/{stream}/1-{seq}-{}.ndjson",
+                    segment.digest()
+                )
+    );
+    // A successful PUT may have lost its response. put_new also verifies
+    // existing bytes on precondition failure if GET is unavailable.
+    if retry && let Ok(bytes) = remote.get(&segment.path) {
+        ensure!(bytes == segment.bytes, "immutable segment mismatch");
+    } else {
+        segment.upload(remote)?;
+    }
+    let tx = p.db.unchecked_transaction()?;
+    let previous = get(p, &state_key(destination, "seq"), json!(0))?;
+    ensure!(
+        previous.as_u64().and_then(|v| v.checked_add(1)) == Some(seq),
+        "checkpoint changed"
+    );
+    journal.replay_in(&tx, &segment.path, &segment.bytes, Some(destination))?;
+    set(p, &state_key(destination, "seq"), &json!(seq))?;
+    set(
+        p,
+        &state_key(destination, "lastDigest"),
+        &json!(segment.digest()),
+    )?;
+    ensure!(
+        tx.execute(
+            "DELETE FROM byos_pending WHERE destination=? AND seq=? AND path=?",
+            params![destination, seq, segment.path]
+        )? == 1
+    );
+    tx.commit()?;
+    Ok(())
+}
+
+fn upload(
+    p: &mut ps_db::Partition,
+    remote: &Remote,
+    status: &mut V,
+    destination: &str,
+) -> Result<()> {
     let journal = Journal::open(&p.db)?;
     let device = get(p, "device", json!(id()))?;
     set(p, "device", &device)?;
     let device = device.as_str().context("device")?;
+    let stream_device_key = state_key(destination, "streamDevice");
+    let stream_device = get(p, &stream_device_key, json!(stream_id(device, destination)))?;
+    set(p, &stream_device_key, &stream_device)?;
+    let stream_device = stream_device.as_str().context("stream device")?;
     for dir in [
         "vault/",
         "vault/journals/",
-        &format!("vault/journals/{device}/"),
+        &format!("vault/journals/{stream_device}/"),
     ] {
         remote.collection(dir)?;
     }
-    let mut seq = get(p, "seq", json!(0))?.as_u64().context("seq")?;
-    let mut last = get(p, "lastDigest", V::Null)?;
-    let mut changes = Vec::new();
-    let mut snapshot = tempfile::tempfile_in(&p.dir)?;
-    journal.export(&mut snapshot, &[])?;
-    use std::io::{Seek, SeekFrom};
-    snapshot.seek(SeekFrom::Start(4))?;
-    loop {
-        let mut len = [0; 4];
-        snapshot.read_exact(&mut len)?;
-        let n = u32::from_be_bytes(len) as usize;
-        if n == 0 {
-            break;
-        }
-        ensure!(n <= MAX_SEGMENT);
-        let mut bytes = vec![0; n];
-        snapshot.read_exact(&mut bytes)?;
-        let op: Operation = serde_json::from_slice(&bytes)?;
-        if !p.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM journal_ops WHERE id=?)",
-            [&op.operation_id],
-            |r| r.get::<_, bool>(0),
-        )? {
-            changes.push(op)
-        }
-    }
-    let mut conflicts = status["conflicts"].as_array().cloned().unwrap_or_default();
-    let mut pending = changes.as_slice();
-    while !pending.is_empty() {
-        let mut n = pending.len().min(100);
-        while n > 1 && serde_json::to_vec(&pending[..n])?.len() + 100 > MAX_SEGMENT {
-            n /= 2;
-        }
-        let (chunk, rest) = pending.split_at(n);
-        pending = rest;
-        seq += 1;
-        let segment = Segment::new(device, 1, seq, last.as_str(), chunk)?;
-        segment.upload(remote)?;
-        conflicts.extend(
-            journal
-                .replay(&segment.path, &segment.bytes)?
-                .into_iter()
-                .map(|v| json!(v)),
-        );
-        last = json!(segment.digest());
-        let tx = p.db.unchecked_transaction()?;
-        set(p, "seq", &json!(seq))?;
-        set(p, "lastDigest", &last)?;
-        tx.commit()?;
+    pending_schema(p)?;
+    flush_pending(p, remote, stream_device, destination, true)?;
+    journal.capture_local()?;
+    while stage_next(p, stream_device, destination)? {
+        flush_pending(p, remote, stream_device, destination, false)?;
     }
     let mut keys = remote.list("vault/journals/")?;
     for dir in keys.clone().iter().filter(|k| k.ends_with('/')) {
@@ -182,7 +298,7 @@ fn upload(p: &mut ps_db::Partition, remote: &Remote, status: &mut V) -> Result<(
     });
     keys.dedup();
     for key in keys {
-        if key.starts_with(&format!("vault/journals/{device}/")) {
+        if key.starts_with(&format!("vault/journals/{stream_device}/")) {
             continue;
         }
         if let Some((device, name)) = key
@@ -193,31 +309,140 @@ fn upload(p: &mut ps_db::Partition, remote: &Remote, status: &mut V) -> Result<(
             if let (Some(epoch),Some(seq),Some(hash))=(fields.next(),fields.next(),fields.next().and_then(|v|v.strip_suffix(".ndjson"))) &&
                 p.db.query_row("SELECT EXISTS(SELECT 1 FROM journal_heads WHERE device=? AND epoch=? AND seq=? AND digest=?)",rusqlite::params![device,epoch,seq,hash],|r|r.get::<_,bool>(0))?{continue}
         }
-        conflicts.extend(
-            journal
-                .download(remote, &key)?
-                .into_iter()
-                .map(|v| json!(v)),
-        );
+        let bytes = remote.get(&key)?;
+        let tx = p.db.unchecked_transaction()?;
+        journal.replay_in(&tx, &key, &bytes, Some(destination))?;
+        tx.commit()?;
     }
-    let mut data = b"PSV3".to_vec();
-    for op in journal.versions()? {
-        let bytes = serde_json::to_vec(&op)?;
-        data.extend((bytes.len() as u32).to_be_bytes());
-        data.extend(bytes);
-    }
-    data.extend([0; 12]);
-    journal.restore(data.as_slice(), &p.dir.join("originals"))?;
+    journal.apply_cloud()?;
+    status["conflicts"] = serde_json::to_value(journal.pending_conflicts()?)?;
+    status["pendingOps"] = json!(journal.queued()?);
     if status["syncBookFiles"] == true {
-        sync_originals(p, remote, device)?;
+        sync_originals(p, remote, device, destination)?;
     }
-    status["conflicts"] = V::Array(conflicts);
     status["lastSyncAt"] = json!(now());
     Ok(())
 }
+// Count rows by identity, including a missing book repaired by this archive.
+// Net table sizes undercount when the same backup also carries tombstones.
+fn library_state(p: &ps_db::Partition) -> Result<std::collections::HashSet<(usize, String, bool)>> {
+    let mut stmt=p.db.prepare("SELECT 0,id,availability='ready' FROM local_books
+      WHERE source_kind IN ('local','personal_cloud') AND availability!='quarantine' AND status!='taken_down'
+      UNION ALL SELECT 1,id,1 FROM marks WHERE state='active'
+      UNION ALL SELECT 2,id,1 FROM shelves WHERE deleted_at IS NULL")?;
+    Ok(stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+// A forged size must fail inside the restore transaction, including at
+// the final EOF probe. A plain Read::take would silently truncate.
+struct ZipMember<R> {
+    inner: R,
+    remaining: u64,
+}
+impl<R: Read> Read for ZipMember<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let max = self.remaining.min(buf.len() as u64) as usize;
+        let n = self.inner.read(&mut buf[..max.max(1)])?;
+        if n > max || (n == 0 && self.remaining != 0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "backup expansion mismatch",
+            ));
+        }
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+}
+
+pub(crate) fn restore_backup(p: &mut ps_db::Partition, file: impl Read) -> Result<V> {
+    use std::io::{BufReader, Seek};
+    ensure!(p.scope == "device");
+    let before = library_state(p)?;
+    let mut input = BufReader::new(file);
+    // The native export is a streaming PSV3 archive. A ZIP may wrap exactly one
+    // such archive. No entry names are ever extracted onto the filesystem.
+    let mut magic = [0; 4];
+    input.read_exact(&mut magic)?;
+    let stream = magic.as_slice().chain(input);
+    let report = if &magic == b"PSV3" {
+        ps_sync_byos::restore_library_report(p, stream)?
+    } else {
+        ensure!(&magic == b"PK\x03\x04", "invalid backup");
+        // Android content providers are not necessarily seekable.
+        let mut tmp = tempfile::tempfile_in(&p.dir)?;
+        let size = std::io::copy(&mut stream.take(MAX_BACKUP_INPUT + 1), &mut tmp)?;
+        ensure!(size <= MAX_BACKUP_INPUT, "backup ZIP too large");
+        tmp.rewind()?;
+        let mut zip = zip::ZipArchive::new(tmp)?;
+        ensure!(zip.len() == 1, "expected one archive");
+        let member = zip.by_index(0)?;
+        let expanded = member.size();
+        let compressed = member.compressed_size();
+        ensure!(
+            member.is_file()
+                && member.enclosed_name().is_some()
+                && compressed > 0
+                && compressed <= size
+                && expanded <= MAX_BACKUP_EXPANDED
+                && expanded <= compressed.saturating_mul(MAX_BACKUP_RATIO),
+            "invalid archive or expansion budget exceeded"
+        );
+        ps_sync_byos::restore_library_report(
+            p,
+            BufReader::new(ZipMember {
+                inner: member,
+                remaining: expanded,
+            }),
+        )?
+    };
+    let conflicts = report.conflicts;
+    let failed = report
+        .failed_book_ids
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut added = [0usize; 3];
+    for (kind, id, _) in library_state(p)?.difference(&before) {
+        if *kind == 0 && failed.contains(id) {
+            continue;
+        }
+        added[*kind] += 1;
+    }
+    let mut result = json!({
+        "restored": true,
+        "booksRestored": added[0],
+        "marksRestored": added[1],
+        "groupsRestored": added[2]
+    });
+    if !failed.is_empty() {
+        result["booksFailed"] = json!(failed.len());
+        result["failedBookIds"] = json!(failed);
+        result["partial"] = json!(true);
+    }
+    if !conflicts.is_empty() {
+        result["conflicts"] = serde_json::to_value(conflicts)?;
+    }
+    Ok(result)
+}
+
 pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> {
+    if name == "backup_import_local" {
+        let Some(file) = native::pick_backup(app)? else {
+            return Ok(json!({"restored":false,"cancelled":true}));
+        };
+        return restore_backup(&mut c.personal, file);
+    }
     let p = &c.personal;
     let mut status = get(p, "byos", empty())?;
+    {
+        let journal = Journal::open(&p.db)?;
+        status["conflicts"] = serde_json::to_value(journal.pending_conflicts()?)?;
+        status["pendingOps"] = json!(journal.queued()?);
+    }
     match name {
         "backup_export_local" => {
             let filename = format!("powlshaw-{}.psv3", &now()[..10]);
@@ -246,6 +471,23 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
             status["provider"] = input["provider"].clone();
             status["endpointLabel"] = json!(endpoint.host_str().context("host")?);
             status["syncBookFiles"] = json!(input["syncBookFiles"] == true);
+            status["autoSyncOnLaunch"] = json!(input["autoSyncOnLaunch"].as_bool().unwrap_or(true));
+        }
+        "byos_test_connection" => {
+            let input = &a["input"];
+            let started = std::time::Instant::now();
+            let result = cloud(input).and_then(|remote| remote.test_connection());
+            let latency = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+            let message = match &result {
+                Ok(()) => format!("连接成功（{latency} ms）"),
+                Err(error)
+                    if error.to_string().contains("401") || error.to_string().contains("403") =>
+                {
+                    "账号或应用密码不正确".to_owned()
+                }
+                Err(_) => "无法连接到服务器地址，请检查网络或链接".to_owned(),
+            };
+            return Ok(json!({"ok":result.is_ok(),"message":message,"latencyMs":latency}));
         }
         "byos_disconnect" => {
             c.vault.remove("byos_config")?;
@@ -253,39 +495,208 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
         }
         "byos_trigger_sync" => {
             let config = serde_json::from_str(&c.vault.get("byos_config")?.context("cloud")?)?;
-            upload(&mut c.personal, &cloud(&config)?, &mut status)?;
+            let destination = destination_id(&config)?;
+            upload(&mut c.personal, &cloud(&config)?, &mut status, &destination)?;
         }
         "byos_resolve_conflict" => {
             let key = text(a, "conflictId")?;
-            let conflicts = status["conflicts"].as_array_mut().context("conflicts")?;
-            let index = conflicts
-                .iter()
-                .position(|v| v["id"] == key)
-                .context("conflict")?;
-            let item = &conflicts[index];
+            let journal = Journal::open(&p.db)?;
             match text(a, "resolution")? {
-                "keep_both" => {}
-                side @ ("keep_local" | "keep_remote") => {
-                    let journal = Journal::open(&p.db)?;
-                    let ops = journal.versions()?;
-                    let remote = ops
-                        .iter()
-                        .find(|v| v.operation_id == key)
-                        .context("version")?;
-                    ensure!(remote.table == "marks");
-                    let note = if side == "keep_remote" {
-                        text(item, "remoteText")?
-                    } else {
-                        text(item, "localText")?
-                    };
-                    ensure!(p.db.execute("UPDATE marks SET note=?,updated_at=unixepoch()*1000,revision=revision+1 WHERE id=?",rusqlite::params![note,text(&remote.row,"id")?])?==1);
-                }
+                "keep_both" => journal.keep_both(key)?,
+                "keep_local" => journal.resolve_mark(key, false)?,
+                "keep_remote" => journal.resolve_mark(key, true)?,
                 _ => anyhow::bail!("resolution"),
             }
-            conflicts.remove(index);
+            status["conflicts"] = serde_json::to_value(journal.pending_conflicts()?)?;
+            status["pendingOps"] = json!(journal.queued()?);
         }
         _ => anyhow::bail!("operation"),
     }
     set(&c.personal, "byos", &status)?;
     Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkpoint_namespace_follows_destination_without_persisting_credentials() -> Result<()> {
+        let first = json!({
+            "provider": "webdav",
+            "endpointUrl": "https://user:password@example.test/vault",
+            "username": "alice"
+        });
+        let same = json!({
+            "provider": "webdav",
+            "endpointUrl": "https://example.test/vault",
+            "username": "alice"
+        });
+        let other = json!({
+            "provider": "webdav",
+            "endpointUrl": "https://example.test/other-vault",
+            "username": "alice"
+        });
+        assert_eq!(destination_id(&first)?, destination_id(&same)?);
+        assert_ne!(destination_id(&same)?, destination_id(&other)?);
+        let namespace = destination_id(&same)?;
+        assert!(!namespace.contains("password"));
+        assert_ne!(
+            state_key(&namespace, "seq"),
+            state_key(&destination_id(&other)?, "seq")
+        );
+        assert_ne!(
+            stream_id("device", &namespace),
+            stream_id("device", &destination_id(&other)?)
+        );
+        assert_ne!(
+            stream_id("device-a", &namespace),
+            stream_id("device-b", &namespace)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn switching_destination_starts_with_fresh_checkpoints() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let p = ps_db::Partition::open(root.path(), "device")?;
+        p.db.execute_batch(
+            "CREATE TABLE client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT",
+        )?;
+        let old = "old-destination";
+        let new = "new-destination";
+        set(&p, &state_key(old, "seq"), &json!(9))?;
+        set(&p, &state_key(old, "lastDigest"), &json!("old-head"))?;
+        set(&p, &state_key(old, "initialized"), &json!(true))?;
+        assert_eq!(get(&p, &state_key(new, "seq"), json!(0))?, json!(0));
+        assert_eq!(get(&p, &state_key(new, "lastDigest"), V::Null)?, V::Null);
+        assert_eq!(
+            get(&p, &state_key(new, "initialized"), json!(false))?,
+            json!(false)
+        );
+        Ok(())
+    }
+    #[derive(Default)]
+    struct TestCloud(std::cell::RefCell<std::collections::BTreeMap<String, Vec<u8>>>);
+    impl Cloud for TestCloud {
+        fn list(&self, _: &str) -> Result<Vec<String>> {
+            Ok(self.0.borrow().keys().cloned().collect())
+        }
+        fn get(&self, key: &str) -> Result<Vec<u8>> {
+            self.0.borrow().get(key).cloned().context("missing")
+        }
+        fn put_new(&self, key: &str, body: &[u8]) -> Result<()> {
+            ensure!(
+                self.0
+                    .borrow_mut()
+                    .insert(key.into(), body.to_vec())
+                    .is_none()
+            );
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn retry_finishes_reserved_bytes_before_new_edits() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let cloud = TestCloud::default();
+        {
+            let p = ps_db::Partition::open(root.path(), "device")?;
+            p.db.execute_batch(
+                "CREATE TABLE client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;
+            INSERT INTO marks(id,kind,note,updated_at) VALUES('m','note','first',1)",
+            )?;
+            pending_schema(&p)?;
+            Journal::open(&p.db)?.capture_local()?;
+            assert!(stage_next(&p, "stream", "dest")?);
+            let segment =
+                p.db.query_row("SELECT path,bytes FROM byos_pending", [], |r| {
+                    Ok(Segment {
+                        path: r.get(0)?,
+                        bytes: r.get(1)?,
+                    })
+                })?;
+            segment.upload(&cloud)?;
+            // Lose the process after PUT and before replay/checkpoint.
+        }
+        let p = ps_db::Partition::open(root.path(), "device")?;
+        p.db.execute("UPDATE marks SET note='second'", [])?;
+        flush_pending(&p, &cloud, "stream", "dest", true)?;
+        assert_eq!(get(&p, &state_key("dest", "seq"), V::Null)?, 1);
+        Journal::open(&p.db)?.capture_local()?;
+        assert!(stage_next(&p, "stream", "dest")?);
+        flush_pending(&p, &cloud, "stream", "dest", false)?;
+        assert!(!stage_next(&p, "stream", "dest")?);
+        let files = cloud.0.borrow();
+        assert_eq!(files.len(), 2);
+        for (i, (path, body)) in files.iter().enumerate() {
+            assert!(path.starts_with(&format!("vault/journals/stream/1-{}-", i + 1)));
+            assert_eq!(
+                serde_json::from_slice::<V>(body)?["row"]["note"],
+                ["first", "second"][i]
+            );
+        }
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM journal_heads", [], |r| r
+                .get::<_, usize>(0))?,
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn damaged_book_does_not_prevent_other_imports_or_retry() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut src = ps_db::Partition::open(&root.path().join("src"), "device")?;
+        let mut dst = ps_db::Partition::open(&root.path().join("dst"), "device")?;
+        let first = root.path().join("first.txt");
+        let second = root.path().join("second.txt");
+        let third = root.path().join("third.txt");
+        for (path, bytes) in [
+            (&first, "first book"),
+            (&second, "second book"),
+            (&third, "third book"),
+        ] {
+            std::fs::write(path, bytes)?;
+            ps_importer::import(&mut src, path, ps_importer::Mode::Copy)?;
+        }
+        let journal = Journal::open(&src.db)?;
+        let mut archive = Vec::new();
+        journal.export(&mut archive, &[&first, &second, &third])?;
+        let mut damaged = archive.clone();
+        let offset = damaged
+            .windows(11)
+            .rposition(|s| s == b"second book")
+            .context("book")?;
+        damaged[offset] ^= 1;
+        let partial = restore_backup(&mut dst, damaged.as_slice())?;
+        assert_eq!(partial["booksRestored"], 2);
+        assert_eq!(partial["booksFailed"], 1);
+        assert_eq!(partial["failedBookIds"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            restore_backup(&mut dst, archive.as_slice())?["booksRestored"],
+            1
+        );
+        assert_eq!(
+            restore_backup(&mut dst, archive.as_slice())?["booksRestored"],
+            0
+        );
+        assert_eq!(
+            dst.db
+                .query_row("SELECT count(*) FROM journal_restore_failures", [], |r| {
+                    r.get::<_, usize>(0)
+                })?,
+            0
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn zip_limit_cannot_turn_trailing_data_into_clean_eof() {
+        let mut reader = ZipMember {
+            inner: &b"PSV3extra"[..],
+            remaining: 4,
+        };
+        assert!(reader.read_to_end(&mut Vec::new()).is_err());
+    }
 }

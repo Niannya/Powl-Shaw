@@ -2,6 +2,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
+import { cacheTag as profileTag } from "@powlshaw/contracts";
 import { getDatabase } from "@/server/db";
 import { loadAuthorProfile } from "@/server/auth/author-profile";
 import { AuthorProfileClient } from "@/components/editorial/AuthorProfileClient";
@@ -27,7 +28,18 @@ async function publicProfile(slug: string) {
     tags.push(`author:${slug}`);
   }
   cacheTag(...tags);
-  return loadAuthorProfile((await getDatabase()).client, slug);
+  const { client } = await getDatabase();
+  const profile = await loadAuthorProfile(client, slug);
+  if (profile && !profile.redirectTo) {
+    // Subscribe even when this profile has no public marks or essays yet.
+    const owner = await client.execute({
+      sql: "SELECT id FROM users WHERE public_profile_slug = ? LIMIT 1",
+      args: [profile.author.slug],
+    });
+    const id = owner.rows[0]?.["id"];
+    if (typeof id === "string") cacheTag(profileTag.user(id));
+  }
+  return profile;
 }
 
 export default async function AuthorProfilePage({ params }: { params: Promise<{ slug: string }> }) {

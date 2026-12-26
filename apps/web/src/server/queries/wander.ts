@@ -129,19 +129,32 @@ function fragmentsForWork(
 export async function loadWanderFragments(client: LibsqlClient): Promise<WanderPageViewDto> {
   const seenText = new Set<string>();
   const fragments: WanderFragmentDto[] = [];
-  let offset = 0;
+  let cursor: Pick<WorkRow, "initial_published_at" | "id"> | undefined;
+  const select = `SELECT w.id, w.slug, w.title, w.version,
+                      substr(w.content_html, 1, ?) AS content_html,
+                      w.visibility, w.initial_published_at
+                 FROM works w WHERE w.visibility = 'published'`;
   while (fragments.length < POOL_CAP) {
+    // DESC already puts NULL last in SQLite. Once inside the NULL partition,
+    // only the ascending id can advance the cursor.
+    let seek = "";
+    const args: Array<string | number> = [WANDER_BODY_PREVIEW_CHARS];
+    if (cursor) {
+      const date = cursor.initial_published_at;
+      if (date === null) {
+        seek = "AND w.initial_published_at IS NULL AND w.id > ?";
+        args.push(cursor.id);
+      } else {
+        // Seek by date on idx_works_visibility_pub. A single OR with IS NULL
+        // would scan the preceding published works again.
+        seek = `AND w.initial_published_at <= ? AND (w.initial_published_at < ? OR w.id > ?)
+                UNION ALL ${select} AND w.initial_published_at IS NULL`;
+        args.push(date, date, cursor.id, WANDER_BODY_PREVIEW_CHARS);
+      }
+    }
     const result = await client.execute({
-      sql: `SELECT w.id, w.slug, w.title, w.version,
-                   substr(w.content_html, 1, ?) AS content_html,
-                   w.visibility, w.initial_published_at
-              FROM works w
-             WHERE w.visibility = 'published'
-             ORDER BY (w.initial_published_at IS NULL) ASC,
-                      w.initial_published_at DESC,
-                      w.id ASC
-             LIMIT ? OFFSET ?`,
-      args: [WANDER_BODY_PREVIEW_CHARS, WANDER_WORK_SLICE, offset],
+      sql: `${select} ${seek} ORDER BY initial_published_at DESC, id ASC LIMIT ?`,
+      args: [...args, WANDER_WORK_SLICE],
     });
     const works = result.rows.map((row) => toWorkRow(row as RowRecord));
     if (works.length === 0) break;
@@ -159,7 +172,7 @@ export async function loadWanderFragments(client: LibsqlClient): Promise<WanderP
       }
     }
     if (works.length < WANDER_WORK_SLICE) break;
-    offset += WANDER_WORK_SLICE;
+    cursor = works.at(-1);
   }
   return { fragments };
 }

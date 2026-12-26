@@ -632,7 +632,7 @@ export function DeskWorksClient({
         ) : (
           <>
             <div
-              role="tablist"
+              role="group"
               aria-label={p2Copy.desk.worksHeading}
               className="mb-3 flex flex-wrap gap-1.5"
             >
@@ -642,8 +642,7 @@ export function DeskWorksClient({
                   <button
                     key={option.key}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                    aria-pressed={active}
                     onClick={() => setFilter(option.key)}
                     className={`inline-flex min-h-[36px] ps-tap-44 cursor-pointer items-center border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] ${
                       active

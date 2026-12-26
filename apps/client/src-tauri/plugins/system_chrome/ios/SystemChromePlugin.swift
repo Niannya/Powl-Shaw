@@ -14,11 +14,19 @@ private struct VaultRequest: Decodable {
     let key: String
     let op: String
 }
+private struct OpenUrlRequest: Decodable {
+    let key: String
+}
+private struct BackupRequest: Decodable {
+    let path: String
+}
 
-final class SystemChromePlugin: Plugin {
+final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
     private weak var web: WKWebView?
     private var revision: Int64 = -1
     private var keyboard: CGRect = .null
+    private var openingUrl = false
+    private var pendingBackup: Invoke?
 
     override func load(webview: WKWebView) {
         web = webview
@@ -31,7 +39,11 @@ final class SystemChromePlugin: Plugin {
     }
 
     @objc private func refresh(_ notification: Notification) {
-        if let rect = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+        if let screen = notification.object as? UIScreen, let window = web?.window,
+           screen !== window.screen { return }
+        if notification.name == UIResponder.keyboardWillHideNotification {
+            keyboard = .null
+        } else if let rect = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
             keyboard = rect
         }
         DispatchQueue.main.async { self.publish() }
@@ -40,7 +52,14 @@ final class SystemChromePlugin: Plugin {
     private func publish() {
         guard let web = web, let window = web.window else { return }
         let safe = window.safeAreaInsets
-        let overlap = keyboard.isNull ? 0 : web.bounds.intersection(web.convert(keyboard, from: nil)).height
+        var overlap: CGFloat = 0
+        if !keyboard.isNull {
+            let frame = window.convert(keyboard, from: window.screen.coordinateSpace)
+            let covered = window.bounds.intersection(frame)
+            if !covered.isEmpty && frame.maxY >= window.bounds.maxY {
+                overlap = web.bounds.intersection(web.convert(covered, from: window)).height
+            }
+        }
         let values = [safe.top, safe.right, safe.bottom, safe.left, overlap]
         web.evaluateJavaScript("""
         ['native-safe-top','native-safe-right','native-safe-bottom','native-safe-left','ime-bottom']
@@ -73,6 +92,35 @@ final class SystemChromePlugin: Plugin {
         }
     }
 
+    @objc func openUrl(_ invoke: Invoke) throws {
+        let raw = try invoke.parseArgs(OpenUrlRequest.self).key
+        // Match native::open_external_url before Foundation can percent-encode invalid input.
+        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+            .union(CharacterSet(charactersIn: "\"'<>"))
+        guard raw.hasPrefix("https://powlshaw.com/") ||
+                raw.hasPrefix("https://github.com/Tzimtzum414/PowlShaw/"),
+              raw.rangeOfCharacter(from: forbidden) == nil,
+              let url = URL(string: raw), url.scheme == "https" else {
+            invoke.reject("Unsupported update URL")
+            return
+        }
+        DispatchQueue.main.async {
+            guard !self.openingUrl, UIApplication.shared.applicationState == .active else {
+                invoke.reject("Cannot open update URL now")
+                return
+            }
+            self.openingUrl = true
+            UIApplication.shared.open(url, options: [:]) { opened in
+                self.openingUrl = false
+                if opened {
+                    invoke.resolve()
+                } else {
+                    invoke.reject("Could not open update URL")
+                }
+            }
+        }
+    }
+
     @objc func root(_ invoke: Invoke) throws {
         var url = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                               appropriateFor: nil, create: true)
@@ -80,6 +128,53 @@ final class SystemChromePlugin: Plugin {
         flags.isExcludedFromBackup = true
         try url.setResourceValues(flags)
         invoke.resolve(["path": url.path])
+    }
+
+    // Export the complete staged file. The generic save dialog exports an
+    // empty placeholder and requires writing through the returned URL.
+    @objc func exportBackup(_ invoke: Invoke) throws {
+        let request = try invoke.parseArgs(BackupRequest.self)
+        let source = URL(fileURLWithPath: request.path).resolvingSymlinksInPath()
+        let directory = source.deletingLastPathComponent()
+        let storage = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: false)
+        guard directory.deletingLastPathComponent().path == storage.resolvingSymlinksInPath().path,
+              directory.lastPathComponent.hasPrefix(".backup-"), source.pathExtension == "psv3",
+              FileManager.default.isReadableFile(atPath: source.path) else {
+            invoke.reject("Backup unavailable")
+            return
+        }
+        DispatchQueue.main.async {
+            guard self.pendingBackup == nil, let presenter = self.web?.window?.rootViewController,
+                  presenter.presentedViewController == nil else {
+                invoke.reject("Backup picker unavailable")
+                return
+            }
+            let picker: UIDocumentPickerViewController
+            if #available(iOS 14.0, *) {
+                picker = UIDocumentPickerViewController(forExporting: [source], asCopy: true)
+            } else {
+                picker = UIDocumentPickerViewController(url: source, in: .exportToService)
+            }
+            self.pendingBackup = invoke
+            picker.delegate = self
+            picker.modalPresentationStyle = .fullScreen
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        defer { pendingBackup = nil }
+        guard !urls.isEmpty else {
+            pendingBackup?.reject("Backup export failed")
+            return
+        }
+        pendingBackup?.resolve()
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        pendingBackup?.reject("Backup export cancelled")
+        pendingBackup = nil
     }
 
     @objc func vault(_ invoke: Invoke) throws {

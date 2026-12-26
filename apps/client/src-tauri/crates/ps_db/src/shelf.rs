@@ -17,6 +17,9 @@ pub struct ShelfBook {
     pub language: Option<String>,
     pub format: String,
     pub cover_url: Option<String>,
+    /// Ratio of the selected asset, falling back to the highest-resolution shelf variant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_aspect_ratio: Option<f64>,
     pub group_ids: Vec<String>,
     pub storage_mode: String,
     pub binding_status: String,
@@ -49,9 +52,12 @@ impl Partition {
         let personal = self.scope == "device";
         let mut q=self.db.prepare("SELECT b.id,b.stable_identity,coalesce(o.title,b.title),coalesce(o.author,b.author,''),coalesce(o.description,b.description),b.publisher,b.isbn,b.language,b.format,coalesce(o.cover_asset_id,b.cover_asset_id),b.storage_mode,coalesce(f.status,'ready'),CASE WHEN json_valid(p.current_locator) THEN coalesce(json_extract(p.current_locator,'$.chapterIndex'),0) ELSE 0 END,
  (SELECT count(*) FROM spine_items WHERE book_id=b.id),
- strftime('%Y-%m-%dT%H:%M:%fZ',b.last_opened_at/1000.0,'unixepoch'),strftime('%Y-%m-%dT%H:%M:%fZ',coalesce(nullif(b.imported_at,0),b.created_at)/1000.0,'unixepoch'),b.file_size_bytes,(b.availability='ready' AND coalesce(f.status,'ready')='ready'),coalesce(b.remote_ref,b.id),b.slug,coalesce(p.reading_round,1)
+ strftime('%Y-%m-%dT%H:%M:%fZ',b.last_opened_at/1000.0,'unixepoch'),strftime('%Y-%m-%dT%H:%M:%fZ',coalesce(nullif(b.imported_at,0),b.created_at)/1000.0,'unixepoch'),b.file_size_bytes,(b.availability='ready' AND coalesce(f.status,'ready')='ready'),coalesce(b.remote_ref,b.id),b.slug,coalesce(p.reading_round,1),
+ coalesce((SELECT 1.0*a.width/a.height FROM assets a WHERE a.book_id=b.id AND a.id=coalesce(o.cover_asset_id,b.cover_asset_id) AND a.kind='cover' AND a.state='ready' AND a.width>0 AND a.height>0),
+          (SELECT 1.0*v.width/v.height FROM cover_variants v WHERE v.book_id=b.id AND v.width>0 AND v.height>0 ORDER BY v.width DESC LIMIT 1))
  FROM local_books b LEFT JOIN book_metadata_overrides o ON o.book_id=b.id LEFT JOIN file_bindings f ON f.book_id=b.id LEFT JOIN reading_progress p ON p.book_id=b.id
- WHERE b.availability!='quarantine' AND b.status!='taken_down' AND ((?1 AND b.source_kind IN ('local','personal_cloud')) OR (NOT ?1 AND b.source_kind='reading_book' AND b.enrolled=1)) ORDER BY b.last_opened_at DESC")?;
+ WHERE b.availability!='quarantine' AND b.status!='taken_down' AND ((?1 AND b.source_kind IN ('local','personal_cloud')) OR (NOT ?1 AND b.source_kind='reading_book' AND b.enrolled=1
+ AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id))) ORDER BY b.last_opened_at DESC")?;
         let mut result = Vec::new();
         let mut rows = q.query([personal])?;
         while let Some(r) = rows.next()? {
@@ -69,6 +75,7 @@ impl Partition {
                 )
                 .optional()?
                 .unwrap_or_default();
+            let cover = r.get::<_, Option<String>>(9)?.filter(|v| safe_key(v));
             result.push(ShelfBook {
                 id,
                 origin: if personal { "local" } else { "coreading" }.into(),
@@ -84,10 +91,8 @@ impl Partition {
                 } else {
                     "COREADING".into()
                 },
-                cover_url: r
-                    .get::<_, Option<String>>(9)?
-                    .filter(|v| safe_key(v))
-                    .map(|v| format!("cover:{v}")),
+                cover_aspect_ratio: if cover.is_some() { r.get(21)? } else { None },
+                cover_url: cover.map(|v| format!("cover:{v}")),
                 group_ids: groups,
                 storage_mode: r.get(10)?,
                 binding_status: r.get(11)?,
@@ -137,7 +142,7 @@ impl Partition {
         if let Some(asset) = cover {
             ensure!(safe_key(asset));
         }
-        self.db.execute("INSERT INTO book_metadata_overrides(book_id,title,author,description,cover_asset_id) VALUES(?,?,?,?,?) ON CONFLICT(book_id) DO UPDATE SET title=excluded.title,author=excluded.author,description=excluded.description,cover_asset_id=excluded.cover_asset_id,revision=revision+1",params![id,title,author,description,cover])?;
+        self.db.execute("INSERT INTO book_metadata_overrides(book_id,title,author,description,cover_asset_id) VALUES(?,?,?,?,?) ON CONFLICT(book_id) DO UPDATE SET title=coalesce(excluded.title,title),author=coalesce(excluded.author,author),description=coalesce(excluded.description,description),cover_asset_id=coalesce(excluded.cover_asset_id,cover_asset_id),revision=revision+1",params![id,title,author,description,cover])?;
         Ok(())
     }
     pub fn reset_metadata(&self, id: &str) -> Result<()> {
@@ -147,14 +152,18 @@ impl Partition {
     }
     pub fn navigate(&self, id: &str, chapter: usize, offset: usize) -> Result<()> {
         let locator = serde_json::json!({"chapterIndex":chapter,"offset":offset}).to_string();
-        ensure!(self.db.execute("INSERT INTO reading_progress(book_id,current_locator,furthest_locator,furthest_index,furthest_offset,updated_at)
+        let tx = self.db.unchecked_transaction()?;
+        ensure!(tx.execute("INSERT INTO reading_progress(book_id,current_locator,furthest_locator,furthest_index,furthest_offset,updated_at)
  SELECT ?1,?2,?2,?3,?4,unixepoch()*1000 WHERE EXISTS(SELECT 1 FROM spine_items WHERE book_id=?1 AND ordinal=?3)
  ON CONFLICT(book_id) DO UPDATE SET current_locator=?2,updated_at=excluded.updated_at,
  (furthest_locator,furthest_index,furthest_offset)=(SELECT CASE WHEN ahead THEN ?2 ELSE furthest_locator END,CASE WHEN ahead THEN ?3 ELSE furthest_index END,CASE WHEN ahead THEN ?4 ELSE furthest_offset END FROM (SELECT (?3,?4)>(furthest_index,furthest_offset) AS ahead))",params![id,locator,chapter,offset])?==1);
-        self.db.execute(
-            "UPDATE local_books SET last_opened_at=unixepoch()*1000 WHERE id=?",
-            [id],
-        )?;
+        ensure!(
+            tx.execute(
+                "UPDATE local_books SET last_opened_at=unixepoch()*1000 WHERE id=?",
+                [id],
+            )? == 1
+        );
+        tx.commit()?;
         Ok(())
     }
     /// Call only after effective end-of-chapter reading or explicit manual confirmation.

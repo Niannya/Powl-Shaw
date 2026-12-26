@@ -9,6 +9,7 @@
 import { cacheLife, cacheTag } from "next/cache";
 
 import {
+  CACHE_TAGS,
   SEARCH_SORT_KEYS,
   SEARCH_VIEW_MODES,
   isTrackVariant,
@@ -710,7 +711,12 @@ export async function searchDirectoryWorks(
 async function getPublicFacets() {
   "use cache";
   cacheLife("hours");
-  cacheTag("works-index", "events-index", "home", "search-facets", "public-profiles");
+  cacheTag(
+    CACHE_TAGS.eventsIndex(),
+    CACHE_TAGS.home(),
+    CACHE_TAGS.searchFacets(),
+    CACHE_TAGS.publicProfiles(),
+  );
   return loadFacets((await getDatabase()).client, {});
 }
 
@@ -731,8 +737,7 @@ export async function getSearchDirectoryWorks(
 ): Promise<SearchPageViewDto> {
   "use cache";
   cacheLife("minutes");
-  cacheTag("search-facets");
-  cacheTag("events-index", "public-profiles");
+  cacheTag(CACHE_TAGS.searchFacets(), CACHE_TAGS.eventsIndex(), CACHE_TAGS.publicProfiles());
   const handle = await getDatabase();
   return searchDirectoryWorks(handle.client, filter, {}, getPublicFacets());
 }

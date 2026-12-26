@@ -174,7 +174,9 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
         "unsupported or protected book"
     );
     let header_len = long(&head, 20)?;
-    ensure!(header_len <= head.len());
+    ensure!(header_len <= head.len().saturating_sub(16));
+    let count = short(&head, 8)?;
+    ensure!(count < n);
     let enc = match long(&head, 28)? {
         1252 => encoding_rs::WINDOWS_1252,
         65001 => encoding_rs::UTF_8,
@@ -185,18 +187,20 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
         title: decode(slice(&head, long(&head, 84)?, long(&head, 88)?)?),
         ..Meta::default()
     };
-    if long(&head, 128)? & 64 != 0 {
+    if header_len >= 116 && long(&head, 128)? & 64 != 0 {
         let start = 16 + header_len;
         ensure!(slice(&head, start, 4)? == b"EXTH");
-        let mut pos = start + 12;
-        let count = long(&head, start + 8)?;
-        ensure!(count <= 10000);
+        let exth = slice(&head, start, long(&head, start + 4)?)?;
+        let mut pos = 12;
+        let fields = long(exth, 8)?;
+        ensure!(fields <= 10000);
+        let first_image = long(&head, 108)?;
         let mut image = [None, None];
-        for _ in 0..count {
-            let tag = long(&head, pos)?;
-            let len = long(&head, pos + 4)?;
+        for _ in 0..fields {
+            let tag = long(exth, pos)?;
+            let len = long(exth, pos + 4)?;
             ensure!(len >= 8);
-            let data = slice(&head, pos + 8, len - 8)?;
+            let data = slice(exth, pos + 8, len - 8)?;
             pos += len;
             match tag {
                 100 => meta.author = decode(data),
@@ -205,13 +209,24 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
                 104 => meta.isbn = decode(data),
                 503 => meta.title = decode(data),
                 524 => meta.language = decode(data),
-                201 | 202 => image[tag - 201] = long(&head, 108)?.checked_add(long(data, 0)?),
+                201 | 202 if data.len() == 4 && first_image != u32::MAX as usize => {
+                    let offset = long(data, 0)?;
+                    if offset != u32::MAX as usize
+                        && let Some(index) = first_image.checked_add(offset)
+                        && index > count
+                        && index < n
+                    {
+                        image[tag - 201] = Some(index);
+                    }
+                }
                 _ => {}
             }
         }
-        if let Some(index) = image.into_iter().flatten().find(|i| *i < n) {
-            meta.cover = Some(record(f, &offsets, index)?);
-        }
+        // EXTH order is arbitrary. Try the full-size cover before the thumbnail.
+        meta.cover = image
+            .into_iter()
+            .flatten()
+            .find_map(|index| record(f, &offsets, index).and_then(decode_cover).ok());
     }
     let flags = if header_len >= 228 {
         short(&head, 242)?
@@ -229,10 +244,9 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
     } else {
         None
     };
+    let mut body_decoder = enc.new_decoder_without_bom_handling();
     let mut text = Vec::new();
     let mut total = 0u64;
-    let count = short(&head, 8)?;
-    ensure!(count < n);
     for i in 1..=count {
         let raw = record(f, &offsets, i)?;
         let data = strip(&raw, flags)?;
@@ -257,7 +271,15 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
                     .rposition(|b| *b == b'>')
                     .map_or(text.len(), |p| p + 1)
             };
-            let html = decode(&text[..end]);
+            let cap = body_decoder
+                .max_utf8_buffer_length(end)
+                .context("mobi decode buffer overflow")?;
+            let mut html = String::with_capacity(cap);
+            let (result, _, _) = body_decoder.decode_to_string(&text[..end], &mut html, i == count);
+            ensure!(
+                matches!(result, encoding_rs::CoderResult::InputEmpty),
+                "mobi decode truncated"
+            );
             let plain = ammonia_text(&html)?;
             sink.chapter(&format!("part-{i}"), &meta.title, &html, &[plain], false)?;
             text.drain(..end);

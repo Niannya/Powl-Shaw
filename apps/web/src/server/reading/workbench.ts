@@ -17,6 +17,27 @@ export type WorkbenchResult =
   | { readonly ok: true; readonly workbench: ReadingWorkbenchDto }
   | { readonly ok: false; readonly reason: WorkbenchDenial };
 
+// Both loaders use the same permission queries. Share only this workbench's
+// resolved rows, keyed by the full statement and its viewer/book/chapter
+// bindings. The bubble batch still runs its own live membership predicates.
+function chapterReader(client: LibsqlClient): Pick<LibsqlClient, "execute" | "batch"> {
+  const reads = new Map<string, ReturnType<LibsqlClient["execute"]>>();
+  return {
+    execute(statement, args?: Parameters<LibsqlClient["execute"]>[1]) {
+      if (typeof statement === "string") return client.execute(statement, args);
+      if (!statement.sql.startsWith("SELECT ")) return client.execute(statement);
+      const key = JSON.stringify(statement);
+      let read = reads.get(key);
+      if (!read) {
+        read = client.execute(statement);
+        reads.set(key, read);
+      }
+      return read;
+    },
+    batch: client.batch.bind(client),
+  };
+}
+
 function coReaderOptions(
   bubbles: readonly (MarginBubbleViewDto & { readonly readerKey?: string })[],
 ) {
@@ -41,7 +62,8 @@ export async function loadReadingWorkbench(
   bookSlug: string,
   chapterIndex: number | null,
 ): Promise<WorkbenchResult> {
-  const candidate = await findReadingBookBySlug(client, bookSlug);
+  const reader = chapterReader(client);
+  const candidate = await findReadingBookBySlug(reader, bookSlug);
   if (!candidate || candidate.status === "taken_down") return { ok: false, reason: "not_found" };
 
   const shells = await listReadingChapterShells(client, candidate.id);
@@ -54,7 +76,7 @@ export async function loadReadingWorkbench(
   const firstIndex = currentShells[0]?.chapterIndex ?? 1;
   const lastIndex = currentShells.at(-1)?.chapterIndex ?? firstIndex;
   const initialEnrollment =
-    chapterIndex === null ? await findEnrollment(client, candidate.id, actorId) : null;
+    chapterIndex === null ? await findEnrollment(reader, candidate.id, actorId) : null;
   const requested =
     chapterIndex ??
     initialEnrollment?.current_chapter_index ??
@@ -66,7 +88,7 @@ export async function loadReadingWorkbench(
   const resolved = historical
     ? chapterIndex
     : Math.min(Math.max(requested ?? firstIndex, firstIndex), lastIndex);
-  const lookup = await loadChapterAccess(client, candidate.id, actorId, resolved);
+  const lookup = await loadChapterAccess(reader, candidate.id, actorId, resolved);
   if (!lookup.ok) {
     const { reason } = lookup;
     return {
@@ -79,8 +101,16 @@ export async function loadReadingWorkbench(
 
   const [tocChapters, bubbleResult] = await Promise.all([
     loadReadingToc(client, book, enrollment),
-    listMarginBubbles(client, actorId, { bookSlug: book.slug, chapterIndex: resolved }),
+    access.canWriteBubbles
+      ? listMarginBubbles(reader, actorId, {
+          bookSlug: book.slug,
+          chapterIndex: chapter.chapter_index,
+        })
+      : { ok: true as const, bubbles: [] },
   ]);
+  if (!tocChapters.some((entry) => entry.chapterIndex === resolved)) {
+    return { ok: false, reason: "not_found" };
+  }
   if (!bubbleResult.ok) {
     return {
       ok: false,

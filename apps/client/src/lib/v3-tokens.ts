@@ -71,6 +71,19 @@ export const INTERFACE_PAPERS: readonly InterfacePaperSpec[] = [
   },
 ];
 
+export const SHELL_SURFACE_RAILS: Readonly<{
+  readonly day: string;
+  readonly night: Readonly<Record<InterfacePaper, string>>;
+}> = {
+  day: "#f3f1ec",
+  night: {
+    washi: "#12110f",
+    porcelain: "#101113",
+    dawn: "#0d1116",
+    gallery: "#101012",
+  },
+};
+
 export interface ReadingPaperSpec {
   readonly key: DayReadingPaper | NightReadingPaper;
   readonly label: string;
@@ -322,6 +335,10 @@ export function computePaperIndex(stableIdentity: string): PaperIndex {
 export function resolveShellSurfaceHex(paper: InterfacePaper, isDark: boolean): string {
   const spec = INTERFACE_PAPERS.find((item) => item.key === paper) ?? INTERFACE_PAPERS[0]!;
   return isDark ? spec.night.page : spec.day.page;
+}
+
+export function resolveRailSurfaceHex(paper: InterfacePaper, isDark: boolean): string {
+  return isDark ? SHELL_SURFACE_RAILS.night[paper] : SHELL_SURFACE_RAILS.day;
 }
 
 export function resolveReadingPaperPalette(params: {

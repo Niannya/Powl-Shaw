@@ -149,8 +149,8 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
         firstLineIndent,
       ])
     : "";
-  const previewUrl = seed ? (previewState?.url ?? null) : null;
-  const previewReady = Boolean(seed && previewState && previewState.key === renderKey);
+  const previewUrl = seed && previewState?.key === renderKey ? previewState.url : null;
+  const previewReady = Boolean(previewUrl);
   const fontLoading = Boolean(seed && fontLoadingKey === renderKey);
 
   useEffect(() => {
@@ -448,7 +448,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       .catch(() => finishCopy("unsupported"));
   };
 
-  const showMobileLongPressHint = !isNative && isCoarsePointer && Boolean(previewUrl);
+  const showMobileLongPressHint = !isNative && isCoarsePointer && previewReady;
 
   return (
     <PaperDialog
@@ -477,6 +477,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
               <div className="grid place-items-center">
                 <canvas
                   ref={canvasRef}
+                  role="img"
                   aria-hidden={previewReady ? "true" : undefined}
                   aria-label={
                     previewReady ? undefined : `${p5.shareCardDialogTitle}：${seed.sourceTitle}`
@@ -488,11 +489,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                   <img
                     src={previewUrl}
                     alt={`${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
-                    className={`col-start-1 row-start-1 block max-h-[30dvh] w-auto max-w-full border border-[var(--border-hair)] select-none sm:max-h-[58vh] ${
-                      previewReady
-                        ? "pointer-events-auto opacity-100"
-                        : "pointer-events-none opacity-0"
-                    }`}
+                    className="col-start-1 row-start-1 block max-h-[30dvh] w-auto max-w-full border border-[var(--border-hair)] select-none sm:max-h-[58vh]"
                   />
                 ) : null}
               </div>

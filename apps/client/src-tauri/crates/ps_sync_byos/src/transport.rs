@@ -5,7 +5,7 @@ use reqwest::{
     blocking::{Client, RequestBuilder, Response},
     redirect::Policy,
 };
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 use time::{OffsetDateTime, macros::format_description};
 
 pub trait Cloud {
@@ -165,7 +165,64 @@ impl Remote {
             }
         })
     }
+
+    pub fn test_connection(&self) -> Result<()> {
+        let response = if matches!(self.credentials, Credentials::Basic(..)) {
+            self.request(
+                Method::from_bytes(b"PROPFIND")?,
+                "",
+                "",
+                b"",
+                OffsetDateTime::now_utc(),
+            )?
+            .header("Depth", "0")
+            .header("Content-Length", "0")
+            .send()?
+        } else {
+            self.request(Method::HEAD, "", "", &[], OffsetDateTime::now_utc())?
+                .send()?
+        };
+        ensure!(
+            response.status().is_success() || response.status().as_u16() == 207,
+            "cloud_probe_http_{}",
+            response.status().as_u16()
+        );
+        Ok(())
+    }
 }
+const MAX_S3_PAGES: usize = 1024;
+
+fn next_s3_token(
+    doc: &roxmltree::Document<'_>,
+    seen: &mut HashSet<String>,
+) -> Result<Option<String>> {
+    let field = |name: &str| {
+        doc.descendants()
+            .find(|n| n.has_tag_name(name))
+            .and_then(|n| n.text())
+    };
+    match field("IsTruncated").map(str::trim) {
+        Some("false") => return Ok(None),
+        Some("true") => {}
+        _ => anyhow::bail!("incomplete listing: invalid S3 truncation flag"),
+    }
+    // Every prior page supplied a distinct token. Count this page too,
+    // even if none of its keys passed the prefix and path checks.
+    ensure!(
+        seen.len() + 1 < MAX_S3_PAGES,
+        "incomplete listing: S3 page limit exceeded"
+    );
+    let next = field("NextContinuationToken")
+        .filter(|token| !token.trim().is_empty())
+        .context("incomplete listing: missing S3 continuation token")?;
+    // Keep a fixed-size fingerprint per opaque token, not whole XML-sized strings.
+    ensure!(
+        seen.insert(digest(next)),
+        "incomplete listing: repeated S3 continuation token"
+    );
+    Ok(Some(format!("continuation-token={}&", encode(next))))
+}
+
 impl Cloud for Remote {
     fn put_new(&self, key: &str, body: &[u8]) -> Result<()> {
         ensure!(body.len() <= MAX_SEGMENT);
@@ -194,6 +251,7 @@ impl Cloud for Remote {
         ensure!(safe(prefix));
         let s3 = matches!(self.credentials, Credentials::S3 { .. });
         let mut token = String::new();
+        let mut seen = HashSet::new();
         let mut keys = Vec::new();
         loop {
             let req = if s3 {
@@ -212,7 +270,8 @@ impl Cloud for Remote {
                 .body("<d:propfind xmlns:d='DAV:'><d:prop><d:getetag/></d:prop></d:propfind>")
             };
             let raw = String::from_utf8(read(req.send()?, 4 << 20)?)?;
-            let doc = roxmltree::Document::parse(&raw)?;
+            let doc =
+                roxmltree::Document::parse(&raw).context("incomplete listing: invalid XML")?;
             for node in doc
                 .descendants()
                 .filter(|n| n.has_tag_name(if s3 { "Key" } else { "href" }))
@@ -233,26 +292,46 @@ impl Cloud for Remote {
                     keys.push(key);
                 }
             }
-            ensure!(keys.len() <= 100000);
-            if !s3
-                || !doc
-                    .descendants()
-                    .any(|n| n.has_tag_name("IsTruncated") && n.text() == Some("true"))
-            {
+            ensure!(
+                keys.len() <= 100_000,
+                "incomplete listing: key limit exceeded"
+            );
+            if !s3 {
                 break;
             }
-            let next = doc
-                .descendants()
-                .find(|n| n.has_tag_name("NextContinuationToken"))
-                .and_then(|n| n.text())
-                .context("listing truncated")?;
-            let next = format!("continuation-token={}&", encode(next));
-            ensure!(next != token);
+            let Some(next) = next_s3_token(&doc, &mut seen)? else {
+                break;
+            };
             token = next;
         }
         Ok(keys)
     }
 }
+
+#[test]
+fn s3_listing_rejects_cycles_missing_tokens_and_excess_pages() -> Result<()> {
+    let mut seen = HashSet::new();
+    let mut page = |token: &str| {
+        let xml = format!(
+            "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>{token}</NextContinuationToken></ListBucketResult>"
+        );
+        next_s3_token(&roxmltree::Document::parse(&xml)?, &mut seen)
+    };
+    assert_eq!(page("a+")?.as_deref(), Some("continuation-token=a%2B&"));
+    assert!(page("b")?.is_some());
+    assert!(page("a+").is_err());
+    assert!(page(" ").is_err());
+    for n in 2..MAX_S3_PAGES - 1 {
+        assert!(page(&n.to_string())?.is_some());
+    }
+    assert!(page("overflow").is_err());
+    let last = roxmltree::Document::parse(
+        "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+    )?;
+    assert!(next_s3_token(&last, &mut seen)?.is_none());
+    Ok(())
+}
+
 #[test]
 fn requests() -> Result<()> {
     let t = OffsetDateTime::from_unix_timestamp(1369353600)?;

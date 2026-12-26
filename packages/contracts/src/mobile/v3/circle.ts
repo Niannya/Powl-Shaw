@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleText } from "../../text-validation.ts";
 import {
   cursorPageRequestSchema as page,
   cursorPageResponseSchema as paged,
@@ -60,6 +61,7 @@ export const circleShareSaveInput = z.discriminatedUnion("kind", [
     ...edit.shape,
     kind: z.literal("book"),
     bookIdentity: ref,
+    reuseMatching: z.boolean().optional(),
   }),
   list
     .extend({ ...edit.shape, listId: ref.optional(), items: z.array(listItem).min(1).max(100) })
@@ -90,18 +92,43 @@ export const circleExcerptSaveInput = excerpt
   .refine(
     (e) =>
       (e.excerptRef !== undefined || e.expectedRevision === 0) &&
-      !!(e.quoteText.trim() || e.noteText.trim()),
+      (hasVisibleText(e.quoteText) || hasVisibleText(e.noteText)),
   );
+const interaction = { excerptRef: ref, entityKind: z.enum(["excerpt", "list"]).optional() };
 export const circleExcerptReplyInput = write.extend({
-  excerptRef: ref,
-  body: z.string().trim().min(1).max(1000),
+  ...interaction,
+  body: z.string().trim().min(1).max(1000).refine(hasVisibleText),
 });
-export const circleExcerptReactInput = reaction.extend({ excerptRef: ref });
+export const circleExcerptReactInput = reaction.extend({
+  ...interaction,
+  entityKind: z.enum(["excerpt", "list", "salon"]).optional(),
+});
 const entity = z.strictObject({ kind: z.enum(["bubble", "excerpt", "list"]), entityRef: ref });
 export const circleValidateInput = z.strictObject({ refs: z.array(entity).max(100) });
 export const circleValidateOutput = z.strictObject({ valid: z.array(entity).max(100) });
 export const circleFeedInput = page.extend({ kind: entity.shape.kind.optional() });
-const activity = z.strictObject({ entityRef: ref, createdAt: timestamp, author: ref });
+const activity = z.strictObject({
+  entityRef: ref,
+  createdAt: timestamp,
+  author: ref,
+  authorAvatarUrl: z.string().nullish(),
+  bookCoverUrl: z.string().nullish(),
+  likeCount: z.int().nonnegative().optional(),
+  viewerLiked: z.boolean().optional(),
+  replyCount: z.int().nonnegative().optional(),
+  replies: z
+    .array(
+      z.strictObject({
+        id: ref,
+        authorName: ref,
+        authorAvatarUrl: z.string().nullish(),
+        body: z.string(),
+        createdAt: timestamp,
+      }),
+    )
+    .max(20)
+    .optional(),
+});
 export const circleFeedOutput = paged(
   z.discriminatedUnion("kind", [
     activity.extend({

@@ -12,6 +12,7 @@
  * Custom CSS source requires publication and explicit author consent.
  */
 import {
+  CACHE_TAGS,
   toPublicCommentDto,
   toPublicCustomCssSource,
   toPublicWorkChapterDto,
@@ -89,7 +90,7 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
 async function cachedPublishedCatalogue() {
   "use cache";
   cacheLife("hours");
-  cacheTag("works-index", "home");
+  cacheTag(CACHE_TAGS.home());
   return loadPublishedCatalogue((await getDatabase()).client);
 }
 

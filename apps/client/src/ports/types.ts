@@ -14,6 +14,7 @@ export type BookFormat =
   "EPUB" | "FIXED_EPUB" | "TXT" | "MD" | "CBZ" | "ZIP" | "MOBI" | "AZW3" | "COREADING";
 
 export type ShelfBookOrigin = "local" | "coreading";
+export type TxtEncoding = "auto" | "utf-8" | "gb18030" | "big5" | "shift_jis";
 export type StorageMode = "copy" | "link";
 export type FileBindingStatus = "ready" | "missing" | "permission_lost" | "changed" | "offline";
 
@@ -28,6 +29,7 @@ export interface ShelfBook {
   readonly isbn?: string;
   readonly language?: string;
   readonly format: BookFormat;
+  readonly txtEncoding?: TxtEncoding;
   readonly coverUrl?: string | null;
   readonly coverAspectRatio?: number;
   readonly groupIds: readonly string[];
@@ -69,6 +71,12 @@ export interface ReaderChapter {
   readonly imageHeight?: number;
 }
 
+export interface ReloadedTxt {
+  readonly chapters: readonly ReaderChapter[];
+  readonly marks: readonly ReaderHighlightMark[];
+  readonly bookmarks: readonly ReaderBookmark[];
+}
+
 export interface ReaderParagraph {
   readonly index: number;
   readonly id: string;
@@ -78,6 +86,8 @@ export interface ReaderParagraph {
     readonly id: string;
     readonly label: string;
     readonly body: string;
+    readonly startUtf16?: number;
+    readonly endUtf16?: number;
   }[];
   readonly imageUrl?: string;
   readonly imageAlt?: string;
@@ -85,6 +95,7 @@ export interface ReaderParagraph {
 
 export interface ReaderHighlightMark {
   readonly id: string;
+  readonly partition?: "personal" | "account";
   readonly bookId: string | null;
   readonly bookTitle: string;
   readonly bookAuthor: string;
@@ -136,6 +147,51 @@ export interface ReaderTypographyPrefs {
   readonly defaultHighlightStyle: HighlightStyle;
 }
 
+/** Only explicitly changed fields shadow the global reader preferences. */
+export interface BookTypographyOverride {
+  readonly fontFamily?: ReaderTypographyPrefs["fontKey"];
+  readonly fontSizePx?: number;
+  readonly lineHeight?: number;
+  readonly marginLevel?: ReaderTypographyPrefs["marginPreset"];
+  readonly layoutMode?: WritingDirection;
+  readonly pageTurnAnimation?: PageTurnMode;
+  readonly spreadColumns?: 1 | 2;
+  readonly usePublisherStyles?: boolean;
+}
+
+export interface BookJourneySummary {
+  readonly bookId: string;
+  readonly totalCreditedSeconds: number;
+  readonly recentSessions: readonly {
+    readonly startedAt: string;
+    readonly endedAt: string;
+    readonly seconds: number;
+  }[];
+  readonly markCount: number;
+  readonly noteCount: number;
+  readonly chaptersTotal: number;
+  readonly chaptersCompleted: number;
+  readonly chapterItems?: readonly {
+    readonly index: number;
+    readonly key: string;
+    readonly title: string;
+    readonly completed: boolean;
+  }[];
+  readonly nextCursor?: number | null;
+}
+
+export interface WishItem {
+  readonly key: string;
+  readonly sourceKind: "coreading" | "booklist" | "salon_collection" | "salon_work";
+  readonly sourceId: string;
+  readonly title: string;
+  readonly author?: string;
+  readonly workSlug?: string;
+  readonly postId?: string;
+  readonly bookId?: string;
+  readonly createdAt: string;
+}
+
 export interface AppearancePrefs {
   readonly themePreference: ThemePreference;
   readonly interfacePaper: InterfacePaper;
@@ -163,6 +219,7 @@ export interface UserSession {
   readonly avatarUrl: string | null;
   readonly role: string;
   readonly primaryPenName: string;
+  readonly authorSlug?: string | null;
 }
 
 export interface DeviceSessionInfo {
@@ -194,7 +251,24 @@ export interface CoReadingBookSummary {
   readonly concludedAt?: string | null;
 }
 
-export interface CoReadingBubbleItem {
+interface CoReadingQuoteAnchor {
+  readonly charOffsetStart?: number | null;
+  readonly charOffsetEnd?: number | null;
+  readonly quotePrefix?: string | null;
+  readonly quoteSuffix?: string | null;
+}
+
+export interface CoReadingBubbleInput extends CoReadingQuoteAnchor {
+  readonly bookId: string;
+  readonly chapterIndex: number;
+  readonly paragraphIndex: number;
+  readonly quoteText: string;
+  readonly body: string;
+  readonly visibility: "public" | "private_self";
+}
+
+export interface CoReadingBubbleItem extends CoReadingQuoteAnchor {
+  readonly isMine?: boolean;
   readonly id: string;
   readonly bookId: string;
   readonly chapterIndex: number;
@@ -218,6 +292,7 @@ export interface CoReadingBubbleItem {
 }
 
 export interface CoReadingEssayItem {
+  readonly revision?: number;
   readonly id: string;
   readonly bookId: string;
   readonly title: string;
@@ -239,7 +314,19 @@ export interface CoReadingMatrixRow {
   readonly totalMinutes: number;
 }
 
+export interface CircleExcerptInput {
+  readonly bookId?: string;
+  readonly bookTitle: string;
+  readonly bookAuthor: string;
+  readonly quoteText: string;
+  readonly commentary: string;
+  readonly policyMask: number;
+  /** Percentage points, 0–100. Only sent with the progress policy bit. */
+  readonly progressPercent?: number;
+}
+
 export interface CircleFeedEntry {
+  readonly visibility?: string;
   readonly id: string;
   readonly kind: "coreading_bubble" | "local_excerpt" | "book_list";
   readonly authorName: string;
@@ -250,6 +337,7 @@ export interface CircleFeedEntry {
   readonly bookTitle?: string;
   readonly bookAuthor?: string;
   readonly bookCoverUrl?: string | null;
+  readonly progressPercent?: number | null;
   readonly chapterLabel?: string;
   readonly coReadingSlug?: string;
   readonly listTitle?: string;
@@ -265,10 +353,15 @@ export interface CircleFeedEntry {
   readonly replies: readonly {
     readonly id: string;
     readonly authorName: string;
+    readonly authorAvatarUrl?: string | null;
     readonly body: string;
     readonly createdAt: string;
   }[];
 }
+
+export type LocalBackupImportResult =
+  | { restored: false; cancelled: true }
+  | { restored: true; booksRestored: number; marksRestored: number; groupsRestored: number };
 
 export interface PowlshawBulletinItem {
   readonly id: string;
@@ -280,14 +373,35 @@ export interface PowlshawBulletinItem {
 }
 
 export interface SalonPostItem {
+  readonly visibility?: string;
   readonly id: string;
   readonly kind: "folio" | "note" | "thread";
   readonly title: string;
   readonly summary: string;
   readonly body: string;
+  readonly sanitizedHtml?: string;
   readonly authorName: string;
   readonly authorAvatarUrl: string | null;
   readonly categoryLabel: string;
+  readonly prefixTag?: string | null;
+  readonly folioType?: "official_work" | "personal_collection";
+  readonly workSlug?: string;
+  readonly quoteText?: string;
+  readonly sourceWork?: {
+    readonly slug: string;
+    readonly title: string;
+    readonly penName: string;
+    readonly chapterSlug?: string;
+  } | null;
+  readonly linkedWorks?: readonly {
+    readonly slug: string;
+    readonly title: string;
+    readonly penName: string;
+    readonly trackLabel?: string;
+  }[];
+  readonly publishedMonth?: string;
+  readonly likeCount: number;
+  readonly viewerLiked: boolean;
   readonly entryCount?: number;
   readonly replyCount: number;
   readonly pinned?: boolean;
@@ -295,10 +409,30 @@ export interface SalonPostItem {
   readonly createdAt: string;
   readonly replies: readonly {
     readonly id: string;
+    readonly parentRef?: string | null;
     readonly authorName: string;
+    readonly authorAvatarUrl?: string | null;
     readonly body: string;
     readonly createdAt: string;
   }[];
+}
+
+export interface AppUpdateInfo {
+  readonly currentVersion: string;
+  readonly latestVersion: string;
+  readonly hasUpdate: boolean;
+  readonly tagName: string;
+  readonly title: string;
+  readonly notesSummary: readonly string[];
+  readonly publishedAt: string | null;
+  readonly downloadUrl: string | null;
+  readonly releaseUrl: string;
+}
+
+export interface ByosConnectionTestResult {
+  readonly ok: boolean;
+  readonly message: string;
+  readonly latencyMs: number;
 }
 
 export interface LibraryEventEdition {
@@ -324,7 +458,61 @@ export interface LibraryWorkSummary {
 
 export interface LibraryWorkContent extends LibraryWorkSummary {
   readonly allowBookshelf: false;
+  readonly chapterSlug?: string | null;
+  readonly sanitizedHtml: string;
   readonly subtitle?: string;
+  readonly penNames: readonly string[];
+  readonly editionTitle?: string;
+  readonly updatedStampLabel?: string | null;
+  readonly toc: readonly {
+    readonly slug: string;
+    readonly title: string;
+    readonly ordinal: number;
+    readonly wordCount?: number;
+    readonly isCurrent: boolean;
+  }[];
+  readonly currentChapter: {
+    readonly slug: string;
+    readonly title: string;
+    readonly ordinal: number;
+    readonly prevChapterSlug: string | null;
+    readonly nextChapterSlug: string | null;
+  } | null;
+  readonly sidenotes: readonly {
+    readonly id: string;
+    readonly anchorText?: string;
+    readonly label?: string;
+    readonly body: string;
+    readonly authorName?: string;
+  }[];
+  readonly backlinks: readonly {
+    readonly id: string;
+    readonly kind: "folio" | "event" | "thread" | "note";
+    readonly title: string;
+    readonly subtitle?: string;
+    readonly targetSlug?: string;
+    readonly trackSlug?: string;
+    readonly postId?: string;
+  }[];
+  readonly adjacent: {
+    readonly prev: {
+      readonly slug: string;
+      readonly title: string;
+      readonly penName: string;
+    } | null;
+    readonly next: {
+      readonly slug: string;
+      readonly title: string;
+      readonly penName: string;
+    } | null;
+  };
+  readonly comments: readonly {
+    readonly id: string;
+    readonly authorName: string;
+    readonly authorAvatarUrl?: string | null;
+    readonly body: string;
+    readonly createdAt: string;
+  }[];
   readonly paragraphs: readonly ReaderParagraph[];
 }
 
@@ -358,6 +546,7 @@ export interface ByosStatus {
   readonly provider: ByosProviderKind | null;
   readonly endpointLabel: string;
   readonly syncBookFiles: boolean;
+  readonly autoSyncOnLaunch?: boolean;
   readonly lastSyncAt: string | null;
   readonly pendingOps: number;
   readonly conflicts: readonly SyncConflictItem[];
@@ -383,6 +572,7 @@ export interface StorageUsageBreakdown {
 export interface AppLockConfig {
   readonly enabled: boolean;
   readonly hasPin: boolean;
+  readonly biometricSupported?: boolean;
   readonly biometricEnabled: boolean;
   readonly idleLockSeconds: number;
   readonly privacyMaskOnBackground: boolean;
@@ -390,6 +580,7 @@ export interface AppLockConfig {
 }
 
 export interface SystemChromeState {
+  readonly volumeTurnBlocked?: boolean;
   readonly surfaceHex: string;
   readonly isDarkIcons: boolean;
   readonly hideStatusBar: boolean;
@@ -401,4 +592,25 @@ export interface WatchRootItem {
   readonly path: string;
   readonly bookCount: number;
   readonly lastScannedAt: string | null;
+}
+
+export interface CustomReadingFont {
+  readonly id: string;
+  readonly name: string;
+  readonly family: string;
+  readonly fileName: string;
+  readonly url: string;
+  readonly bytes: number;
+}
+
+export interface PngSaveResult {
+  readonly saved: boolean;
+  readonly path?: string;
+}
+
+export interface RevocationEvent {
+  readonly bookSlug?: string | null;
+  readonly bookId: string;
+  readonly bookRef: string;
+  readonly status: string;
 }

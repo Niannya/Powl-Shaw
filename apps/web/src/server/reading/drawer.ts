@@ -57,25 +57,44 @@ export async function loadPrivateDrawer(
             FROM reading_essays e
             JOIN authors a ON a.id = e.author_id
             JOIN reading_books b ON b.id = e.book_id
+            LEFT JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
            WHERE a.claimed_by_user_id = ? AND e.visibility = 'members_only'
-             AND b.status <> 'taken_down' AND b.deleted_at IS NULL
+             AND b.status IN ('recruiting', 'active', 'concluded') AND b.taken_down_at IS NULL
+             AND COALESCE(b.deleted_from_status, '') <> 'taken_down'
+             AND (b.deleted_at IS NULL OR
+               (COALESCE(viewer.status = 'active' AND viewer.is_active = 1, 0) AND enr.id IS NOT NULL))
            ORDER BY e.updated_at DESC, e.id DESC
            LIMIT 50`,
-      args: [actorId],
+      args: [actorId, actorId],
     }),
     client.execute({
       sql: `SELECT m.id, m.target_type, m.note_text, m.created_at,
-                   CASE WHEN rb.status <> 'taken_down' AND rb.deleted_at IS NULL THEN rb.slug END AS book_slug,
+                   CASE WHEN rb.status IN ('recruiting', 'active', 'concluded')
+                              AND rb.taken_down_at IS NULL
+                              AND COALESCE(rb.deleted_from_status, '') <> 'taken_down'
+                              AND (rb.deleted_at IS NULL OR
+                                (COALESCE(viewer.status = 'active' AND viewer.is_active = 1, 0)
+                                  AND enr.id IS NOT NULL))
+                        THEN rb.slug END AS book_slug,
                    rc.chapter_index
             FROM margin_bubbles m
             LEFT JOIN reading_chapters rc
               ON m.target_type = 'book_chapter' AND rc.id = m.target_id
+             LEFT JOIN users viewer ON viewer.id = ?
+             LEFT JOIN reading_enrollments enr
+               ON enr.book_id = rc.book_id AND enr.user_id = viewer.id
             LEFT JOIN reading_books rb
-              ON rb.id = rc.book_id AND rb.status <> 'taken_down' AND rb.deleted_at IS NULL
+               ON rb.id = rc.book_id AND rb.status IN ('recruiting', 'active', 'concluded')
+              AND rb.taken_down_at IS NULL
+              AND COALESCE(rb.deleted_from_status, '') <> 'taken_down'
+              AND (rb.deleted_at IS NULL OR
+                (COALESCE(viewer.status = 'active' AND viewer.is_active = 1, 0)
+                  AND enr.id IS NOT NULL))
            WHERE m.user_id = ?
            ORDER BY m.created_at DESC, m.id DESC
            LIMIT 50`,
-      args: [actorId],
+      args: [actorId, actorId],
     }),
     pendingCount(client, actorId),
   ]);

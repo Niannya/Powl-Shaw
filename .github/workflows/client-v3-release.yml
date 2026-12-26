@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 3.0.1)"
+        description: "Release version without leading v (e.g. 3.0.2)"
         required: false
-        default: "3.0.1"
+        default: "3.0.2"
       platform:
         description: "Target platform(s)"
         type: choice
@@ -63,19 +63,21 @@ jobs:
           INPUT_PUBLISH_RELEASE: ${{ github.event.inputs.publish_release }}
         run: |
           set -euo pipefail
+          PLATFORM="${INPUT_PLATFORM:-all}"
+          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-15-intel}"
+          SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
             VERSION="${GITHUB_REF_NAME#app-v}"
             TAG="${GITHUB_REF_NAME}"
-            PLATFORM="all"
-            MACOS_RUNNER="macos-15-intel"
-            SHOULD_RELEASE="true"
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+              PLATFORM="all"
+              MACOS_RUNNER="macos-15-intel"
+              SHOULD_RELEASE="true"
+            fi
           else
             VERSION="${INPUT_VER#v}"
             [[ -n "$VERSION" ]] || VERSION="$(node -p 'require("./apps/client/package.json").version')"
             TAG="app-v${VERSION}"
-            PLATFORM="${INPUT_PLATFORM:-all}"
-            MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-15-intel}"
-            SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
           fi
           test "$(node -p 'require("./apps/client/package.json").version')" = "$VERSION"
           test "$(node -p 'require("./apps/web/src/config/mobile-releases/" + process.argv[1] + ".json").version' "$VERSION")" = "$VERSION"
@@ -106,6 +108,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/verify-client-copy.mjs
       - name: Contrast, Fonts, Assets, Client Build, Zero-Demo & Full Verify
         run: |
           node apps/web/scripts/verify-tokens-contrast.mjs
@@ -222,7 +225,12 @@ jobs:
               test -s "$outputs/mapping/$variant/configuration.txt"
             done
             test -s "$aab"
-            jarsigner -verify "$aab"
+            # Unsigned archives can exit zero. Require verification and the configured upload certificate.
+            jarsigner -verify -J-Duser.language=en -J-Duser.country=US "$aab" | grep -Fx 'jar verified.'
+            keytool -printcert -jarfile "$aab" -rfc | openssl x509 -outform DER > "$RUNNER_TEMP/aab-signer.der"
+            test -s "$RUNNER_TEMP/aab-signer.der"
+            keytool -exportcert -keystore "$POWLSHAW_KEYSTORE_FILE" -storepass:env POWLSHAW_KEYSTORE_PASSWORD \
+              -alias "$POWLSHAW_KEY_ALIAS" | cmp -s - "$RUNNER_TEMP/aab-signer.der"
             cp "$arm" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-arm64-release.apk"
             cp "$apk" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-release.apk"
             cp "$aab" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-release.aab"
@@ -391,36 +399,43 @@ jobs:
           pnpm --filter @powlshaw/client build
           node scripts/verify-v3-zero-demo.mjs apps/client/dist
           (cd apps/client/src-tauri && cargo build --release --lib --target aarch64-apple-ios)
-          pnpm --filter @powlshaw/client tauri ios init --ci --non-interactive || true
-          mkdir -p "${RUNNER_TEMP}/ios-out"
-          xcodeproj="$(find apps/client/src-tauri/gen/apple -maxdepth 2 -name '*.xcodeproj' | head -n 1 || true)"
-          if [[ -n "$xcodeproj" ]]; then
-            scheme="$(xcodebuild -list -project "$xcodeproj" | awk '/Schemes:/{f=1;next} f && NF{print $1; exit}')"
-            xcodebuild -project "$xcodeproj" \
-              -scheme "${scheme:-powlshaw-client_iOS}" \
-              -configuration Release \
-              -destination "generic/platform=iOS" \
-              -archivePath "${RUNNER_TEMP}/PowlShawV3.xcarchive" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              DEVELOPMENT_TEAM="" \
-              archive
-            mkdir -p "${RUNNER_TEMP}/ipa/Payload"
-            app_bundle="$(find "${RUNNER_TEMP}/PowlShawV3.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)"
-            cp -R "$app_bundle" "${RUNNER_TEMP}/ipa/Payload/"
-            (cd "${RUNNER_TEMP}/ipa" && zip -qry "${RUNNER_TEMP}/ios-out/PowlShaw-v${VERSION}-ios-unsigned.ipa" Payload)
-          else
-            cp apps/client/src-tauri/target/aarch64-apple-ios/release/libpowlshaw_client_lib.a "${RUNNER_TEMP}/ios-out/"
+          pnpm --filter @powlshaw/client tauri ios init --ci
+          xcodeproj="$(find apps/client/src-tauri/gen/apple -maxdepth 2 -type d -name '*.xcodeproj' | sed -n '1p')"
+          if [[ -z "$xcodeproj" ]]; then
+            echo "::error::Tauri iOS initialization produced no Xcode project" >&2
+            exit 1
           fi
+          scheme="$(xcodebuild -list -project "$xcodeproj" | awk '/Schemes:/{f=1;next} f && NF{print $1; exit}')"
+          xcodebuild -project "$xcodeproj" \
+            -scheme "${scheme:-powlshaw-client_iOS}" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${RUNNER_TEMP}/PowlShawV3.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+          app_bundle="$(find "${RUNNER_TEMP}/PowlShawV3.xcarchive/Products/Applications" -maxdepth 1 -type d -name '*.app' | sed -n '1p')"
+          if [[ -z "$app_bundle" ]]; then
+            echo "::error::Xcode archive contains no iOS app bundle" >&2
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/ios-out" "${RUNNER_TEMP}/ipa/Payload"
+          cp -R "$app_bundle" "${RUNNER_TEMP}/ipa/Payload/"
+          ipa="${RUNNER_TEMP}/ios-out/PowlShaw-v${VERSION}-ios-unsigned.ipa"
+          (cd "${RUNNER_TEMP}/ipa" && zip -qry "$ipa" Payload)
+          test -s "$ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: powlshaw-v3-ios
-          path: ${{ runner.temp }}/ios-out/*
+          path: ${{ runner.temp }}/ios-out/*-ios-unsigned.ipa
           if-no-files-found: error
 
   release:
     needs: [prepare, gates, build-android, build-windows, build-macos, build-linux, build-ios]
+    # Branch and tag runs may update the same release manifest.
+    concurrency: client-v3-publish-${{ needs.prepare.outputs.tag }}
     permissions:
       contents: write
     if: >-
@@ -428,6 +443,10 @@ jobs:
       needs.prepare.result == 'success' &&
       needs.gates.result == 'success' &&
       needs.prepare.outputs.should_release == 'true' &&
+      (needs.prepare.outputs.platform != 'apple' || (
+        needs.build-macos.result == 'success' &&
+        needs.build-ios.result == 'success'
+      )) &&
       (needs.prepare.outputs.platform != 'all' || (
         needs.build-android.result == 'success' &&
         needs.build-windows.result == 'success' &&
@@ -444,26 +463,71 @@ jobs:
           pattern: "powlshaw-v3-{android,windows,macos,linux,ios}"
           path: downloaded-artifacts
       - name: Assemble release assets, SHA-256 checksums, and release notes
+        id: assets
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          PLATFORM: ${{ needs.prepare.outputs.platform }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          for platform in android windows macos linux ios; do
+          for platform in android windows linux; do
             dir="downloaded-artifacts/powlshaw-v3-$platform"
             if [[ -d "$dir" ]]; then
-              find "$dir" -maxdepth 1 -type f \( -name "PowlShaw-v${VERSION}-*" -o -name libpowlshaw_client_lib.a \) -exec cp {} release-assets/ \;
+              find "$dir" -maxdepth 1 -type f -name "PowlShaw-v${VERSION}-*" -exec cp {} release-assets/ \;
             fi
           done
+          # A successful build alone does not guarantee every Apple download arrived.
+          require_asset() {
+            local file="downloaded-artifacts/powlshaw-v3-$1/PowlShaw-v${VERSION}-$2"
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              echo "::error::Missing or empty release asset: $file" >&2
+              exit 1
+            fi
+            cp "$file" release-assets/
+          }
+          case "$PLATFORM" in
+            all|apple|ios) require_asset ios ios-unsigned.ipa ;;
+          esac
+          case "$PLATFORM" in
+            all|apple|macos)
+              require_asset macos macos-arm64.zip
+              require_asset macos macos-x64.zip
+              ;;
+          esac
           test -n "$(ls -A release-assets)"
           ls -lh release-assets
           if compgen -G 'release-assets/*debug*' >/dev/null; then
             echo "::error::Refusing to publish debug artifact in GitHub Release" >&2
             exit 1
           fi
-          (cd release-assets && sha256sum * | sort -k2) > SHA256SUMS.txt
-          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum *) > SHA256SUMS.txt
+          if gh release view "$TAG" --json assets > existing-release.json; then
+            echo "existing=true" >> "$GITHUB_OUTPUT"
+            if [[ "$PLATFORM" != all ]]; then
+              # Keep only live assets not replaced by this run. Older uploads may lack a GitHub digest.
+              jq -r '.assets[] | select(.name != "SHA256SUMS.txt") | [.name, .digest] | @tsv' \
+                existing-release.json > existing-assets.tsv
+              while IFS=$'\t' read -r name digest; do
+                [[ -f "release-assets/$name" ]] && continue
+                if [[ "$digest" == sha256:* ]]; then
+                  hash="${digest#sha256:}"
+                else
+                  if [[ ! -f previous-sums.txt ]]; then
+                    gh release download "$TAG" --pattern SHA256SUMS.txt --output previous-sums.txt
+                  fi
+                  hash="$(awk -v name="$name" 'substr($0, 67) == name { print $1 }' previous-sums.txt)"
+                fi
+                if [[ ! "$hash" =~ ^[[:xdigit:]]{64}$ ]]; then
+                  echo "::error::Missing or invalid SHA-256 for retained asset $name" >&2
+                  exit 1
+                fi
+                printf '%s  %s\n' "$hash" "$name" >> SHA256SUMS.txt
+              done < existing-assets.tsv
+            fi
+          fi
+          LC_ALL=C sort -k2 SHA256SUMS.txt > release-assets/SHA256SUMS.txt
 
           cat <<EOF > release-notes.md
           ## 破晓 PowlShaw 全平台阅读器 v${VERSION}（Tauri v2）
@@ -489,11 +553,23 @@ jobs:
       - name: Publish or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          EXISTING_RELEASE: ${{ steps.assets.outputs.existing }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          # Only a new branch release may create a tag. Peel annotated tags to their commit.
+          tag_ref="refs/tags/$TAG"
+          remote_tag="$(git ls-remote --refs origin "$tag_ref")"
+          if [[ -n "$remote_tag" || "$EXISTING_RELEASE" == true || "$GITHUB_REF_TYPE" == tag ]]; then
+            git fetch --no-tags --depth=1 origin "$tag_ref"
+            tag_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::$TAG points to $tag_sha, but this build is $GITHUB_SHA" >&2
+              exit 1
+            fi
+          fi
+          if [[ "$EXISTING_RELEASE" == true ]]; then
             gh release edit "${TAG}" --title "破晓 PowlShaw App v${VERSION}" --notes-file release-notes.md --latest
             gh release upload "${TAG}" release-assets/* --clobber
           else

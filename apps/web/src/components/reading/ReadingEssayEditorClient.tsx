@@ -654,7 +654,7 @@ export function ReadingEssayEditorClient({
                 <button
                   type="button"
                   onClick={() => setVisibility("members_only")}
-                  className="inline-flex min-h-[34px] cursor-pointer items-center border border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-2.5 text-[12px] font-medium text-[var(--accent-vermilion-ink)]"
+                  className="ps-tap-44 inline-flex min-h-[34px] cursor-pointer items-center border border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-2.5 text-[12px] font-medium text-[var(--accent-vermilion-ink)]"
                 >
                   {p5.essaySwitchToMembersAction}
                 </button>
@@ -673,7 +673,7 @@ export function ReadingEssayEditorClient({
                 <button
                   type="button"
                   onClick={() => setPreviewMode((prev) => !prev)}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+                  className="ps-tap-44 inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
                 >
                   [ {previewMode ? p5.essayPreviewToggleEdit : p5.essayPreviewToggleShow} ]
                 </button>

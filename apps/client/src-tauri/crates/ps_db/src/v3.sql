@@ -37,10 +37,74 @@ CREATE TABLE IF NOT EXISTS migration_receipts(
 ) STRICT;
 CREATE TABLE IF NOT EXISTS quarantine(book_id TEXT PRIMARY KEY,reason TEXT NOT NULL,payload TEXT) STRICT;
 CREATE TABLE IF NOT EXISTS pending_unlinks(book_id TEXT,relative_path TEXT,PRIMARY KEY(book_id,relative_path)) STRICT;
+-- Independent of local_books so a failed unlink or checkpoint can be retried
+-- even after the book and all of its children have been deleted.
+CREATE TABLE IF NOT EXISTS denied_books(
+ account_scope TEXT NOT NULL, book_ref TEXT NOT NULL, slug TEXT, reason TEXT NOT NULL,
+ denied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(account_scope,book_ref)
+) STRICT;
+CREATE INDEX IF NOT EXISTS denied_book_slug ON denied_books(account_scope,slug) WHERE slug IS NOT NULL;
+CREATE VIEW IF NOT EXISTS denied_local_books AS
+ SELECT b.id, d.reason FROM local_books b JOIN denied_books d ON d.account_scope=b.scope_key
+ AND (d.book_ref=coalesce(b.remote_ref,b.id) OR d.book_ref=b.id OR d.slug=b.slug)
+ WHERE b.source_kind='reading_book';
+
+-- installed_revision aliases content_revision (see initialize). The shell's
+-- existing install transaction writes that column together with the chapters.
+CREATE TRIGGER IF NOT EXISTS reading_revision_insert AFTER INSERT ON local_books
+WHEN NEW.source_kind='reading_book'
+BEGIN
+ UPDATE local_books SET remote_revision=NEW.installed_revision
+ WHERE id=NEW.id AND remote_revision < NEW.installed_revision;
+ DELETE FROM denied_books WHERE NEW.enrolled=1 AND NEW.status!='taken_down'
+ AND account_scope=NEW.scope_key AND book_ref=coalesce(NEW.remote_ref,NEW.id) AND reason='access_denied';
+END;
+CREATE TRIGGER IF NOT EXISTS reading_revision_install AFTER UPDATE OF content_revision ON local_books
+WHEN NEW.source_kind='reading_book'
+BEGIN
+ UPDATE local_books SET remote_revision=NEW.installed_revision
+ WHERE id=NEW.id AND remote_revision < NEW.installed_revision;
+ DELETE FROM denied_books WHERE NEW.enrolled=1 AND NEW.status!='taken_down'
+ AND account_scope=NEW.scope_key AND book_ref=coalesce(NEW.remote_ref,NEW.id) AND reason='access_denied';
+END;
 CREATE TABLE IF NOT EXISTS golden_kv(key TEXT PRIMARY KEY,value_json TEXT NOT NULL,revision INTEGER DEFAULT 1,updated_at INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS book_identity ON local_books(stable_identity);
 CREATE VIRTUAL TABLE IF NOT EXISTS chapter_fts USING fts5(book_id UNINDEXED,ordinal UNINDEXED,paragraph UNINDEXED,body,tokenize='trigram');
-INSERT INTO chapter_fts(chapter_fts,rank) VALUES('secure-delete',1);
+-- Reissuing an unchanged FTS5 option still rewrites the index configuration.
+INSERT INTO chapter_fts(chapter_fts,rank)
+SELECT 'secure-delete',1
+WHERE NOT EXISTS(SELECT 1 FROM chapter_fts_config WHERE k='secure-delete' AND v=1);
 CREATE TRIGGER IF NOT EXISTS drop_book_index AFTER DELETE ON local_books
 BEGIN DELETE FROM chapter_fts WHERE book_id=OLD.id; END;
 PRAGMA user_version=3;
+
+CREATE TABLE IF NOT EXISTS mark_tombstones(id TEXT PRIMARY KEY,deleted_at INTEGER NOT NULL) STRICT;
+CREATE TRIGGER IF NOT EXISTS remember_mark_delete AFTER DELETE ON marks
+WHEN OLD.scope_key='device' AND OLD.owned=1
+BEGIN
+ INSERT OR IGNORE INTO mark_tombstones VALUES(OLD.id,unixepoch()*1000);
+END;
+CREATE TRIGGER IF NOT EXISTS prevent_mark_resurrection BEFORE INSERT ON marks
+WHEN NEW.scope_key='device' AND EXISTS(SELECT 1 FROM mark_tombstones WHERE id=NEW.id)
+BEGIN SELECT RAISE(IGNORE); END;
+
+CREATE TABLE IF NOT EXISTS spine_images(
+ spine_id TEXT NOT NULL REFERENCES spine_items(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL, href TEXT NOT NULL, PRIMARY KEY(spine_id,ordinal)
+) STRICT;
+
+-- Derived from the local EPUB. The owning spine is the source of the reference.
+CREATE TABLE IF NOT EXISTS epub_notes(
+ spine_id TEXT NOT NULL REFERENCES spine_items(id) ON DELETE CASCADE,
+ book_id TEXT NOT NULL, chapter_index INTEGER NOT NULL,
+ paragraph_index INTEGER NOT NULL CHECK(paragraph_index>=0),
+ ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 127),
+ label TEXT NOT NULL CHECK(length(label)>0),
+ body_text TEXT NOT NULL CHECK(length(body_text) BETWEEN 1 AND 4096),
+ start_utf16 INTEGER NOT NULL CHECK(start_utf16>=0),
+ end_utf16 INTEGER NOT NULL CHECK(end_utf16>start_utf16),
+ PRIMARY KEY(spine_id,paragraph_index,ordinal),
+ FOREIGN KEY(book_id,chapter_index) REFERENCES spine_items(book_id,ordinal) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS epub_notes_chapter ON epub_notes(book_id,chapter_index);

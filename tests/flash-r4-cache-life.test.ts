@@ -12,25 +12,28 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { cacheLifeForTag } from "@powlshaw/contracts";
+import { CACHE_TAGS, cacheLifeForTag } from "@powlshaw/contracts";
 
 const CACHED_QUERIES = [
   {
     file: "apps/web/src/server/queries/home.ts",
     fn: "getHomePageDataCached",
     tag: "home",
+    tagExpr: 'cacheTag("home")',
     life: "minutes",
   },
   {
     file: "apps/web/src/server/queries/search-directory.ts",
     fn: "getSearchDirectoryWorks",
     tag: "search-facets",
+    tagExpr: "CACHE_TAGS.searchFacets()",
     life: "minutes",
   },
   {
     file: "apps/web/src/server/queries/wander.ts",
     fn: "getWanderPoolDataCached",
     tag: "wander",
+    tagExpr: 'cacheTag("wander")',
     life: "hours",
   },
 ] as const;
@@ -46,14 +49,19 @@ function cachedScope(source: string, fn: string): string {
 
 describe("r4 cacheLife registry", () => {
   it("pins the R6 profile on every core-owned cached query", () => {
-    for (const { file, fn, tag, life } of CACHED_QUERIES) {
+    expect(CACHE_TAGS.searchFacets()).toBe("search-facets");
+    for (const { file, fn, tag, tagExpr, life } of CACHED_QUERIES) {
       const source = readFileSync(join(process.cwd(), file), "utf8");
       const scope = cachedScope(source, fn);
       expect(scope, `${file}:${fn} must stay 'use cache'`).toContain('"use cache"');
       expect(scope, `${file}:${fn} must call cacheLife("${life}")`).toContain(
         `cacheLife("${life}")`,
       );
-      expect(scope, `${file}:${fn} must tag "${tag}"`).toContain(`cacheTag("${tag}")`);
+      expect(
+        scope.includes(`cacheTag("${tag}")`) ||
+          (scope.includes("cacheTag(") && scope.includes(tagExpr)),
+        `${file}:${fn} must tag "${tag}"`,
+      ).toBe(true);
       expect(cacheLifeForTag(tag), `${tag} registry drift`).toBe(life);
       expect(source).toContain('import { cacheLife, cacheTag } from "next/cache"');
     }

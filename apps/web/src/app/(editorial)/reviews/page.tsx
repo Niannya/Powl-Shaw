@@ -206,6 +206,7 @@ export default async function ReviewsOverviewPage() {
                   className="mr-2 ml-auto shrink-0"
                   href={item.href}
                   ariaLabel={labels.enterAction + " · " + item.eventTitle}
+                  tone={item.workCount === 0 ? "secondary" : "zone"}
                 >
                   {labels.enterAction}
                 </ArictiaButton>

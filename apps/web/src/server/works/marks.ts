@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type {
   AuthorRow,
+  CacheTag,
   PublicWorkMarkDto,
   UpsertWorkMarkInput,
   WorkMarkRow,
@@ -58,10 +59,16 @@ export type UpsertWorkMarkResult =
   | {
       readonly ok: true;
       readonly isPublicMark: true;
+      readonly cacheTags: readonly CacheTag[];
       readonly mark: PublicWorkMarkDto;
       readonly privateMark: WorkMarkPrivateDto;
     }
-  | { readonly ok: true; readonly isPublicMark: false; readonly privateMark: WorkMarkPrivateDto }
+  | {
+      readonly ok: true;
+      readonly isPublicMark: false;
+      readonly privateMark: WorkMarkPrivateDto;
+      readonly cacheTags: readonly CacheTag[];
+    }
   | {
       readonly ok: false;
       readonly status: 400 | 403 | 404 | 429 | 503;
@@ -214,10 +221,7 @@ export async function upsertWorkMark(
   // The invalidation intent commits atomically with the mark row, the same way
   // the works write chain does it: a request that dies between the commit and
   // the best-effort `revalidateTag` leaves the tag in `cache.pending_tags` for
-  // the off-request drain instead of losing the refresh. A reading-book mark has
-  // no work page or FOLIOS echo, so it queues no tag.
-  const markTags =
-    target.kind === "work" ? [cacheTag.work(target.work.slug), cacheTag.salon("folios")] : [];
+  // the off-request drain instead of losing the refresh.
   const markWrite = {
     sql:
       input.preserveMarkMetadata === true
@@ -260,43 +264,47 @@ export async function upsertWorkMark(
     ],
   };
 
-  if (markTags.length === 0) {
-    // A reading-book mark has no work page or FOLIOS echo, so there is nothing to
-    // queue: keep the original single-statement write instead of opening a
-    // transaction only to register an empty tag set.
-    await client.execute(markWrite);
-  } else {
-    // Only a queue failure is retryable; a UPSERT failure still surfaces as an
-    // unexpected error instead of being disguised as a capacity problem.
-    let tagFailure: unknown = null;
-    try {
-      await withWriteTransaction(client, async (tx) => {
-        await tx.execute(markWrite);
+  let tagFailure = false;
+  let committed: { row: WorkMarkRow; cacheTags: CacheTag[] };
+  try {
+    committed = await withWriteTransaction(client, async (tx) => {
+      const prior = (
+        await tx.execute({
+          sql: "SELECT is_public, tags_json FROM work_marks WHERE user_id=? AND target_type=? AND target_id=?",
+          args: [params.actor.id, input.targetType, targetId],
+        })
+      ).rows[0];
+      // RETURNING reflects preserved metadata and visibility, even on memo-only edits.
+      const stored = await tx.execute({ ...markWrite, sql: markWrite.sql + " RETURNING *" });
+      const row = stored.rows[0] as unknown as WorkMarkRow;
+      const cacheTags: CacheTag[] =
+        target.kind === "work" ? [cacheTag.work(target.work.slug), cacheTag.salon("folios")] : [];
+      const wasPublic = prior?.["is_public"] === 1;
+      if (wasPublic || row.is_public === 1) {
+        cacheTags.push(cacheTag.user(params.actor.id));
+        if (target.kind === "work") {
+          const before = wasPublic ? readTags(String(prior["tags_json"])).sort() : [];
+          const after = row.is_public === 1 ? readTags(row.tags_json).sort() : [];
+          if (JSON.stringify(before) !== JSON.stringify(after))
+            cacheTags.push(cacheTag.searchFacets());
+        }
+      }
+      if (cacheTags.length) {
         try {
-          await mergePendingTagsInTransaction(tx, markTags, now);
+          await mergePendingTagsInTransaction(tx, cacheTags, now);
         } catch (error) {
-          tagFailure = error;
+          tagFailure = true;
           throw error;
         }
-      });
-    } catch (error) {
-      if (error instanceof PendingTagsCapacityError) return fail(503, "pending_tags_capacity");
-      if (tagFailure !== null) return fail(503, "pending_tags_unavailable");
-      throw error;
-    }
+      }
+      return { row, cacheTags };
+    });
+  } catch (error) {
+    if (error instanceof PendingTagsCapacityError) return fail(503, "pending_tags_capacity");
+    if (tagFailure) return fail(503, "pending_tags_unavailable");
+    throw error;
   }
-
-  const stored = await client.execute({
-    sql: `
-      SELECT * FROM work_marks
-      WHERE user_id = ? AND target_type = ? AND target_id = ?
-      LIMIT 1
-    `,
-    args: [params.actor.id, input.targetType, targetId],
-  });
-  const storedRow = stored.rows[0];
-  if (!storedRow) return fail(404, "target_not_found");
-  const row = storedRow as unknown as WorkMarkRow;
+  const { row, cacheTags } = committed;
   const privateMark = toPrivateMark(row);
 
   if (target.kind === "work" && author !== null && row.is_public === 1) {
@@ -307,10 +315,10 @@ export async function upsertWorkMark(
       target.work,
       credits.map((entry) => entry.credit),
     );
-    if (mark) return { ok: true, isPublicMark: true, mark, privateMark };
+    if (mark) return { ok: true, isPublicMark: true, mark, privateMark, cacheTags };
   }
 
-  return { ok: true, isPublicMark: false, privateMark };
+  return { ok: true, isPublicMark: false, privateMark, cacheTags };
 }
 
 /** Reads the actor's own mark (desk/tests). Never exposes another user's row. */

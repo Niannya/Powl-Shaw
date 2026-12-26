@@ -67,7 +67,7 @@ export default async function LabHallPage() {
                 id={`lab-${item.id}`}
                 data-lab-id={item.id}
                 data-lab-status={item.status}
-                className="flex scroll-mt-[calc(var(--header-main-h)+1.5rem)] flex-col justify-between gap-2.5 border border-[var(--border-hair)] bg-[var(--bg-page)] px-4 py-4 select-text target:border-[var(--border-control)] target:shadow-[var(--shadow-sheet-subtle)]"
+                className="flex scroll-mt-[calc(var(--header-main-h)+1.5rem)] flex-col justify-start gap-2.5 border border-[var(--border-hair)] bg-[var(--bg-page)] px-4 py-4 select-text target:border-[var(--border-control)] target:shadow-[var(--shadow-sheet-subtle)]"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <div className="flex items-baseline gap-3">

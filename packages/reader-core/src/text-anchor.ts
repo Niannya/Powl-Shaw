@@ -138,20 +138,16 @@ export function relocateTextAnchorV3(
   const { exact, prefix, suffix } = anchor;
   const unresolved = { status: "needs_relocation" } as const;
   if (!exact || anchor.normalizationVersion !== 3) return unresolved;
-  let only = -1,
-    match = -1,
-    count = 0;
+  // A lone surviving occurrence can belong to a different passage.
+  let startUtf16 = -1;
   for (let i = text.indexOf(exact); i !== -1; i = text.indexOf(exact, i + 1)) {
     const end = i + exact.length;
     if (!isGraphemeRange(text, i, end)) continue;
-    count++;
-    only = i;
     if (text.slice(Math.max(0, i - prefix.length), i) !== prefix || !text.startsWith(suffix, end))
       continue;
-    if (match !== -1) return unresolved;
-    match = i;
+    if (startUtf16 !== -1) return unresolved;
+    startUtf16 = i;
   }
-  const startUtf16 = count === 1 ? only : match;
   if (startUtf16 < 0) return unresolved;
   return {
     status: "relocated",

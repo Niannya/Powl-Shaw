@@ -198,9 +198,9 @@ describe("GET /api/app/version", () => {
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
     expect(json["latestVersion"]).toBe(clientPkg.version);
-    expect(json["latestVersion"]).toBe("3.0.1");
+    expect(json["latestVersion"]).toBe("3.0.2");
     expect(json["notesSummary"]).toEqual(
-      expect.arrayContaining([expect.stringContaining("arm64-v8a")]),
+      expect.arrayContaining([expect.stringContaining("光学字体")]),
     );
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
   });
