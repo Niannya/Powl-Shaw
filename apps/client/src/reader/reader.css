@@ -132,7 +132,7 @@ html:has(.ps-reader-root) {
   height: 100%;
   margin: 0;
 }
-.reader-track h1 {
+.reader-track :is(h1, h2, h3, h4, h5, h6) {
   font-family: inherit;
   font-weight: 500;
   font-size: 1.4em;
@@ -144,7 +144,6 @@ html:has(.ps-reader-root) {
   break-after: avoid-column;
 }
 .reader-paragraph {
-  --ps-mark-fill-alpha: 0.24;
   margin-block-end: 0.9em;
   border-radius: 4px;
 }
@@ -165,7 +164,6 @@ html:has(.ps-reader-root) {
   .reader-track[data-reading-focus]
   .reader-paragraph[data-focused],
 .reader-paragraph[data-page-focus] {
-  --ps-mark-fill-alpha: 0.14;
   background: var(--reader-wash);
   box-shadow: inset 2px 0 var(--accent-vermilion);
   @media (forced-colors: active) {
@@ -770,6 +768,27 @@ html:has(.ps-reader-root) {
   }
 }
 
+/* Six 44px controls plus the capsule border fit in 266px. */
+.reader-selection {
+  container-type: inline-size;
+}
+@container (width < 320px) {
+  .ps-dock-swatches {
+    padding-inline: 0;
+  }
+  .ps-dock-swatches > div {
+    gap: 0;
+  }
+  .ps-dock-swatches > div > span {
+    display: none;
+  }
+}
+/* Leave the colour and delete buttons reachable after consecutive saves. */
+body:has([data-selection-bottom]) [data-toast-viewport] {
+  top: calc(var(--ps-safe-top, 0px) + 12px);
+  bottom: auto;
+}
+
 /* The dock's only More action on co-reading books is an unlinked excerpt. */
 [data-coreading-selection] .ps-dock-capsule > .grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -809,4 +828,99 @@ html:has(.ps-reader-root) {
 .ps-reader-root .reader-note textarea:focus-visible {
   outline: 2px solid var(--border-control);
   outline-offset: 1px;
+}
+
+/* 划线。底色只包住字身，每行两端都收成圆角；行与行之间留出纸色。 */
+.reader-mark {
+  color: inherit;
+  background: none;
+}
+.reader-mark[data-color="red"] {
+  --mark-stroke: var(--ps-mark-red);
+  --mark-hue: var(--ps-fill-red, var(--ps-mark-red));
+}
+.reader-mark[data-color="green"] {
+  --mark-stroke: var(--ps-mark-green);
+  --mark-hue: var(--ps-fill-green, var(--ps-mark-green));
+}
+.reader-mark[data-color="yellow"] {
+  --mark-stroke: var(--ps-mark-yellow);
+  --mark-hue: var(--ps-fill-yellow, var(--ps-mark-yellow));
+}
+.reader-mark[data-color="gray"] {
+  --mark-stroke: var(--ps-mark-gray);
+  --mark-hue: var(--ps-fill-gray, var(--ps-mark-gray));
+}
+.reader-mark:is([data-style="line"], [data-style="wave"]) {
+  text-decoration: underline solid var(--mark-stroke) max(1.5px, 0.08em);
+  text-underline-offset: 0.32em;
+  text-decoration-skip-ink: none;
+}
+.reader-mark[data-style="wave"] {
+  text-decoration-style: wavy;
+  text-decoration-thickness: max(1.25px, 0.065em);
+  text-underline-offset: 0.28em;
+}
+.reader-mark[data-style="fill"] {
+  /* An opaque mix keeps the overlapping pieces seamless and the contrast independent of
+     whatever is behind the paragraph. */
+  --fill: color-mix(in oklab, var(--mark-hue) var(--ps-fill-strength), var(--bg-sheet));
+  --band: 1.2em;
+  --round: 0.22em;
+  --shift: var(--mark-shift, 0em);
+  --near: calc(50% + var(--shift) - (var(--band) - var(--round)) / 2);
+  --far: calc(50% + var(--shift) + (var(--band) - var(--round)) / 2);
+  --dot: var(--fill) calc(100% - 0.5px), transparent;
+  /* Inline block padding paints without moving lines. Some fonts have boxes shorter than the band. */
+  padding-block: 0.4em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background:
+    radial-gradient(circle var(--round) at 100% 100%, var(--dot)) 0 var(--near),
+    radial-gradient(circle var(--round) at 0 100%, var(--dot)) 100% var(--near),
+    radial-gradient(circle var(--round) at 100% 0, var(--dot)) 0 var(--far),
+    radial-gradient(circle var(--round) at 0 0, var(--dot)) 100% var(--far),
+    linear-gradient(var(--fill) 0 0) 50% calc(50% + var(--shift)),
+    linear-gradient(var(--fill) 0 0) 50% calc(50% + var(--shift));
+  background-size:
+    var(--round) var(--round),
+    var(--round) var(--round),
+    var(--round) var(--round),
+    var(--round) var(--round),
+    calc(100% - 2 * var(--round) + 1px) var(--band),
+    100% calc(var(--band) - 2 * var(--round) + 1px);
+  background-repeat: no-repeat;
+}
+.reader-frame[data-mode="vertical"] .reader-mark[data-style="fill"] {
+  --shift: calc(-1 * var(--mark-shift, 0em));
+  background-position:
+    var(--near) 0,
+    var(--near) 100%,
+    var(--far) 0,
+    var(--far) 100%,
+    calc(50% + var(--shift)) 50%,
+    calc(50% + var(--shift)) 50%;
+  background-image:
+    radial-gradient(circle var(--round) at 100% 100%, var(--dot)),
+    radial-gradient(circle var(--round) at 100% 0, var(--dot)),
+    radial-gradient(circle var(--round) at 0 100%, var(--dot)),
+    radial-gradient(circle var(--round) at 0 0, var(--dot)), linear-gradient(var(--fill) 0 0),
+    linear-gradient(var(--fill) 0 0);
+  background-size:
+    var(--round) var(--round),
+    var(--round) var(--round),
+    var(--round) var(--round),
+    var(--round) var(--round),
+    var(--band) calc(100% - 2 * var(--round) + 1px),
+    calc(var(--band) - 2 * var(--round) + 1px) 100%;
+}
+/* 同一条划线被脚注或重叠处切开时，接缝不收圆角。 */
+.reader-mark[data-joined] {
+  --round: 0px;
+}
+@media (forced-colors: active) {
+  .reader-mark[data-style="fill"] {
+    background: Mark;
+    color: MarkText;
+  }
 }

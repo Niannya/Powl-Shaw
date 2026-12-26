@@ -16,9 +16,17 @@ type LayoutOptions = {
   chapter: ReaderChapter;
   viewport: Ref<ReaderViewport>;
   typography: string;
+  onPositionChange: () => void;
 };
 
-export function useReaderLayout({ prefs, position, chapter, viewport, typography }: LayoutOptions) {
+export function useReaderLayout({
+  prefs,
+  position,
+  chapter,
+  viewport,
+  typography,
+  onPositionChange,
+}: LayoutOptions) {
   const frame = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLElement>(null);
   const vertical = prefs.writingDirection === "vertical-rl";
@@ -43,7 +51,8 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     const remember = () => {
       // Keep the same character through resize bursts and late font loads. Never
       // replace an explicit jump with the first line of an intermediate page.
-      if (anchor.current?.paragraphIndex !== undefined) return;
+      if (anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0)
+        return;
       if (paged && article.getAnimations?.().some((animation) => animation.playState === "running"))
         return;
       const captured = captureReadingAnchor(el, chapter);
@@ -58,6 +67,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     };
     const release = () => {
       anchor.current = null;
+      onPositionChange();
       queueCapture();
     };
     releaseAnchor.current = release;
@@ -69,6 +79,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
       scrollTop = el.scrollTop;
       // Range measurement belongs at scroll rest, not on every frame of a fling.
       anchor.current = null;
+      onPositionChange();
       cancelAnimationFrame(pending);
       pending = 0;
       window.clearTimeout(scrollTimer);
@@ -171,6 +182,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     prefs.lineHeight,
     prefs.marginPreset,
     typography,
+    onPositionChange,
   ]);
 
   useImperativeHandle(
@@ -179,15 +191,34 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
       snapshot() {
         const el = frame.current!;
         const point =
-          anchor.current?.paragraphIndex !== undefined
+          anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0
             ? anchor.current
-            : captureReadingAnchor(el, chapter);
+            : captureReadingAnchor(
+                el,
+                chapter,
+                paged && track.current
+                  ? {
+                      track: track.current,
+                      page: layout.page,
+                      stride: layout.stride,
+                    }
+                  : undefined,
+              );
         return {
           ...(paged
             ? { page: layout.page }
             : { scrollOffset: vertical ? el.scrollLeft : el.scrollTop }),
           ...point,
         };
+      },
+      fraction() {
+        if (paged) return layout.page / layout.total;
+        const el = frame.current;
+        if (!el) return 0;
+        const extent = vertical
+          ? el.scrollWidth - el.clientWidth
+          : el.scrollHeight - el.clientHeight;
+        return extent > 0 ? (vertical ? -el.scrollLeft : el.scrollTop) / extent : 0;
       },
       turn(delta) {
         if (paged) {

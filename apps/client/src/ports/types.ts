@@ -18,6 +18,34 @@ export type TxtEncoding = "auto" | "utf-8" | "gb18030" | "big5" | "shift_jis";
 export type StorageMode = "copy" | "link";
 export type FileBindingStatus = "ready" | "missing" | "permission_lost" | "changed" | "offline";
 
+export interface TextLocator {
+  readonly chapterIndex: number;
+  readonly chapterKey?: string;
+  readonly paragraphIndex: number;
+  readonly offsetUtf16: number;
+}
+
+export interface ReadingProgress {
+  readonly chapterIndex: number;
+  readonly chapterKey: string;
+  readonly chapterTitle: string;
+  readonly paragraphIndex?: number;
+  readonly offsetUtf16?: number;
+  readonly progressPercent: number;
+  readonly completedChapterKey?: string;
+  readonly elapsedSeconds?: number;
+}
+
+export interface BookmarkInput {
+  readonly chapterIndex: number;
+  readonly chapterKey: string;
+  readonly chapterTitle: string;
+  readonly paragraphIndex?: number;
+  readonly offsetUtf16?: number;
+  readonly excerpt: string;
+  readonly bookmarkId?: string;
+}
+
 export interface ShelfBook {
   readonly id: string;
   readonly origin: ShelfBookOrigin;
@@ -37,6 +65,8 @@ export interface ShelfBook {
   readonly bindingStatus: FileBindingStatus;
   readonly currentChapterIndex: number;
   readonly currentChapterTitle: string;
+  readonly currentLocator?: TextLocator | null;
+  readonly furthestLocator?: TextLocator | null;
   readonly totalChapters: number;
   readonly completedChapterKeys: readonly string[];
   readonly progressPercent: number;
@@ -59,7 +89,20 @@ export interface ShelfGroup {
   readonly bookCount: number;
 }
 
+export type ReaderWindowRequest =
+  | { mode: "contents" }
+  | { mode: "open"; chapterIndex: number; chapterKey?: string }
+  | { mode: "chapter"; chapterIndex: number };
+
+export interface ReaderWindow {
+  readonly toc?: readonly Pick<ReaderChapter, "index" | "title" | "key">[];
+  readonly chapters?: readonly ReaderChapter[];
+  readonly windowId?: string;
+}
+
 export interface ReaderChapter {
+  /** Directory entry. Resolve its body before navigating to it. */
+  readonly deferred?: true;
   readonly index: number;
   readonly key: string;
   readonly title: string;
@@ -93,7 +136,16 @@ export interface ReaderParagraph {
   readonly imageAlt?: string;
 }
 
+export interface MarkSpan {
+  readonly paragraphIndex: number;
+  readonly startUtf16: number;
+  readonly endUtf16: number;
+}
+
 export interface ReaderHighlightMark {
+  /** A multi-paragraph mark is still one annotation. The first span also fills
+   * the legacy position fields. The quotation joins the spans with newlines. */
+  readonly spans?: readonly MarkSpan[];
   readonly id: string;
   readonly partition?: "personal" | "account";
   readonly bookId: string | null;
@@ -119,6 +171,8 @@ export interface ReaderHighlightMark {
 }
 
 export interface ReaderBookmark {
+  readonly paragraphIndex?: number;
+  readonly startUtf16?: number;
   readonly id: string;
   readonly bookId: string;
   readonly chapterIndex: number;
@@ -325,6 +379,12 @@ export interface CircleExcerptInput {
   readonly progressPercent?: number;
 }
 
+/** 只含已展开的页；hasMore 表示还有更早的内容。 */
+export interface Timeline<T> {
+  readonly items: readonly T[];
+  readonly hasMore: boolean;
+}
+
 export interface CircleFeedEntry {
   readonly visibility?: string;
   readonly id: string;
@@ -359,9 +419,36 @@ export interface CircleFeedEntry {
   }[];
 }
 
+export type LocalBackupRequest =
+  { action: "preview" } | { action: "cancel" | "restore" | "notes" | "undo"; ticket: string };
+
+export interface LocalBackupPreview {
+  readonly restored: false;
+  readonly ticket: string;
+  readonly preview: {
+    readonly books: number;
+    readonly marks: number;
+    readonly groups: number;
+    readonly originals: number;
+    readonly conflicts: number;
+    readonly removed: number;
+    readonly invalidBooks: number;
+    readonly notes: { matched: number; duplicates: number; unmatched: number };
+  };
+}
+
 export type LocalBackupImportResult =
+  | LocalBackupPreview
   | { restored: false; cancelled: true }
-  | { restored: true; booksRestored: number; marksRestored: number; groupsRestored: number };
+  | { restored: false; undone: number; kept: number }
+  | {
+      restored: true;
+      booksRestored: number;
+      marksRestored: number;
+      groupsRestored: number;
+      booksFailed?: number;
+      undoTicket?: string;
+    };
 
 export interface PowlshawBulletinItem {
   readonly id: string;
@@ -588,6 +675,7 @@ export interface SystemChromeState {
 }
 
 export interface WatchRootItem {
+  readonly failedCount?: number;
   readonly id: string;
   readonly path: string;
   readonly bookCount: number;

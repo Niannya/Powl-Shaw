@@ -13,6 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 #[cfg(not(target_os = "android"))]
 pub type Vault = ps_keystore::native::SystemStore;
 #[cfg(target_os = "android")]
+#[derive(Clone)]
 pub struct Vault(AppHandle);
 
 #[cfg(mobile)]
@@ -20,6 +21,11 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     #[cfg(target_os = "ios")]
     tauri::ios_plugin_binding!(init_plugin_system_chrome);
     tauri::plugin::Builder::new("system-chrome")
+        .js_init_script(if cfg!(target_os = "android") {
+            "Object.defineProperty(window,'__PS_MOBILE_OS__',{value:'android'})"
+        } else {
+            "Object.defineProperty(window,'__PS_MOBILE_OS__',{value:'ios'})"
+        })
         .setup(|app, api| {
             #[cfg(target_os = "android")]
             let handle = api.register_android_plugin("com.powlshaw.app", "SystemChromePlugin")?;
@@ -200,6 +206,38 @@ pub fn descriptor(app: &AppHandle, uri: &str, op: &str) -> Result<File> {
     // The private Kotlin bridge transfers ownership using ParcelFileDescriptor.detachFd().
     Ok(unsafe { File::from_raw_fd(fd) })
 }
+/// Keep iOS access to a provider URL only for the lifetime of the file.
+#[cfg(target_os = "ios")]
+pub(crate) struct ScopedAccess<'a> {
+    app: &'a AppHandle,
+    file: Option<tauri_plugin_fs::FilePath>,
+}
+#[cfg(target_os = "ios")]
+impl<'a> ScopedAccess<'a> {
+    pub fn new(app: &'a AppHandle) -> Self {
+        Self { app, file: None }
+    }
+    pub fn open(
+        &mut self,
+        file: tauri_plugin_fs::FilePath,
+        opts: tauri_plugin_fs::OpenOptions,
+    ) -> Result<File> {
+        use tauri_plugin_fs::FsExt;
+        if matches!(&file,tauri_plugin_fs::FilePath::Url(url) if url.scheme()=="file") {
+            self.file = Some(file.clone());
+        }
+        Ok(self.app.fs().open(file, opts)?)
+    }
+}
+#[cfg(target_os = "ios")]
+impl Drop for ScopedAccess<'_> {
+    fn drop(&mut self) {
+        use tauri_plugin_fs::FsExt;
+        if let Some(file) = self.file.take() {
+            let _ = self.app.fs().stop_accessing_security_scoped_resource(file);
+        }
+    }
+}
 pub fn pick_backup(app: &AppHandle) -> Result<Option<File>> {
     #[cfg(target_os = "android")]
     {
@@ -263,6 +301,14 @@ impl BackupFile {
         })
     }
 
+    /// Text exports share the staging and the system picker, not the PSV3 checks.
+    fn publish_text(mut self, text: &str) -> Result<()> {
+        let publish = self.publish.take().context("already closed")?;
+        self.file.write_all(text.as_bytes())?;
+        self.file.sync_all()?;
+        publish()
+    }
+
     pub fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
         match &self.verified {
             Some(metadata) => Ok(metadata.clone()),
@@ -315,6 +361,15 @@ impl BackupFile {
         publish()?;
         self.verified = Some(metadata);
         Ok(())
+    }
+}
+
+/// Returns null when the reader closes the picker, so the page never claims a save.
+pub fn save_notes(app: &AppHandle, name: &str, markdown: &str) -> Result<V> {
+    match backup_file(app, name).and_then(|file| file.publish_text(markdown)) {
+        Ok(()) => Ok(json!({"filename":name})),
+        Err(error) if format!("{error:#}").contains("cancelled") => Ok(V::Null),
+        Err(error) => Err(error),
     }
 }
 
@@ -520,14 +575,29 @@ pub(crate) fn import_error_code(error: &anyhow::Error) -> &'static str {
         "import_unsupported_format"
     }
 }
+#[derive(Default)]
+pub(crate) struct Picked {
+    pub ids: Vec<String>,
+    pub root: Option<String>,
+    pub failures: Vec<V>,
+}
+fn failure(name: &str, error: &anyhow::Error) -> V {
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = leaf
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(180)
+        .collect::<String>();
+    json!({"name":if name.is_empty(){"文件"}else{&name},"reason":import_error_code(error)})
+}
 pub fn pick(
     app: &AppHandle,
     p: &mut ps_db::Partition,
     folder: bool,
     link: bool,
     relink: Option<&str>,
-) -> Result<(Vec<String>, Option<String>)> {
-    let mut ids = Vec::new();
+) -> Result<Picked> {
+    let mut batch = Picked::default();
     #[cfg(not(target_os = "ios"))]
     let link = link || relink.is_some();
     #[cfg(target_os = "ios")]
@@ -541,13 +611,18 @@ pub fn pick(
         #[cfg(desktop)]
         if folder {
             let Some(path) = dialog.blocking_pick_folder() else {
-                return Ok((ids, None));
+                return Ok(batch);
             };
             let root = path.into_path()?;
-            return Ok((
-                ps_importer::scan(p, &root)?,
-                Some(root.to_string_lossy().into_owned()),
-            ));
+            let report = ps_importer::scan_report(p, &root, false)?;
+            batch.root = Some(root.canonicalize()?.to_string_lossy().into_owned());
+            batch.ids = report.imported;
+            batch.failures = report
+                .failures
+                .into_iter()
+                .map(|(name, error)| failure(&name, &error))
+                .collect();
+            return Ok(batch);
         }
         #[cfg(target_os = "ios")]
         let dialog = dialog.set_file_access_mode(tauri_plugin_dialog::FileAccessMode::Copy);
@@ -561,13 +636,18 @@ pub fn pick(
         } else {
             dialog.blocking_pick_files().unwrap_or_default()
         };
-        let mut first_error = None;
         for file in files {
+            let mut name = String::new();
             // into_path decodes file:// URLs exactly once and preserves plain paths.
             let result = file
                 .into_path()
                 .map_err(anyhow::Error::from)
                 .and_then(|path| {
+                    name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
                     #[cfg(desktop)]
                     {
                         import_one(p, &path, link, relink, None)
@@ -578,18 +658,12 @@ pub fn pick(
                     }
                 });
             match result {
-                Ok(id) => ids.push(id),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
+                Ok(id) => batch.ids.push(id),
+                Err(error) if relink.is_some() => return Err(error),
+                Err(error) => batch.failures.push(failure(&name, &error)),
             }
         }
-        if ids.is_empty()
-            && let Some(error) = first_error
-        {
-            anyhow::bail!(import_error_code(&error));
-        }
-        Ok((ids, None))
+        Ok(batch)
     }
     #[cfg(target_os = "android")]
     {
@@ -600,9 +674,8 @@ pub fn pick(
             json!({"multiple":relink.is_none(),"folder":folder,"persist":link||folder}),
         )?;
         let Some(items) = selected["files"].as_array() else {
-            return Ok((ids, selected["root"].as_str().map(str::to_owned)));
+            return Ok(batch);
         };
-        let mut first_error = None;
         for item in items {
             let result = (|| -> Result<String> {
                 let uri = item["uri"].as_str().context("uri")?;
@@ -632,18 +705,15 @@ pub fn pick(
                 import_one(p, &path, link && persisted, relink, Some(uri))
             })();
             match result {
-                Ok(id) => ids.push(id),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
+                Ok(id) => batch.ids.push(id),
+                Err(error) if relink.is_some() => return Err(error),
+                Err(error) => batch
+                    .failures
+                    .push(failure(item["name"].as_str().unwrap_or(""), &error)),
             }
         }
-        if ids.is_empty()
-            && let Some(error) = first_error
-        {
-            anyhow::bail!(import_error_code(&error));
-        }
-        Ok((ids, selected["root"].as_str().map(str::to_owned)))
+        batch.root = selected["root"].as_str().map(str::to_owned);
+        Ok(batch)
     }
 }
 
@@ -693,12 +763,13 @@ pub fn save_png(app: &AppHandle, filename: &str, base64_png: &str) -> Result<V> 
             (out, path.to_string_lossy().into_owned())
         };
         #[cfg(target_os = "ios")]
+        let mut access = ScopedAccess::new(app);
+        #[cfg(target_os = "ios")]
         let (mut out, path) = {
-            use tauri_plugin_fs::FsExt;
             let path = file.to_string();
             let mut opts = tauri_plugin_fs::OpenOptions::new();
             opts.write(true).create(true).truncate(true);
-            (app.fs().open(file, opts)?, path)
+            (access.open(file, opts)?, path)
         };
         out.write_all(&bytes)?;
         out.sync_all()?;
@@ -712,6 +783,20 @@ mod tests {
     use std::fs;
 
     #[cfg(desktop)]
+    #[cfg(desktop)]
+    #[test]
+    fn notes_text_replaces_the_target_only_when_complete() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let destination = dir.path().join("notes.md");
+        std::fs::write(&destination, "旧笔记")?;
+        drop(BackupFile::beside(destination.clone())?);
+        assert_eq!(std::fs::read_to_string(&destination)?, "旧笔记");
+        BackupFile::beside(destination.clone())?.publish_text("# 破晓读书笔记\n")?;
+        assert_eq!(std::fs::read_to_string(&destination)?, "# 破晓读书笔记\n");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
     #[test]
     fn backup_only_replaces_the_destination_after_successful_export() -> Result<()> {
         let dir = tempfile::tempdir()?;

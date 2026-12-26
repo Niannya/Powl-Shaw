@@ -1,3 +1,4 @@
+import { useLocalChoice } from "@/lib/use-local-choice";
 import {
   lazy,
   Suspense,
@@ -14,7 +15,8 @@ import {
 import { Stamp } from "@/components/primitives";
 import { useBackHandler } from "@/ports/client-port";
 import { getReadingSurfaceCssVars, resolveReadingPaperPalette } from "@/lib/v3-tokens";
-import type { CustomReadingFont } from "@/ports/types";
+import { readingPoint } from "./reading-progress";
+import type { CustomReadingFont, ReadingProgress, BookmarkInput } from "@/ports/types";
 import type {
   BookTypographyOverride,
   CoReadingBubbleInput,
@@ -31,7 +33,7 @@ import { ReaderCanvas } from "./ReaderCanvas";
 import { ReaderComicView, useComicLayout, type ComicDirection } from "./ReaderComicView";
 import { excerptPrefix, ReaderHud, ReadingRestBanner, type ReaderDrawerKind } from "./ReaderHud";
 import { useReadingRestClock, type ReadingRestMinutes } from "./readingClock";
-import { retainReadingAnchor, resolveNoteJumpTarget } from "./readerAnchor";
+import { retainReadingAnchor, resolveLocation, type ReaderLocation } from "./readerAnchor";
 import { useCanPinReaderPane } from "./PinnedReaderPane";
 import {
   ReaderTypographyDrawer,
@@ -70,14 +72,6 @@ const ImageLightbox = lazy(() =>
   import("./ExcerptAndLightbox").then((module) => ({ default: module.ImageLightbox })),
 );
 
-type ReaderLocation = {
-  readonly chapterIndex: number;
-  readonly chapterKey?: string;
-  readonly paragraphIndex?: number;
-  readonly startUtf16?: number;
-  readonly status?: string;
-};
-
 export interface UnifiedReaderViewProps {
   readonly book: ShelfBook;
   readonly chapters: readonly ReaderChapter[];
@@ -93,6 +87,7 @@ export interface UnifiedReaderViewProps {
   readonly onActiveBookId?: (bookId: string) => void;
   readonly onDrawerBlockingChange?: (blocked: boolean) => void;
   readonly initialParagraphIndex?: number;
+  readonly onLoadChapter?: (chapterIndex: number) => Promise<ReaderChapter | undefined>;
   readonly onChapterChange?: (chapterIndex: number) => void;
   readonly onSavePng?: (
     filename: string,
@@ -109,26 +104,14 @@ export interface UnifiedReaderViewProps {
   readonly onToggleDark: () => void;
   readonly onUpdatePrefs: (patch: Partial<ReaderTypographyPrefs>) => void;
   readonly onToggleHideAnnotations: (hide: boolean) => void;
-  readonly onSaveProgress: (params: {
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    progressPercent: number;
-    completedChapterKey?: string;
-    elapsedSeconds?: number;
-  }) => void;
+  readonly onSaveProgress: (params: ReadingProgress) => void;
   readonly onUpsertMark: (
     mark: Omit<ReaderHighlightMark, "createdAt" | "updatedAt">,
   ) => Promise<ReaderHighlightMark>;
   readonly onDeleteMark: (markId: string, partition?: "personal" | "account") => Promise<void>;
-  readonly onToggleBookmark: (input: {
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    excerpt: string;
-  }) => Promise<boolean>;
+  readonly onToggleBookmark: (input: BookmarkInput) => Promise<boolean>;
   readonly onSearchBook: (query: string) => Promise<readonly SearchHit[]>;
-  readonly onOpenSystemLookup: (term: string) => Promise<boolean>;
+  readonly onOpenSystemLookup?: (term: string) => Promise<boolean>;
   readonly onUpdateBookMemo: (memo: string) => Promise<void>;
   readonly onCreateCoReadingBubble: (input: Omit<CoReadingBubbleInput, "bookId">) => Promise<void>;
   readonly onReplyCoReadingBubble: (bubbleId: string, body: string) => Promise<void>;
@@ -167,6 +150,9 @@ export function UnifiedReaderView(props: UnifiedReaderViewProps) {
   return <ReaderSession key={book.id} reader={props} />;
 }
 
+const COMIC_DIRECTIONS = ["rtl", "ltr", "strip"] as const;
+const RESUME_CUE = ["on", "off"] as const;
+
 type Overlay =
   | SidePanel
   | "typography"
@@ -174,20 +160,6 @@ type Overlay =
   | { src: string; alt: string }
   | { quote: string; note?: string };
 const emptyPages: readonly ReaderChapter[] = [];
-
-function resolveLocation(location: ReaderLocation, chapters: readonly ReaderChapter[]) {
-  const { status, chapterIndex, chapterKey = "", paragraphIndex = -1, startUtf16 = 0 } = location;
-  return resolveNoteJumpTarget(
-    {
-      chapterIndex,
-      chapterKey,
-      paragraphIndex,
-      startUtf16,
-      anchorState: status === "detached" || status === "needs_relocation" ? status : "attached",
-    },
-    chapters,
-  );
-}
 
 // A paged track translates rather than scrolling. Its off-screen columns
 // share the same y coordinates as the visible text, so clip on both axes.
@@ -286,7 +258,10 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   );
   const [position, setPosition] = useState<ReaderPosition>(
     () =>
-      opening.position ?? {
+      (opening.position && {
+        ...opening.position,
+        ...(reader.initialLocation?.resumed && { resumed: true }),
+      }) ?? {
         chapterIndex: book.currentChapterIndex,
       },
   );
@@ -306,6 +281,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     if (el) retainReadingAnchor(el);
   }, []);
   const announceOpening = useEffectEvent(() => {
+    if (!document.querySelector('dialog[open], [aria-modal="true"]'))
+      stage.current?.focus({ preventScroll: true });
     reader.onActiveBookId?.(book.id);
     if (opening.kind === "chapter" && opening.notice) reader.onNotify(opening.notice);
     if (opening.kind === "detached") reader.onNotify("找不到原文位置");
@@ -366,7 +343,12 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     root?.addEventListener("fullscreenchange", exit);
     return () => root?.removeEventListener("fullscreenchange", exit);
   }, [reader.onUpdatePrefs, prefs.immersiveHideStatusBar]);
-  const [direction, setDirection] = useState<ComicDirection>("rtl");
+  const [direction, setDirection] = useLocalChoice<ComicDirection>(
+    `ps_v3_comic_direction_${book.id}`,
+    COMIC_DIRECTIONS,
+    "rtl",
+  );
+  const [resumeCue, setResumeCue] = useLocalChoice("ps_v3_resume_cue", RESUME_CUE, "on");
   const layout = useComicLayout(comic ? chapters : emptyPages, ordinal, direction);
   const [hud, setHud] = useState(false);
   const [overallPercent, setOverallPercent] = useState(0);
@@ -447,7 +429,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     onChromeSync(palette.sheet, !isDark, prefs.immersiveHideStatusBar);
   }, [palette.sheet, isDark, prefs.immersiveHideStatusBar, onChromeSync]);
 
-  const commit = useReadingProgress(reader, ordinal);
+  const { commit, checkpoint } = useReadingProgress(reader, ordinal, { viewport });
   const hideHud = useCallback(() => {
     setHud(false);
     setMenu(false);
@@ -539,43 +521,66 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     window.getSelection()?.removeAllRanges();
     return true;
   };
-  function navigate(target: ReaderPosition, mode: "jump" | "turn" | "back" | "strip") {
-    const next = chapters.findIndex((ch) => ch.index === target.chapterIndex);
-    if (next < 0) {
+  const navigation = useRef(0);
+  function navigate(
+    input: ReaderPosition,
+    mode: "jump" | "turn" | "back" | "strip",
+    location?: ReaderLocation,
+  ) {
+    const ticket = ++navigation.current;
+    const keyed = input.chapterKey ? chapters.findIndex((ch) => ch.key === input.chapterKey) : -1;
+    const next = keyed < 0 ? chapters.findIndex((ch) => ch.index === input.chapterIndex) : keyed;
+    const entry = chapters[next];
+    if (!entry) {
       reader.onNotify("找不到对应章节", "error");
       return;
     }
-    if (mode === "jump") {
-      const point = {
-        chapterIndex: chapter.index,
-        chapterKey: chapter.key,
-        ...viewport.current?.snapshot(),
-      };
-      setHistory((stack) => [...stack.slice(-2), point]);
+    function display(ready: ReaderChapter) {
+      if (navigation.current !== ticket) return;
+      const resolved = location ? resolveLocation(location, [ready]) : undefined;
+      if (resolved?.kind === "detached") {
+        reader.onNotify("找不到原文位置");
+        return;
+      }
+      if (resolved?.kind === "chapter" && resolved.notice) reader.onNotify(resolved.notice);
+      const target = resolved?.position ?? input;
+      if (mode === "jump") {
+        const point = {
+          chapterIndex: chapter.index,
+          chapterKey: chapter.key,
+          ...viewport.current?.snapshot(),
+        };
+        setHistory((stack) => [...stack.slice(-2), point]);
+      }
+      if (mode === "back") setHistory((stack) => stack.slice(0, -1));
+      if (mode !== "strip") {
+        hideHud();
+        closePanel();
+        if (!pinned) setSide(null);
+        if (footnoteOpen) closeFootnote();
+        dismissSelection();
+      }
+      setPosition(target);
+      if (next !== ordinal) {
+        reader.onChapterChange?.(target.chapterIndex);
+        commit(next, mode === "turn" && next > ordinal ? chapter : undefined, target, ready);
+      }
+      // Resolve the previous chapter's last page after its layout has mounted.
+      if (!comic && (next === ordinal || target.atEnd)) checkpoint();
     }
-    if (mode === "back") setHistory((stack) => stack.slice(0, -1));
-    if (mode !== "strip") {
-      hideHud();
-      closePanel();
-      if (!pinned) setSide(null);
-      if (footnoteOpen) closeFootnote();
-      dismissSelection();
-    }
-    setPosition(target);
-    if (next !== ordinal) {
-      reader.onChapterChange?.(target.chapterIndex);
-      commit(next, mode === "turn" && next > ordinal ? chapter : undefined);
-    }
+    if (!entry.deferred) return display(entry);
+    if (!reader.onLoadChapter) return;
+    void reader
+      .onLoadChapter(entry.index)
+      .then((ready) => {
+        if (ready && surface.current) display(ready);
+      })
+      .catch(() => {
+        if (navigation.current === ticket && surface.current)
+          reader.onNotify("章节加载失败，请重试", "error");
+      });
   }
-  const jump = (location: ReaderLocation) => {
-    const target = resolveLocation(location, chapters);
-    if (target.kind === "detached") {
-      reader.onNotify("找不到原文位置");
-      return;
-    }
-    if (target.kind === "chapter" && target.notice) reader.onNotify(target.notice);
-    navigate(target.position, "jump");
-  };
+  const jump = (location: ReaderLocation) => navigate(location, "jump", location);
   const lastJump = useRef<number | null>(null);
   const acceptJump = useEffectEvent(jump);
   useLayoutEffect(() => {
@@ -591,16 +596,24 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     const target = index === undefined ? undefined : chapters[index];
     if (target) {
       rest.onPageTurn();
-      navigate({ chapterIndex: target.index }, manual ? "jump" : "turn");
+      navigate(
+        { chapterIndex: target.index, ...(!comic && !manual && delta < 0 && { atEnd: true }) },
+        manual ? "jump" : "turn",
+      );
+    } else if (!comic && delta > 0 && !manual && ordinal === chapters.length - 1) {
+      commit(ordinal, chapter);
+      open("finis");
     }
   }
   function turn(delta: -1 | 1) {
+    ++navigation.current;
     hideHud();
     dismissSelection();
     if (viewport.current?.turn(delta)) rest.onPageTurn();
     else step(delta, false);
   }
   const leave = () => {
+    ++navigation.current;
     commit(ordinal);
     reader.onClose();
   };
@@ -618,12 +631,19 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   useBackHandler(!note, () => back(true));
   async function bookmark() {
     try {
+      const point = readingPoint(chapter, viewport.current?.snapshot());
+      const current = chapter.paragraphs.find(
+        (p) => p.index === point.paragraphIndex && !p.hasHeimu,
+      );
       const added = await reader.onToggleBookmark({
+        ...point,
         chapterIndex: chapter.index,
         chapterKey: chapter.key,
         chapterTitle: chapter.title,
         excerpt: excerptPrefix(
-          chapter.paragraphs.find((p) => !p.hasHeimu)?.text ?? chapter.title,
+          current?.text.slice(point.offsetUtf16) ||
+            chapter.paragraphs.find((p) => !p.hasHeimu)?.text ||
+            chapter.title,
           60,
         ),
       });
@@ -668,10 +688,15 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
         {...inputs}
         className="reader-stage"
         data-jump-target={
-          (position.paragraphIndex !== undefined && position.paragraphIndex >= 0) || undefined
+          (!position.resumed &&
+            position.paragraphIndex !== undefined &&
+            position.paragraphIndex >= 0) ||
+          undefined
         }
         ref={stage}
         tabIndex={-1}
+        role="region"
+        aria-label={book.title}
         onClickCapture={(event) => {
           if (
             !footnoteOpen ||
@@ -712,6 +737,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             key={chapter.key}
             reader={controls}
             readingFocusEnabled={readingFocusEnabled}
+            resumeCue={resumeCue === "on"}
             onOpenFootnote={openFootnote}
             chapter={chapter}
             ordinal={ordinal}
@@ -719,6 +745,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             viewport={viewport}
             activeFont={activeFont}
             hudVisible={hud}
+            onPositionChange={checkpoint}
             onProgress={setOverallPercent}
             onSelect={select}
             onImage={openImage}
@@ -802,7 +829,12 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
           setSelection={setSelection}
           chapter={chapter}
           edit={(target) => setNote({ editorInstanceId: ++nextEditorId.current, target })}
-          lookup={(term) => open({ term })}
+          lookup={(term) =>
+            open({
+              term,
+              at: { chapterIndex: chapter.index, paragraphIndex: selection.paragraphIndex },
+            })
+          }
           excerpt={(quote, note) => open({ quote, ...(note ? { note } : {}) })}
         />
       )}
@@ -844,6 +876,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             activeFont={activeFont}
             readingFocusEnabled={readingFocusEnabled}
             onReadingFocusChange={setReadingFocusEnabled}
+            resumeCue={resumeCue === "on"}
+            onResumeCueChange={(value) => setResumeCue(value ? "on" : "off")}
             direction={comic ? direction : null}
             comicDisplay={layout.display}
             setDirection={(value) => {

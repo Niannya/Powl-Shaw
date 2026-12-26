@@ -1,7 +1,9 @@
+import { verifiedSpans } from "@/reader/mark-ranges";
 import { useEffect, useRef } from "react";
 import type {
   CustomReadingFont,
   LocalBackupImportResult,
+  LocalBackupRequest,
   PngSaveResult,
   AppLockConfig,
   AppUpdateInfo,
@@ -13,6 +15,7 @@ import type {
   ByosConnectionTestResult,
   CircleExcerptInput,
   CircleFeedEntry,
+  Timeline,
   CoReadingBookSummary,
   CoReadingBubbleInput,
   CoReadingBubbleItem,
@@ -25,7 +28,11 @@ import type {
   LibraryWorkSummary,
   PowlshawBulletinItem,
   ReaderBookmark,
+  ReadingProgress,
+  BookmarkInput,
   ReaderChapter,
+  ReaderWindow,
+  ReaderWindowRequest,
   ReaderHighlightMark,
   ReaderTypographyPrefs,
   ReadingStatsSummary,
@@ -72,6 +79,24 @@ export const DEFAULT_TYPOGRAPHY_PREFS: ReaderTypographyPrefs = {
 export function isTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
+  );
+}
+
+export function nativePlatform() {
+  if (!isTauriRuntime()) return "browser";
+  if ("__PS_DESKTOP_CHROME__" in window) return "desktop";
+  return (
+    (window as Window & { __PS_MOBILE_OS__?: "ios" | "android" }).__PS_MOBILE_OS__ ?? "unknown"
+  );
+}
+
+export function supportsSystemLookup(): boolean {
+  const platform = nativePlatform();
+  return (
+    platform === "android" ||
+    platform === "ios" ||
+    (platform === "desktop" &&
+      (window as Window & { __PS_DESKTOP_OS__?: string }).__PS_DESKTOP_OS__ === "macos")
   );
 }
 
@@ -148,17 +173,11 @@ export interface ClientPort {
   removeWatchRoot(id: string): Promise<void>;
 
   // Reader content, FTS5 search, progress, highlights & bookmarks
+  loadBookWindow?(bookId: string, request: ReaderWindowRequest): Promise<ReaderWindow>;
+  releaseBookWindow?(bookId: string, windowId: string): Promise<void>;
   loadBookChapters(bookId: string, chapterIndex?: number): Promise<readonly ReaderChapter[]>;
   reloadTxtEncoding(bookId: string, encoding: TxtEncoding): Promise<ReloadedTxt>;
-  saveReadingProgress(params: {
-    bookId: string;
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    progressPercent: number;
-    completedChapterKey?: string;
-    elapsedSeconds?: number;
-  }): Promise<void>;
+  saveReadingProgress(params: ReadingProgress & { bookId: string }): Promise<ShelfBook | null>;
   searchFullText(query: string, bookId?: string): Promise<readonly SearchHit[]>;
   listMarks(bookId?: string): Promise<readonly ReaderHighlightMark[]>;
   upsertMark(
@@ -169,16 +188,11 @@ export interface ClientPort {
   ): Promise<ReaderHighlightMark>;
   deleteMark(markId: string, partition?: "personal" | "account"): Promise<void>;
   listBookmarks(bookId: string): Promise<readonly ReaderBookmark[]>;
-  toggleBookmark(input: {
-    bookId: string;
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    excerpt: string;
-  }): Promise<boolean>;
+  toggleBookmark(input: BookmarkInput & { bookId: string }): Promise<boolean>;
   openSystemDictionary(term: string): Promise<boolean>;
 
   // Auth, devices & profile (100% native API)
+  getCachedSession(): Promise<UserSession | null>;
   getSession(): Promise<UserSession | null>;
   loginNative(input: { identifier: string; password: string }): Promise<UserSession>;
   registerNative(input: {
@@ -221,7 +235,8 @@ export interface ClientPort {
   // Book circle
   listCircleFeed(
     filter: "all" | "coreading" | "excerpt" | "list",
-  ): Promise<readonly CircleFeedEntry[]>;
+    pages?: number,
+  ): Promise<Timeline<CircleFeedEntry>>;
   publishCircleExcerpt(input: CircleExcerptInput): Promise<CircleFeedEntry>;
   publishCircleBookList(input: {
     title: string;
@@ -236,7 +251,8 @@ export interface ClientPort {
   listSalonPosts(
     kind: "folio" | "note" | "thread",
     month?: string,
-  ): Promise<readonly SalonPostItem[]>;
+    pages?: number,
+  ): Promise<Timeline<SalonPostItem>>;
   publishSalonNote(input: {
     title: string;
     body: string;
@@ -279,13 +295,16 @@ export interface ClientPort {
     resolution: "keep_both" | "keep_local" | "keep_remote",
   ): Promise<ByosStatus>;
   disconnectByos(): Promise<ByosStatus>;
-  importLocalBackup(): Promise<LocalBackupImportResult>;
+  importLocalBackup(request: LocalBackupRequest): Promise<LocalBackupImportResult>;
   exportLocalBackup(includeOriginals: boolean): Promise<{ filename: string; bytes: number }>;
+  /** 读者取消保存时返回 null。 */
+  exportNotesMarkdown(markdown: string): Promise<{ filename: string } | null>;
   getStorageUsage(): Promise<StorageUsageBreakdown>;
   clearCache(): Promise<StorageUsageBreakdown>;
   getAppLockConfig(): Promise<AppLockConfig>;
   saveAppLockConfig(config: AppLockConfig, newPin?: string): Promise<AppLockConfig>;
   verifyAppLockPin(pin: string): Promise<boolean>;
+  setAppLockState(state: "hidden" | "visible" | "idle"): Promise<boolean>;
   checkForAppUpdate(fresh?: boolean): Promise<AppUpdateInfo>;
   openExternalUrl(url: string): Promise<void>;
 }
@@ -558,7 +577,13 @@ function txtMark(
   if (mark.anchorState === "detached" || !mark.exact) return mark;
   const chapter = chapters[mark.chapterIndex];
   const line = chapter?.paragraphs[mark.paragraphIndex]?.text;
-  const relocated = line ? refreshTxtAnchor(mark, line) : null;
+  const relocated = mark.spans
+    ? verifiedSpans(mark, new Map(chapter?.paragraphs.map((p) => [p.index, p])))
+      ? mark
+      : null
+    : line
+      ? refreshTxtAnchor(mark, line)
+      : null;
   if (!chapter || !line || !relocated) {
     return { ...mark, anchorState: "needs_relocation" };
   }
@@ -841,6 +866,24 @@ function previewWishes(input?: Parameters<ClientPort["setWish"]>[0]): readonly W
   return visible;
 }
 
+async function previewPin(pin: string, priorSalt?: string): Promise<string> {
+  const salt = priorSalt
+    ? Uint8Array.from(atob(priorSalt), (ch) => ch.charCodeAt(0))
+    : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, [
+    "deriveBits",
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", iterations: 600000, salt },
+    key,
+    256,
+  );
+  return [
+    "pbkdf2-v1",
+    btoa(String.fromCharCode(...salt)),
+    btoa(String.fromCharCode(...new Uint8Array(bits))),
+  ].join(":");
+}
 function createZeroDemoWebAdapter(): ClientPort {
   const pendingTxtReloads = new Map<string, symbol>();
   const chaptersStore = new Map<
@@ -1203,6 +1246,12 @@ function createZeroDemoWebAdapter(): ClientPort {
         return {
           ...b,
           currentChapterIndex: params.chapterIndex,
+          currentLocator: {
+            chapterIndex: params.chapterIndex,
+            chapterKey: params.chapterKey,
+            paragraphIndex: params.paragraphIndex ?? 0,
+            offsetUtf16: params.offsetUtf16 ?? 0,
+          },
           currentChapterTitle: params.chapterTitle,
           completedChapterKeys: completed,
           progressPercent: params.progressPercent,
@@ -1232,6 +1281,7 @@ function createZeroDemoWebAdapter(): ClientPort {
         }
         lsSetStrict("stats_days", days);
       }
+      return book ?? null;
     },
     async searchFullText(query, bookId) {
       const q = query.trim().toLowerCase();
@@ -1326,7 +1376,10 @@ function createZeroDemoWebAdapter(): ClientPort {
     async toggleBookmark(input) {
       const all = lsGet<ReaderBookmark[]>("bookmarks", []);
       const existing = all.find(
-        (b) => b.bookId === input.bookId && b.chapterIndex === input.chapterIndex,
+        (b) =>
+          b.bookId === input.bookId &&
+          b.chapterIndex === input.chapterIndex &&
+          (!input.bookmarkId || b.id === input.bookmarkId),
       );
       if (existing) {
         lsSetStrict(
@@ -1335,9 +1388,11 @@ function createZeroDemoWebAdapter(): ClientPort {
         );
         return false;
       }
+      if (input.bookmarkId) return false;
       all.unshift({
         id: uid("bm"),
         ...input,
+        ...(input.offsetUtf16 !== undefined && { startUtf16: input.offsetUtf16 }),
         createdAt: new Date().toISOString(),
       });
       lsSetStrict("bookmarks", all);
@@ -1347,6 +1402,9 @@ function createZeroDemoWebAdapter(): ClientPort {
       return false;
     },
 
+    async getCachedSession() {
+      return this.getSession();
+    },
     async getSession() {
       return lsGet<UserSession | null>("session", null);
     },
@@ -1396,7 +1454,7 @@ function createZeroDemoWebAdapter(): ClientPort {
     },
 
     async listCircleFeed() {
-      return lsGet<CircleFeedEntry[]>("circle_local", []);
+      return { items: lsGet<CircleFeedEntry[]>("circle_local", []), hasMore: false };
     },
     async publishCircleExcerpt(submission) {
       const input = sharedExcerpt(submission);
@@ -1471,9 +1529,10 @@ function createZeroDemoWebAdapter(): ClientPort {
       return [];
     },
     async listSalonPosts(kind, month) {
-      return lsGet<SalonPostItem[]>("salon_outbox", []).filter(
+      const items = lsGet<SalonPostItem[]>("salon_outbox", []).filter(
         (p) => p.kind === kind && (!month || p.publishedMonth === month),
       );
+      return { items, hasMore: false };
     },
     async getSalonPostDetail(postId) {
       const post = lsGet<SalonPostItem[]>("salon_outbox", []).find((item) => item.id === postId);
@@ -1627,6 +1686,18 @@ function createZeroDemoWebAdapter(): ClientPort {
     async importLocalBackup() {
       throw new Error("本地备份恢复需要使用原生客户端");
     },
+    async exportNotesMarkdown(markdown) {
+      const filename = `powlshaw-notes-${new Date().toISOString().slice(0, 10)}.md`;
+      const url = URL.createObjectURL(
+        new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return { filename };
+    },
     async exportLocalBackup() {
       const payload = JSON.stringify({
         version: "v3",
@@ -1681,16 +1752,34 @@ function createZeroDemoWebAdapter(): ClientPort {
         biometricEnabled: false,
       };
       if (newPin) {
-        const pin = String(newPin.length) + ":" + btoa(newPin);
+        const pin = await previewPin(newPin);
         lsSetPairStrict("applock_pin_hash", pin, "applock", next);
       } else {
         lsSetStrict("applock", next);
       }
       return next;
     },
+    async setAppLockState(state) {
+      return state === "idle";
+    },
     async verifyAppLockPin(pin) {
+      if (!/^[0-9]{4,32}$/.test(pin)) return false;
       const stored = lsGet<string>("applock_pin_hash", "");
-      return stored === String(pin.length) + ":" + btoa(pin);
+      if (stored.startsWith("pbkdf2-v1:")) {
+        const salt = stored.split(":")[1];
+        return !!salt && stored === (await previewPin(pin, salt));
+      }
+      // Retire legacy reversible preview records only after a successful unlock.
+      if (stored !== String(pin.length) + ":" + btoa(pin)) return false;
+      if (globalThis.crypto?.subtle) {
+        try {
+          const upgraded = await previewPin(pin);
+          if (lsGet("applock_pin_hash", "") === stored) lsSetStrict("applock_pin_hash", upgraded);
+        } catch {
+          /* Keep the last usable record on a storage failure. */
+        }
+      }
+      return true;
     },
     async checkForAppUpdate(fresh = false) {
       if (isStaticLoopbackPreview()) return emptyAppUpdateInfo();
@@ -1765,6 +1854,15 @@ export function onImportFailures(listener: (report: ImportFailureReport) => void
   return () => {
     importListeners.delete(listener);
   };
+}
+
+type NativeImport = ShelfBook[] | { books: ShelfBook[]; failures: ImportFailureReport["failures"] };
+
+function unpackImport(result: NativeImport): readonly ShelfBook[] {
+  if (Array.isArray(result)) return result;
+  const report = { importedCount: result.books.length, failures: result.failures };
+  for (const listener of importListeners) listener(report);
+  return result.books;
 }
 
 async function importIndividually(
@@ -1950,12 +2048,16 @@ function createTauriClientAdapter(): ClientPort {
     removeBooks: (bookIds) => tauriInvoke("library_remove_books", { bookIds }),
     setBookHideAnnotations: (bookId, hide) =>
       tauriInvoke("library_set_hide_annotations", { bookId, hide }),
-    importFromNativePicker: (mode) => tauriInvoke("library_import_picker", { mode }),
-    importFromNativeFolder: () => tauriInvoke("library_import_folder"),
+    importFromNativePicker: async (mode) =>
+      unpackImport(await tauriInvoke("library_import_picker", { mode })),
+    importFromNativeFolder: async () => unpackImport(await tauriInvoke("library_import_folder")),
     relinkBookFile: (bookId) => tauriInvoke("library_relink_file", { bookId }),
     listWatchRoots: () => tauriInvoke("library_list_watch_roots"),
     addWatchRoot: () => tauriInvoke("library_add_watch_root"),
     removeWatchRoot: (id) => tauriInvoke("library_remove_watch_root", { id }),
+    loadBookWindow: (bookId, request) => tauriInvoke("reader_load_window", { bookId, request }),
+    releaseBookWindow: (bookId, windowId) =>
+      tauriInvoke("reader_release_window", { bookId, windowId }),
     loadBookChapters: (bookId, chapterIndex) =>
       tauriInvoke("reader_load_chapters", { bookId, chapterIndex }),
     reloadTxtEncoding: (bookId, encoding) =>
@@ -1968,6 +2070,7 @@ function createTauriClientAdapter(): ClientPort {
     listBookmarks: (bookId) => tauriInvoke("reader_list_bookmarks", { bookId }),
     toggleBookmark: (input) => tauriInvoke("reader_toggle_bookmark", { input }),
     openSystemDictionary: (term) => tauriInvoke("reader_system_lookup", { term }),
+    getCachedSession: () => tauriInvoke("auth_get_cached_session"),
     getSession: () => sessionRequest ?? trackSession<UserSession | null>("auth_get_session"),
     loginNative: (input) => trackSession<UserSession>("auth_login", { input }),
     registerNative: (input) => trackSession<UserSession>("auth_register", { input }),
@@ -1995,7 +2098,7 @@ function createTauriClientAdapter(): ClientPort {
       const { revision } = input;
       return submit("reading_save_essay", { input, revision });
     },
-    listCircleFeed: (filter) => tauriInvoke("circle_list_feed", { filter }),
+    listCircleFeed: (filter, pages) => tauriInvoke("circle_list_feed", { filter, pages }),
     publishCircleExcerpt: async (submission) => {
       const input = sharedExcerpt(submission);
       return submit("circle_publish_excerpt", { input });
@@ -2004,7 +2107,8 @@ function createTauriClientAdapter(): ClientPort {
     toggleCircleLike: (entryId) => submit("circle_toggle_like", { entryId }),
     replyCircleEntry: (entryId, body) => submit("circle_reply_entry", { entryId, body }),
     listBulletins: () => tauriInvoke("powlshaw_list_bulletins"),
-    listSalonPosts: (kind, month) => tauriInvoke("powlshaw_list_salon", { kind, month }),
+    listSalonPosts: (kind, month, pages) =>
+      tauriInvoke("powlshaw_list_salon", { kind, month, pages }),
     getSalonPostDetail: (postId, cursor) =>
       tauriInvoke("powlshaw_get_salon_detail", { postId, cursor }),
     publishSalonNote: (input) => submit("powlshaw_publish_salon_note", { input }),
@@ -2026,7 +2130,8 @@ function createTauriClientAdapter(): ClientPort {
     resolveByosConflict: (conflictId, resolution) =>
       tauriInvoke("byos_resolve_conflict", { conflictId, resolution }),
     disconnectByos: () => tauriInvoke("byos_disconnect"),
-    importLocalBackup: () => tauriInvoke("backup_import_local"),
+    importLocalBackup: (request) => tauriInvoke("backup_import_local", { request }),
+    exportNotesMarkdown: (markdown) => tauriInvoke("notes_export_markdown", { markdown }),
     exportLocalBackup: (includeOriginals) =>
       tauriInvoke("backup_export_local", { includeOriginals }),
     getStorageUsage: () => tauriInvoke("storage_get_usage"),
@@ -2034,6 +2139,7 @@ function createTauriClientAdapter(): ClientPort {
     getAppLockConfig: () => tauriInvoke("applock_get_config"),
     saveAppLockConfig: (config, newPin) => tauriInvoke("applock_save_config", { config, newPin }),
     verifyAppLockPin: (pin) => tauriInvoke("applock_verify_pin", { pin }),
+    setAppLockState: (state) => tauriInvoke("applock_set_state", { state }),
     checkForAppUpdate: (fresh) => tauriInvoke("app_check_update", { fresh }),
     openExternalUrl: (url) => tauriInvoke("app_open_external_url", { url }),
   };

@@ -143,6 +143,11 @@ fn shelf_and_reader_round_trip_without_paths() -> Result<()> {
     assert_eq!(hit[0]["chapterIndex"], 0);
     let input = json!({"bookId":book,"chapterIndex":0,"chapterKey":"ch-0","chapterTitle":"one","excerpt":"Reading","elapsedSeconds":330,"completedChapterKey":"ch-0"});
     reader::execute(&c, "reader_save_progress", &json!({"params":input}))?;
+    let exact = json!({"bookId":book,"chapterIndex":0,"chapterKey":"ch-0","chapterTitle":"Chapter 1","paragraphIndex":1,"offsetUtf16":8,"excerpt":"before dawn.","progressPercent":42.5});
+    reader::execute(&c, "reader_save_progress", &json!({"params":exact}))?;
+    let current = &c.shelf(Some(std::slice::from_ref(&book)))?[0]["currentLocator"];
+    assert_eq!(current["paragraphIndex"], 1);
+    assert_eq!(current["offsetUtf16"], 8);
     let bm = json!({"input":input});
     assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, true);
     let bookmarks = reader::execute(&c, "reader_list_bookmarks", &json!({"bookId":book}))?;
@@ -151,6 +156,22 @@ fn shelf_and_reader_round_trip_without_paths() -> Result<()> {
     let saved = reader::execute(&c, "reader_upsert_mark", &json!({"mark":mark}))?;
     assert_eq!(saved["anchorState"], "attached");
     assert_eq!(saved["startUtf16"], 2);
+    let multi = json!({"id":"span","bookId":book,"note":"","exact":"1\nReading","anchorState":"attached","visibility":"private_self","chapterKey":"ch-0","chapterIndex":0,"paragraphIndex":0,"startUtf16":8,"endUtf16":9,"spans":[{"paragraphIndex":0,"startUtf16":8,"endUtf16":9},{"paragraphIndex":1,"startUtf16":0,"endUtf16":7}]});
+    reader::execute(&c, "reader_upsert_mark", &json!({"mark":multi}))?;
+    let saved = reader::execute(&c, "reader_list_marks", &json!({"bookId":book}))?;
+    let span = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "span")
+        .unwrap();
+    assert_eq!(span["spans"], multi["spans"]);
+    assert_eq!(span["exact"], "1\nReading");
+    reader::execute(
+        &c,
+        "reader_delete_mark",
+        &json!({"markId":"span","partition":"personal"}),
+    )?;
     let view = c.reload_txt(&json!({"bookId":book,"encoding":"auto"}), |uri| {
         Ok(std::fs::File::open(uri)?)
     })?;
@@ -166,6 +187,27 @@ fn shelf_and_reader_round_trip_without_paths() -> Result<()> {
     assert_eq!(view["bookmarks"][0]["chapterTitle"], "Chapter 1");
     assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, false);
     assert_eq!(c.shelf(None)?[0]["completedChapterKeys"], json!(["ch-0"]));
+    let bm = json!({"input":exact});
+    assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, true);
+    let list = reader::execute(&c, "reader_list_bookmarks", &json!({"bookId":book}))?;
+    assert_eq!(list[0]["paragraphIndex"], 1);
+    assert_eq!(list[0]["startUtf16"], 8);
+    let mut outdated = exact.clone();
+    outdated["bookmarkId"] = json!("missing");
+    assert_eq!(
+        reader::execute(&c, "reader_toggle_bookmark", &json!({"input":outdated}))?,
+        false
+    );
+    assert_eq!(
+        reader::execute(&c, "reader_list_bookmarks", &json!({"bookId":book}))?,
+        list
+    );
+    assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, false);
+    // Inject a late failure after updating the current position.
+    let before = c.shelf(None)?[0]["currentLocator"].clone();
+    c.personal.db.execute_batch("CREATE TEMP TRIGGER refuse_time BEFORE INSERT ON reading_sessions BEGIN SELECT RAISE(ABORT,'time unavailable'); END;")?;
+    assert!(reader::execute(&c, "reader_save_progress", &json!({"params":input})).is_err());
+    assert_eq!(c.shelf(None)?[0]["currentLocator"], before);
     assert!(!view.to_string().contains("sample.txt"));
     let stats = reader::execute(&c, "stats_get_summary", &json!({}))?;
     assert_eq!(stats["totalMinutes"], 5);
@@ -241,5 +283,78 @@ fn lazy_resources_follow_the_same_revocation_boundary() -> Result<()> {
     );
     host.revoke_book_immediately("ref");
     assert!(host.handle(&url).is_err());
+    Ok(())
+}
+
+#[cfg(desktop)]
+#[test]
+fn windows_send_only_requested_text_and_keep_concurrent_images_live() -> Result<()> {
+    use std::io::Write;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_owned();
+    let personal = ps_db::Partition::open(&root.join("personal"), "device")?;
+    prepare(&personal)?;
+    let mut c = Client {
+        root,
+        personal,
+        account: None,
+        vault: ps_keystore::native::SystemStore,
+        host: Arc::default(),
+        sessions: Default::default(),
+        reconciler: Default::default(),
+        epoch: Arc::default(),
+        verified: false,
+    };
+    let path = c.root.join("book.txt");
+    let data = (1..=1000)
+        .map(|i| format!("第{i}章 章节{i}\n第{i}段内容。{}\n", "窗前灯影".repeat(50)))
+        .collect::<String>();
+    std::fs::write(&path, data)?;
+    let book = ps_importer::import(&mut c.personal, &path, ps_importer::Mode::Copy)?;
+    let contents = c.load_window(&book, &json!({"mode":"contents"}))?;
+    let toc = contents["toc"].as_array().unwrap();
+    assert_eq!(toc.len(), 1000);
+    assert!(contents.get("chapters").is_none() && !contents.to_string().contains("窗前灯影"));
+    let start = c.load_window(
+        &book,
+        &json!({"mode":"open","chapterIndex":2,"chapterKey":toc[720]["key"]}),
+    )?;
+    assert_eq!(start["chapters"].as_array().unwrap().len(), 1);
+    assert_eq!(start["chapters"][0]["index"], 720);
+    assert!(
+        start["chapters"][0]["html"]
+            .as_str()
+            .unwrap()
+            .contains("第721段")
+    );
+    assert!(start.get("windowId").is_none());
+    assert!(
+        c.load_window(&book, &json!({"mode":"chapter","chapterIndex":2000}))
+            .is_err()
+    );
+    let next = c.load_window(&book, &json!({"mode":"chapter","chapterIndex":346}))?;
+    assert!(next.get("toc").is_none());
+    assert_eq!(next["chapters"][0]["index"], 346);
+    let cbz = c.root.join("comic.cbz");
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&cbz)?);
+    for name in ["1.png", "2.png"] {
+        archive.start_file(name, zip::write::SimpleFileOptions::default())?;
+        archive.write_all(include_bytes!("../icons/32x32.png"))?;
+    }
+    archive.finish()?;
+    let comic = ps_importer::import(&mut c.personal, &cbz, ps_importer::Mode::Copy)?;
+    let a = c.load_window(&comic, &json!({"mode":"open","chapterIndex":1}))?;
+    let b = c.load_window(&comic, &json!({"mode":"chapter","chapterIndex":1}))?;
+    assert_eq!(a["chapters"].as_array().unwrap().len(), 2);
+    let token = a["windowId"].as_str().unwrap();
+    let first = a["chapters"][0]["imageUrl"].as_str().unwrap();
+    let second = b["chapters"][0]["imageUrl"].as_str().unwrap();
+    c.release_window(&book, token);
+    assert!(c.host.handle(first).is_ok());
+    c.release_window(&comic, token);
+    assert!(c.host.handle(first).is_err());
+    assert!(c.host.handle(second).is_ok());
+    c.close_book(&comic);
+    assert!(c.host.handle(second).is_err() && c.sessions.is_empty());
     Ok(())
 }

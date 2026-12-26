@@ -11,6 +11,9 @@ export type OpenTarget = {
   readonly paragraphIndex?: number;
   readonly startUtf16?: number;
   readonly status?: string;
+  readonly matchTerm?: string;
+  /** 打开书时自动回到的位置，不是读者点的跳转。 */
+  readonly resumed?: boolean;
 };
 
 type Options = {
@@ -146,7 +149,11 @@ export function useAppCommands(options: Options) {
     onOpenHit: (hit) => {
       const book = books.find((entry) => entry.id === hit.bookId);
       if (book)
-        navigate(book, { chapterIndex: hit.chapterIndex, paragraphIndex: hit.paragraphIndex });
+        navigate(book, {
+          chapterIndex: hit.chapterIndex,
+          paragraphIndex: hit.paragraphIndex,
+          matchTerm: hit.matchTerm,
+        });
     },
   } satisfies Omit<CommandPaletteProps, "open" | "onClose" | "onSearch">;
 

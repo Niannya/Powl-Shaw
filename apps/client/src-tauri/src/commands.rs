@@ -105,10 +105,11 @@ impl Client {
         let legacy=c.personal.db.query_row("SELECT json_extract(value_json,'$.accountScope') FROM golden_kv WHERE key='state_v1' AND json_valid(value_json)",[],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
         if let Some(scope) = get(&c.personal, "scope", json!(legacy))?.as_str()
             && ps_db::safe_key(scope)
-            && c.vault.get(&format!("device_token_{scope}"))?.is_some()
+            && c.vault
+                .get(&format!("device_token_{scope}"))?
+                .is_some_and(|token| !token.is_empty())
         {
             c.activate(scope)?;
-            c.foreground(app);
         }
         Ok(c)
     }
@@ -119,6 +120,7 @@ impl Client {
         Ok(p.db.query_row(
             "SELECT coalesce(remote_ref,id) FROM local_books
              WHERE id=? AND status!='taken_down' AND availability!='quarantine'
+               AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=local_books.id)
                AND (source_kind IN ('local','personal_cloud') OR (source_kind='reading_book' AND enrolled=1))",
             [id],
             |r| r.get(0),
@@ -194,6 +196,10 @@ impl Client {
         };
         let null = V::Null;
         match name {
+            "notes_export_markdown" => {
+                let name = format!("powlshaw-notes-{}.md", &now()[..10]);
+                native::save_notes(app, &name, text(a, "markdown")?)
+            }
             "media_save_png" => native::save_png(app, text(a, "filename")?, text(a, "base64Png")?),
             "fonts_list_custom" | "fonts_import_custom" | "fonts_remove_custom" => {
                 crate::media::fonts(self, name, a)
@@ -222,24 +228,8 @@ impl Client {
             "library_get_book_journey" => self.book_journey(book, &a["cursor"]),
             "wishlist_list" => self.wishlist(None),
             "wishlist_set" => self.wishlist(Some(&a["input"])),
-            "library_list_shelf" => {
-                #[cfg(desktop)]
-                {
-                    let roots = self
-                        .personal
-                        .db
-                        .prepare("SELECT uri FROM watch_roots")?
-                        .query_map([], |r| r.get::<_, String>(0))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    for root in roots {
-                        let path = std::path::Path::new(&root);
-                        if path.is_dir() && !path.is_symlink() {
-                            let _ = ps_importer::scan(&mut self.personal, path);
-                        }
-                    }
-                }
-                self.shelf(None)
-            }
+            "auth_get_cached_session" => self.cached_session(),
+            "library_list_shelf" => self.shelf(None),
             "library_list_groups" => Ok(json!(p.groups()?)),
             "library_create_group" => {
                 let key = id();
@@ -351,7 +341,11 @@ impl Client {
             | "library_relink_file" => {
                 let folder = matches!(name, "library_import_folder" | "library_add_watch_root");
                 let relink = name == "library_relink_file";
-                let (ids, root) = native::pick(
+                let native::Picked {
+                    ids,
+                    root,
+                    failures,
+                } = native::pick(
                     app,
                     &mut self.personal,
                     folder,
@@ -365,52 +359,109 @@ impl Client {
                         "INSERT OR REPLACE INTO watch_roots VALUES(?,?,unixepoch()*1000)",
                         params![root, ids.len().to_string()],
                     )?;
-                    return reader::root_item(&self.personal, &root);
+                    let mut item = reader::root_item(&self.personal, &root)?;
+                    if !failures.is_empty() {
+                        item["failedCount"] = json!(failures.len());
+                    }
+                    return Ok(item);
                 }
                 if name == "library_add_watch_root" {
                     return Ok(null);
                 }
-                if ids.is_empty() {
-                    return Ok(if relink { null } else { json!([]) });
+                let books = if ids.is_empty() {
+                    json!([])
+                } else {
+                    self.shelf(Some(&ids))?
+                };
+                if relink {
+                    return Ok(books[0].clone());
                 }
-                let books = self.shelf(Some(&ids))?;
-                Ok(if relink { books[0].clone() } else { books })
+                if failures.is_empty() {
+                    Ok(books)
+                } else {
+                    Ok(json!({"books":books,"failures":failures}))
+                }
             }
             "library_list_watch_roots" | "library_remove_watch_root" => reader::roots(p, a),
-            "reader_load_chapters" => {
+            "reader_save_progress" => {
+                reader::execute(self, name, a)?;
+                let saved = text(&a["params"], "bookId")?;
+                // The write is committed. A failed shelf projection must not prompt a
+                // second write of the same reading interval.
+                Ok(self
+                    .shelf(Some(&[saved.to_owned()]))
+                    .ok()
+                    .and_then(|mut v| v.as_array_mut()?.pop())
+                    .unwrap_or(V::Null))
+            }
+            "reader_release_window" => {
+                self.release_window(book, text(a, "windowId")?);
+                Ok(V::Null)
+            }
+            "reader_load_window" | "reader_load_chapters" => {
                 if self.part(book)?.scope != "device" {
-                    self.refresh_subscription(app);
+                    remote::refresh_later(app, &self.reconciler, false);
+                }
+                if name == "reader_load_window" {
+                    return self.load_window(
+                        book,
+                        #[cfg(target_os = "android")]
+                        app,
+                        &a["request"],
+                    );
                 }
                 let index: Option<u64> = serde_json::from_value(a["chapterIndex"].clone())?;
-                self.chapters(book, app, index)
+                self.chapters(
+                    book,
+                    #[cfg(target_os = "android")]
+                    app,
+                    index,
+                )
             }
-            "reader_reload_txt_encoding" => self.reload_txt(a, |uri| {
-                #[cfg(target_os = "android")]
-                if uri.starts_with("content://") {
-                    return native::descriptor(app, uri, "r");
-                }
+            "reader_reload_txt_encoding" => {
                 #[cfg(target_os = "ios")]
-                if uri.starts_with("file://") {
-                    use tauri_plugin_fs::FsExt;
-                    let mut opts = tauri_plugin_fs::OpenOptions::new();
-                    opts.read(true);
-                    return Ok(app
-                        .fs()
-                        .open(tauri_plugin_fs::FilePath::Url(uri.parse()?), opts)?);
-                }
-                let path = std::path::Path::new(uri);
-                ensure!(path.is_absolute() && path.is_file() && !path.is_symlink());
-                Ok(std::fs::File::open(path)?)
-            }),
+                let mut access = native::ScopedAccess::new(app);
+                self.reload_txt(a, |uri| {
+                    #[cfg(target_os = "android")]
+                    if uri.starts_with("content://") {
+                        return native::descriptor(app, uri, "r");
+                    }
+                    #[cfg(target_os = "ios")]
+                    if uri.starts_with("file://") {
+                        let mut opts = tauri_plugin_fs::OpenOptions::new();
+                        opts.read(true);
+                        return access.open(tauri_plugin_fs::FilePath::Url(uri.parse()?), opts);
+                    }
+                    let path = std::path::Path::new(uri);
+                    ensure!(path.is_absolute() && path.is_file() && !path.is_symlink());
+                    Ok(std::fs::File::open(path)?)
+                })
+            }
             "reader_system_lookup" => {
-                let term = text(a, "term")?;
+                let term = text(a, "term")?.trim();
                 ensure!(!term.is_empty() && term.len() < 512);
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 return Ok(
                     native::call(app, "lookup", json!({"op":"lookup","key":term}))?["opened"]
                         .clone(),
                 );
-                #[cfg(not(target_os = "android"))]
+                #[cfg(target_os = "macos")]
+                {
+                    let term = percent_encoding::utf8_percent_encode(
+                        term,
+                        percent_encoding::NON_ALPHANUMERIC,
+                    );
+                    let launched = std::process::Command::new("/usr/bin/open")
+                        .args([
+                            "-b",
+                            "com.apple.Dictionary",
+                            &format!("x-dictionary:d:{term}"),
+                        ])
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    Ok(json!(launched))
+                }
+                #[cfg(all(desktop, not(target_os = "macos")))]
                 Ok(json!(false))
             }
             n if n.starts_with("reader_")
@@ -426,8 +477,12 @@ impl Client {
             "applock_save_config" => {
                 let mut config = lock_config(&a["config"]);
                 let old = self.vault.get("lock_pin")?;
-                if old.is_some() && get(p, "lock", defaults("lock"))?["enabled"] == true {
-                    ensure!(self.verified);
+                let changing_pin = a["newPin"].is_string();
+                if old.is_some()
+                    && get(p, "lock", defaults("lock"))?["enabled"] == true
+                    && (changing_pin || config["enabled"] != true)
+                {
+                    ensure!(self.verified, "verify current PIN");
                 }
                 if let Some(pin) = a["newPin"].as_str() {
                     self.vault.set("lock_pin", &ps_keystore::hash_pin(pin)?)?;

@@ -115,6 +115,10 @@ fn denial_survives_a_failed_status_write_and_reopen_until_explicitly_cleared() -
     for id in ["cached", "other"] {
         index_chapter(&account.db, id, 0, &["needle".into()])?;
     }
+    account
+        .db
+        .execute("UPDATE spine_items SET paragraphs_json='[\"needle\"]'", [])?;
+    assert_eq!(account.search(Some("cached"), "ne")?.len(), 1);
     assert_eq!(account.search(None, "needle")?.len(), 2);
     account.record_denied_book("remote", Some("first"), "access_denied")?;
     assert!(
@@ -137,6 +141,11 @@ fn denial_survives_a_failed_status_write_and_reopen_until_explicitly_cleared() -
     assert_eq!(denials[0].reason, "access_denied");
     assert!(account.is_book_denied("remote")?);
     assert!(account.is_book_denied("cached")?);
+    assert!(
+        account
+            .books_filtered(Some(&["cached".to_owned()]))?
+            .is_empty()
+    );
     for query in ["needle", "ne"] {
         let hits = account.search(None, query)?;
         assert_eq!(hits.len(), 1);

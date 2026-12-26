@@ -46,27 +46,29 @@ function collect(tree: Tree, ids: string[]) {
 
 /** O(n log n) sweep. Only materialize hit lists on demand (quadratic total IDs in the worst case). */
 export function mergeHighlightSlices(marks: readonly HighlightMark[]): MergedHighlightSlice[] {
+  if (marks.length === 0) return [];
   const byId = new Map<string, HighlightMark>();
-  const events = [...marks]
-    .sort(priority)
-    .flatMap((mark, rank) => {
-      const { id, startUtf16, endUtf16 } = mark;
-      if (
-        !Number.isSafeInteger(startUtf16) ||
-        !Number.isSafeInteger(endUtf16) ||
-        startUtf16 < 0 ||
-        endUtf16 <= startUtf16 ||
-        !Number.isFinite(mark.createdAt)
-      )
-        throw new RangeError("Invalid highlight");
-      if (byId.has(id)) throw new Error("Duplicate highlight ID");
-      byId.set(id, mark);
-      return [
-        { at: startUtf16, rank, start: true, id },
-        { at: endUtf16, rank, start: false, id },
-      ];
-    })
-    .sort((a, b) => a.at - b.at || Number(a.start) - Number(b.start));
+  const ranked = [...marks].sort(priority);
+  const events: { at: number; rank: number; start: boolean; id: string }[] = [];
+  for (let rank = 0; rank < ranked.length; rank++) {
+    const mark = ranked[rank]!;
+    const { id, startUtf16, endUtf16 } = mark;
+    if (
+      !Number.isSafeInteger(startUtf16) ||
+      !Number.isSafeInteger(endUtf16) ||
+      startUtf16 < 0 ||
+      endUtf16 <= startUtf16 ||
+      !Number.isFinite(mark.createdAt)
+    )
+      throw new RangeError("Invalid highlight");
+    if (byId.has(id)) throw new Error("Duplicate highlight ID");
+    byId.set(id, mark);
+    events.push(
+      { at: startUtf16, rank, start: true, id },
+      { at: endUtf16, rank, start: false, id },
+    );
+  }
+  events.sort((a, b) => a.at - b.at || Number(a.start) - Number(b.start));
   const slices: MergedHighlightSlice[] = [];
   let active: Tree = null,
     previous = 0;

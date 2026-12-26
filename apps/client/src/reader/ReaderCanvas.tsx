@@ -1,4 +1,6 @@
+import { readingPercent } from "./reading-progress";
 import {
+  Fragment,
   memo,
   useEffect,
   useId,
@@ -17,12 +19,12 @@ import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import type { ReaderPosition, ReaderViewport } from "./ReaderNavigation";
 import {
   selectMark,
-  sliceParagraphWithMarks,
   readSelection,
-  markMatchesParagraph,
   nativeClipboardText,
   type PendingSelectionState,
 } from "./ReaderSelection";
+import { useMarkShift } from "./mark-shift";
+import { projectMarks, sliceParagraphWithMarks } from "./mark-ranges";
 import { columnGap, useMarginBubbles, useReaderLayout } from "./useReaderLayout";
 import {
   InlineNote,
@@ -31,6 +33,8 @@ import {
   verifiedFootnotes,
 } from "./InlineNote";
 import { hasExplicitLineBreaks, useReadingFocus } from "./useReadingFocus";
+import { sentenceFrom } from "./last-sentence";
+import { inlineGroups, richChapter, type RichParagraph, type TextRange } from "./rich-text";
 import "./inline-reading.css";
 
 type CanvasProps = {
@@ -42,34 +46,66 @@ type CanvasProps = {
   hudVisible: boolean;
   onProgress?: ((percent: number) => void) | undefined;
   viewport: Ref<ReaderViewport>;
+  onPositionChange: () => void;
   onSelect: (selection: PendingSelectionState) => void;
   onImage: (src: string, alt: string) => void;
   onDiscuss: (paragraphs: number[]) => void;
   onNext: () => void;
   onFinish: () => void;
   readingFocusEnabled?: boolean;
+  resumeCue?: boolean;
   onOpenFootnote?: ((note: InlineFootnote) => void) | undefined;
 };
 
-function markStyle(mark: ReaderHighlightMark): CSSProperties {
-  const color = `var(--ps-mark-${mark.color})`;
-  return mark.style === "fill"
-    ? {
-        backgroundColor: `color-mix(in oklab, ${color} calc(var(--ps-mark-fill-alpha) * 100%), transparent)`,
-        borderRadius: 3,
-      }
-    : {
-        backgroundColor: "transparent",
-        textDecorationLine: "underline",
-        textDecorationColor: color,
-        textDecorationStyle: mark.style === "wave" ? "wavy" : "solid",
-        textUnderlineOffset: "4px",
-        textDecorationThickness: "1.5px",
-      };
+/** 注音写在属性里、由样式表显示：正文的文字节点不变，划线和续读的偏移也就不变。 */
+function InlineText({
+  text,
+  start,
+  end,
+  rich,
+  cue,
+}: {
+  text: string;
+  start: number;
+  end: number;
+  rich: RichParagraph | undefined;
+  cue: TextRange | undefined;
+}) {
+  if (!rich && !cue) return text.slice(start, end);
+  return inlineGroups(start, end, rich, cue).map((group) => {
+    const pieces = group.pieces.map((piece) => {
+      const content = text.slice(piece.start, piece.end);
+      const className = [
+        ...piece.styles.map((style) => `reader-${style}`),
+        piece.cue ? "reader-cue" : "",
+      ]
+        .join(" ")
+        .trim();
+      return className ? (
+        <span key={piece.start} className={className}>
+          {content}
+        </span>
+      ) : (
+        content
+      );
+    });
+    const key = group.pieces[0]!.start;
+    return group.ruby ? (
+      <ruby key={key}>
+        {pieces}
+        <rt data-rt={group.ruby} />
+      </ruby>
+    ) : (
+      <Fragment key={key}>{pieces}</Fragment>
+    );
+  });
 }
 
 const Paragraph = memo(function Paragraph({
   para,
+  heading,
+  rich,
+  cue,
   marks,
   focused,
   onSelect,
@@ -80,6 +116,9 @@ const Paragraph = memo(function Paragraph({
   onFootnoteOpenChange,
 }: Pick<CanvasProps, "onSelect" | "onImage"> & {
   para: ReaderParagraph;
+  heading: boolean;
+  rich: RichParagraph | undefined;
+  cue: TextRange | undefined;
   marks: readonly ReaderHighlightMark[];
   focused: boolean;
   readingFocusEnabled: boolean;
@@ -100,16 +139,37 @@ const Paragraph = memo(function Paragraph({
       ),
     [hidden, para.footnotes, para.text],
   );
+  const level = heading ? 1 : (rich?.level ?? 0);
+  const Line = level ? (`h${level}` as "h1") : "p";
   const image = para.imageUrl;
   const noIndent = hasExplicitLineBreaks(para);
-  const renderSliceText = (slice: (typeof slices)[number], start: number, end: number) => {
-    const text = slice.text.slice(start - slice.start, end - slice.start);
-    const primary = slice.marks[0];
+  const renderSliceText = (at: number, from: number, to: number) => {
+    const slice = slices[at]!;
+    const start = Math.max(from, slice.start);
+    const end = Math.min(to, slice.end);
+    const text = (
+      <InlineText
+        key={`${slice.start}-${start}-${end}`}
+        text={para.text}
+        start={start}
+        end={end}
+        rich={rich}
+        cue={cue}
+      />
+    );
+    const primary = slice.primary;
     if (!primary) return text;
+    const same = (other: (typeof slices)[number] | undefined) =>
+      other?.primary?.color === primary.color && other.primary.style === primary.style;
+    const joined =
+      start > slice.start || end < slice.end || same(slices[at - 1]) || same(slices[at + 1]);
     return (
       <mark
         key={`${slice.start}-${start}-${end}`}
-        style={markStyle(primary)}
+        className="reader-mark"
+        data-color={primary.color}
+        data-style={primary.style}
+        data-joined={joined || undefined}
         data-reader-interactive="true"
         onClick={(event) => {
           event.stopPropagation();
@@ -130,9 +190,7 @@ const Paragraph = memo(function Paragraph({
         const parts: ReactNode[] = [];
         while (sliceIndex < slices.length) {
           const slice = slices[sliceIndex]!;
-          parts.push(
-            renderSliceText(slice, Math.max(start, slice.start), Math.min(end, slice.end)),
-          );
+          parts.push(renderSliceText(sliceIndex, start, end));
           if (slice.end > end) break;
           sliceIndex++;
           if (slice.end === end) break;
@@ -165,6 +223,7 @@ const Paragraph = memo(function Paragraph({
       data-focused={focused || undefined}
       data-no-indent={noIndent || undefined}
       data-poetry={noIndent || undefined}
+      data-quoted={rich?.quoted || undefined}
       onPointerDown={() => {
         if (readingFocusEnabled) onFocusParagraph(para.index);
       }}
@@ -182,7 +241,11 @@ const Paragraph = memo(function Paragraph({
           <img src={image} alt={para.imageAlt ?? ""} />
         </button>
       )}
-      <p className="ps-prose">
+      <Line
+        className={
+          heading ? "reader-chapter-title" : level ? "reader-subhead ps-prose" : "ps-prose"
+        }
+      >
         <span
           {...(para.hasHeimu
             ? {
@@ -216,7 +279,7 @@ const Paragraph = memo(function Paragraph({
               onOpenChange={onFootnoteOpenChange}
             />
           ))}
-      </p>
+      </Line>
     </section>
   );
 });
@@ -341,7 +404,7 @@ function RunningHeader({
     const update = () => {
       const extent = vertical ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
       const offset = vertical ? -el.scrollLeft : el.scrollTop;
-      setScrolled(extent > 0 ? Math.min(1, Math.max(0, offset / extent)) : 1);
+      setScrolled(extent > 0 ? Math.min(1, Math.max(0, offset / extent)) : 0);
     };
     update();
     const observer = new ResizeObserver(update);
@@ -353,8 +416,13 @@ function RunningHeader({
       el.removeEventListener("scroll", update);
     };
   }, [frame, paged, vertical, layout]);
-  const fraction = paged ? (layout.page + 1) / layout.total : scrolled;
-  const overallPercent = (100 * (ordinal + fraction)) / reader.chapters.length;
+  const fraction = paged ? layout.page / layout.total : scrolled;
+  const overallPercent = readingPercent(
+    ordinal,
+    reader.chapters.length,
+    fraction,
+    reader.book.isFinished,
+  );
   useLayoutEffect(() => {
     if (hudVisible) onProgress?.(overallPercent);
   }, [onProgress, hudVisible, overallPercent]);
@@ -377,6 +445,7 @@ export function ReaderCanvas({
   ordinal,
   position,
   viewport,
+  onPositionChange,
   activeFont,
   hudVisible,
   onProgress,
@@ -386,12 +455,15 @@ export function ReaderCanvas({
   onNext,
   onFinish,
   readingFocusEnabled = false,
+  resumeCue = false,
   onOpenFootnote,
 }: CanvasProps) {
   const { prefs, book, chapters } = reader;
   const next = chapters[ordinal + 1];
   const isLastChapter = !next;
-  const fontFamily = prefs.usePublisherStyles ? "var(--font-body-serif)" : activeFont.cssFamily;
+  const bodyFont = prefs.usePublisherStyles ? "var(--font-body-serif)" : activeFont.cssFamily;
+  const fontFamily =
+    prefs.writingDirection === "vertical-rl" ? `"PS Vertical Punct", ${bodyFont}` : bodyFont;
   const fontSize = opticalFontSize(
     prefs.fontSizePx,
     prefs.usePublisherStyles ? 1 : activeFont.opticalScale,
@@ -401,8 +473,10 @@ export function ReaderCanvas({
     position,
     chapter,
     viewport,
+    onPositionChange,
     typography: `${fontFamily}:${fontSize}:${readingFocusEnabled ? "focus" : "plain"}`,
   });
+  useMarkShift(track, fontFamily);
   const [footnoteOpen, setFootnoteOpen] = useState(false);
   const readingFocus = useReadingFocus({
     frame,
@@ -412,13 +486,7 @@ export function ReaderCanvas({
     frozen: footnoteOpen,
   });
   const activeFocus = readingFocusEnabled ? readingFocus.activeParagraph : focus;
-  const marks = useMemo(() => {
-    const paragraphs = new Map(chapter.paragraphs.map((p) => [p.index, p]));
-    return reader.marks.filter((mark) => {
-      const para = paragraphs.get(mark.paragraphIndex);
-      return para && markMatchesParagraph(mark, chapter, para);
-    });
-  }, [reader.marks, chapter]);
+  const marks = useMemo(() => projectMarks(chapter, reader.marks), [chapter, reader.marks]);
   const grouped = useMemo(() => {
     const map = new Map<number, ReaderHighlightMark[]>();
     for (const m of marks) {
@@ -428,6 +496,25 @@ export function ReaderCanvas({
     }
     return map;
   }, [marks]);
+  // TXT chapter splitting keeps the heading as a real paragraph. Render that
+  // paragraph in place so its selection, notes and search offsets stay valid.
+  const first = chapter.paragraphs[0];
+  const heading =
+    first &&
+    !first.imageUrl &&
+    !first.hasHeimu &&
+    chapter.title.trim() &&
+    first.text.trim() === chapter.title.trim()
+      ? first
+      : undefined;
+  const rich = useMemo(() => richChapter(chapter), [chapter]);
+  const cue = useMemo(() => {
+    const { resumed, paragraphIndex, startUtf16 = 0 } = position;
+    if (!resumeCue || !resumed || (!paragraphIndex && !startUtf16)) return undefined;
+    const para = chapter.paragraphs.find((p) => p.index === paragraphIndex);
+    const range = para && !para.hasHeimu ? sentenceFrom(para.text, startUtf16) : null;
+    return range && para ? { index: para.index, range } : undefined;
+  }, [chapter, position, resumeCue]);
   // A progress update should not rebuild every paragraph in a long chapter.
   const paragraphs = useMemo(
     () =>
@@ -435,6 +522,9 @@ export function ReaderCanvas({
         <Paragraph
           key={para.id}
           para={para}
+          heading={para === heading}
+          rich={rich?.get(para.index)}
+          cue={cue?.index === para.index ? cue.range : undefined}
           marks={grouped.get(para.index) ?? noMarks}
           focused={activeFocus === para.index}
           onSelect={onSelect}
@@ -447,6 +537,9 @@ export function ReaderCanvas({
       )),
     [
       chapter.paragraphs,
+      heading,
+      rich,
+      cue,
       grouped,
       activeFocus,
       onSelect,
@@ -555,7 +648,7 @@ export function ReaderCanvas({
                 : {}),
             }}
           >
-            <h1 className="reader-chapter-title">{chapter.title || book.title}</h1>
+            {!heading && <h1 className="reader-chapter-title">{chapter.title || book.title}</h1>}
             {paragraphs}
             <footer className="reader-finis" inert={paged && layout.page + 1 < layout.total}>
               <Fleuron variant={isLastChapter ? "eclipse-phases" : "cjk-rings"} />

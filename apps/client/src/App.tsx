@@ -23,6 +23,8 @@ import type { PowlshawSpaceViewProps } from "@/features/powlshaw/PowlshawSpaceVi
 import type { ProfileDashboardViewProps } from "@/features/profile/ProfileDashboardView";
 import { autoSyncKey, readAutoSyncOnLaunch } from "@/features/profile/cloudPresets";
 import { WishProvider } from "@/features/wishlist/WishProvider";
+import { ProgressQueue } from "@/reader/reading-progress";
+import { BookWindow } from "@/reader/book-window";
 import { useAppCommands, type OpenTarget } from "@/lib/useAppCommands";
 import { useBookTypography } from "@/lib/useBookTypography";
 import { useWishList } from "@/lib/useWishList";
@@ -34,6 +36,8 @@ import {
   DEFAULT_TYPOGRAPHY_PREFS,
   bindNativeBackBridge,
   getClientPort,
+  onImportFailures,
+  supportsSystemLookup,
   isTauriRuntime,
   useBackHandler,
 } from "@/ports/client-port";
@@ -319,6 +323,10 @@ export function App() {
     thread: null,
   });
   const salonGeneration = useRef({ folio: 0, note: 0, thread: 0 });
+  const salonPages = useRef({ folio: 1, note: 1, thread: 1 });
+  const [salonHasMore, setSalonHasMore] = useState<Partial<Record<SalonKind, boolean>>>({});
+  const circlePages = useRef(1);
+  const [circleHasMore, setCircleHasMore] = useState(false);
   const libraryQuery = useRef<Parameters<typeof port.listLibraryWorks>>([]);
   const [libraryEditions, setLibraryEditions] = useState<readonly LibraryEventEdition[]>([]);
   const [libraryWorks, setLibraryWorks] = useState<readonly LibraryWorkSummary[]>([]);
@@ -364,6 +372,16 @@ export function App() {
   // Active reader state
   const [openBookId, setOpenBookId] = useState<string | null>(null);
   const [openTarget, setOpenTarget] = useState<(OpenTarget & { key: number }) | null>(null);
+  const [progressWrites] = useState(() => new ProgressQueue());
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!openBookId && opener.current) {
+      const previous = opener.current;
+      opener.current = null;
+      if (previous.isConnected && document.activeElement === document.body)
+        previous.focus({ preventScroll: true });
+    }
+  }, [openBookId]);
   const mountedReaderId = useRef<string | null>(null);
   const openGeneration = useRef(0);
   const txtReloadSequence = useRef(0);
@@ -372,7 +390,7 @@ export function App() {
     ++openGeneration.current;
     pendingBook.current = null;
   }, []);
-  const reader = useRef<{ book: ShelfBook; chapterIndex: number } | null>(null);
+  const reader = useRef<{ book: ShelfBook; chapterIndex: number; window: BookWindow } | null>(null);
   const [openChapters, setOpenChapters] = useState<readonly ReaderChapter[]>([]);
   const [openBookmarks, setOpenBookmarks] = useState<readonly ReaderBookmark[]>([]);
   const [openBubbles, setOpenBubbles] = useState<readonly CoReadingBubbleItem[]>([]);
@@ -388,6 +406,19 @@ export function App() {
   const [importingNote, setImportingNote] = useState<string | null>(null);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const [isAppLocked, setIsAppLocked] = useState(false);
+  const lockEvents = useRef(Promise.resolve());
+  const changeLockState = useCallback(
+    (state: "hidden" | "visible" | "idle") => {
+      lockEvents.current = lockEvents.current
+        .then(async () => {
+          if (await port.setAppLockState(state)) setIsAppLocked(true);
+        })
+        .catch(() => {
+          setIsAppLocked(true);
+        });
+    },
+    [port],
+  );
   const loadAppLock = useCallback(async () => {
     const generation = ++appLockSaveRef.current.readGeneration;
     setAppLockLoaded("pending");
@@ -561,6 +592,8 @@ export function App() {
     mq.addEventListener("change", onMq);
 
     const onVis = () => {
+      if (appLock.enabled && appLock.hasPin)
+        changeLockState(document.visibilityState === "hidden" ? "hidden" : "visible");
       if (document.visibilityState === "hidden" && appLock.privacyMaskOnBackground) {
         setBackgroundMaskActive(true);
       } else if (document.visibilityState === "visible") {
@@ -573,7 +606,7 @@ export function App() {
       mq.removeEventListener("change", onMq);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [appLock.privacyMaskOnBackground]);
+  }, [appLock.privacyMaskOnBackground, appLock.enabled, appLock.hasPin, changeLockState]);
 
   useEffect(() => {
     const { enabled, hasPin, idleLockSeconds } = appLock;
@@ -584,8 +617,10 @@ export function App() {
     const check = () => {
       window.clearTimeout(timer);
       const remaining = deadline - Date.now();
-      if (remaining <= 0) setIsAppLocked(true);
-      else timer = window.setTimeout(check, remaining);
+      if (remaining <= 0) {
+        setIsAppLocked(true);
+        changeLockState("idle");
+      } else timer = window.setTimeout(check, remaining);
     };
     const activity = () => {
       if (Date.now() >= deadline) check();
@@ -601,7 +636,7 @@ export function App() {
       for (const name of events) window.removeEventListener(name, activity, true);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [appLock.enabled, appLock.hasPin, appLock.idleLockSeconds, isAppLocked]);
+  }, [appLock.enabled, appLock.hasPin, appLock.idleLockSeconds, isAppLocked, changeLockState]);
 
   const refreshShelf = useCallback(
     () =>
@@ -620,6 +655,29 @@ export function App() {
       ),
     [port, read],
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime() || appLockLoaded !== "ready" || isAppLocked) return;
+    let disposed = false;
+    const listen = import("@tauri-apps/api/event")
+      .then((events) =>
+        events.listen("ps-shelf-changed", () => {
+          if (disposed) return;
+          void refreshShelf();
+          void port
+            .listWatchRoots()
+            .then((roots) => {
+              if (!disposed) setWatchRoots(roots);
+            })
+            .catch(() => {});
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      void listen.then((unlisten) => unlisten?.());
+    };
+  }, [appLockLoaded, isAppLocked, port, refreshShelf]);
 
   const refreshGroups = useCallback(
     () => read("groups", "书架分组刷新失败", () => port.listShelfGroups(), setGroups),
@@ -645,6 +703,12 @@ export function App() {
       },
     );
   }, [port, read]);
+
+  useEffect(() => {
+    if (activeTab === "profile" && !openBookId && !isAppLocked && appLockLoaded === "ready") {
+      void read("stats", "阅读统计刷新失败", () => port.getReadingStats(), setStats);
+    }
+  }, [activeTab, openBookId, isAppLocked, appLockLoaded, read, port]);
 
   const refreshPartition = useCallback(async () => {
     if (changingSession.current) return;
@@ -690,23 +754,29 @@ export function App() {
     [offerRetry, port, read, refreshPartition],
   );
 
-  const refreshCircle = useCallback(() => {
-    if (!currentSession.current?.authenticated || changingSession.current)
-      return Promise.resolve(true);
-    return read(
-      "circle",
-      "书友圈刷新失败",
-      () => port.listCircleFeed("all"),
-      (items) => {
-        setCircleFeed(
-          items.filter(
-            (entry) =>
-              !entry.coReadingSlug || !deniedBooks.current.has(readingKey(entry.coReadingSlug)),
-          ),
-        );
-      },
-    );
-  }, [port, read]);
+  // 刷新时保留已展开的页，点赞或回应后列表不会缩回第一页。
+  const refreshCircle = useCallback(
+    (pages = circlePages.current) => {
+      if (!currentSession.current?.authenticated || changingSession.current)
+        return Promise.resolve(true);
+      return read(
+        "circle",
+        "书友圈刷新失败",
+        () => port.listCircleFeed("all", pages),
+        ({ items, hasMore }) => {
+          circlePages.current = pages;
+          setCircleHasMore(hasMore);
+          setCircleFeed(
+            items.filter(
+              (entry) =>
+                !entry.coReadingSlug || !deniedBooks.current.has(readingKey(entry.coReadingSlug)),
+            ),
+          );
+        },
+      );
+    },
+    [port, read],
+  );
 
   const refreshLobby = useCallback(async () => {
     if (changingSession.current) return false;
@@ -744,16 +814,18 @@ export function App() {
   );
 
   const loadSalon = useCallback(
-    async (kind: SalonKind, refreshSpace = false) => {
+    async (kind: SalonKind, refreshSpace = false, pages = salonPages.current[kind]) => {
       if (changingSession.current) return false;
       const generation = ++salonGeneration.current[kind];
       setSalonLoadingByKind((prev) => ({ ...prev, [kind]: true }));
       setSalonErrorByKind((prev) => ({ ...prev, [kind]: null }));
       const posts = port
-        .listSalonPosts(kind)
+        .listSalonPosts(kind, undefined, pages)
         .then(
-          (items) => {
+          ({ items, hasMore }) => {
             if (generation === salonGeneration.current[kind]) {
+              salonPages.current[kind] = pages;
+              setSalonHasMore((prev) => ({ ...prev, [kind]: hasMore }));
               setSalonByKind((prev) => ({ ...prev, [kind]: items }));
             }
             return true;
@@ -818,6 +890,7 @@ export function App() {
       requests.current.delete("bubbles");
       requests.current.delete("bookmarks");
       setToasts((prev) => prev.filter((item) => item.id !== "bubbles" && item.id !== "bookmarks"));
+      reader.current?.window.close();
       reader.current = null;
       mountedReaderId.current = null;
       clearBookTypography();
@@ -875,12 +948,16 @@ export function App() {
       setInbox([]);
       setLobbyBooks([]);
       setCircleFeed([]);
+      circlePages.current = 1;
+      setCircleHasMore(false);
       setBulletins([]);
       setLibraryEditions([]);
       setLibraryWorks([]);
       libraryQuery.current = [];
       for (const kind of salonKinds) ++salonGeneration.current[kind];
       setSalonByKind({ folio: [], note: [], thread: [] });
+      salonPages.current = { folio: 1, note: 1, thread: 1 };
+      setSalonHasMore({});
       setSalonLoadingByKind({ folio: false, note: false, thread: false });
       setSalonErrorByKind({ folio: null, note: null, thread: null });
       setToasts((prev) =>
@@ -897,7 +974,7 @@ export function App() {
   }, [refreshOnlineFeeds, refreshPartition]);
 
   const verifySession = useCallback(
-    async (reload: boolean): Promise<UserSession | null> => {
+    async (reload: boolean, localReady = false): Promise<UserSession | null> => {
       if (changingSession.current) return null;
       const request = ++sessionRequest.current;
       try {
@@ -908,6 +985,7 @@ export function App() {
         const changed = applySession(user);
         if (expired) notify("登录已失效，请重新登录", "error");
         if (firstResolution || changed || reload) refreshAccount();
+        else if (localReady) void refreshOnlineFeeds();
         return user;
       } catch (error) {
         if (request !== sessionRequest.current) return null;
@@ -931,8 +1009,48 @@ export function App() {
         return null;
       }
     },
-    [applySession, notify, port, refreshAccount],
+    [applySession, notify, port, refreshAccount, refreshOnlineFeeds],
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    const subscription = import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<string>("ps-session-ended", ({ payload }) => {
+          if (
+            disposed ||
+            changingSession.current ||
+            payload !== currentSession.current?.accountScope
+          )
+            return;
+          const gen = accountGeneration.current;
+          void port
+            .getCachedSession()
+            .then((cached) => {
+              if (
+                disposed ||
+                changingSession.current ||
+                gen !== accountGeneration.current ||
+                cached?.authenticated
+              )
+                return;
+              ++sessionRequest.current;
+              applySession(null, true);
+              notify("登录已失效，请重新登录", "error");
+              refreshAccount();
+            })
+            .catch(() => {
+              if (!disposed) void verifySession(false);
+            });
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      void subscription.then((off) => off?.());
+    };
+  }, [applySession, notify, port, refreshAccount, verifySession]);
 
   const onCheckSession = useCallback(() => verifySession(false), [verifySession]);
 
@@ -1030,10 +1148,31 @@ export function App() {
     if (appLockLoaded !== "ready" || isAppLocked || started.current) return;
     started.current = true;
     void refreshAllLocal(true);
-    void verifySession(true);
+    // The vault and the active partition are already checked on open. Start
+    // offline reading immediately while the server refreshes the account.
+    const expected = sessionRequest.current;
+    void port
+      .getCachedSession()
+      .catch(() => null)
+      .then((cached) => {
+        if (changingSession.current || sessionRequest.current !== expected) return;
+        applySession(cached);
+        void refreshPartition();
+        void verifySession(false, true);
+      });
     void startCloud();
     void checkUpdate(false).catch(() => {});
-  }, [appLockLoaded, isAppLocked, checkUpdate, refreshAllLocal, startCloud, verifySession]);
+  }, [
+    appLockLoaded,
+    isAppLocked,
+    checkUpdate,
+    refreshAllLocal,
+    startCloud,
+    verifySession,
+    applySession,
+    port,
+    refreshPartition,
+  ]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -1100,27 +1239,51 @@ export function App() {
         !isWithdrawn(book, deniedBooks.current);
       ++txtReloadSequence.current;
       pendingBook.current = book;
+      const point = book.currentLocator;
+      if (!target && point) {
+        target = {
+          chapterIndex: point.chapterIndex,
+          ...(point.chapterKey && { chapterKey: point.chapterKey }),
+          paragraphIndex: point.paragraphIndex,
+          startUtf16: point.offsetUtf16,
+          resumed: true,
+        };
+      }
       const chapterIndex = target?.chapterIndex ?? book.currentChapterIndex;
+      const view = new BookWindow(port, book.id);
       try {
-        const [chapters, applyTypography] = await Promise.all([
-          port.loadBookChapters(book.id),
+        const [loaded, applyTypography] = await Promise.all([
+          view.open({
+            mode: "open",
+            chapterIndex,
+            ...(target?.chapterKey ? { chapterKey: target.chapterKey } : {}),
+          }),
           loadBookTypography(book.id),
         ]);
-        if (!current() || pendingBook.current?.id !== book.id) return;
+        if (!loaded || !current() || pendingBook.current?.id !== book.id) return;
         applyTypography();
         mountedReaderId.current = null;
-        reader.current = { book, chapterIndex };
+        if (!reader.current && document.activeElement instanceof HTMLElement)
+          opener.current = document.activeElement;
+        reader.current?.window.close();
+        const chapters = view.chapters;
+        const index =
+          chapters.find((ch) => ch.key === target?.chapterKey)?.index ??
+          chapters.find((ch) => ch.index === chapterIndex)?.index ??
+          chapters[0]!.index;
+        reader.current = { book, chapterIndex: index, window: view };
         requests.current.delete("bubbles");
         setOpenChapters(chapters);
         setOpenBookmarks([]);
         setOpenBubbles([]);
-        setOpenTarget({ ...target, chapterIndex, key });
+        setOpenTarget({ ...target, chapterIndex: index, key });
         setOpenBookId(book.id);
         void refreshBookmarks(book.id);
         void refreshBubbles(book);
       } catch {
         if (current()) notify("这本书暂时无法打开，请检查本地文件后重试", "error");
       } finally {
+        if (reader.current?.window !== view) view.close();
         if (key === openGeneration.current) pendingBook.current = null;
       }
     },
@@ -1168,6 +1331,7 @@ export function App() {
       setMarks((prev) => [...prev.filter((mark) => mark.bookId !== id), ...view.marks]);
       requests.current.delete("bookmarks");
       // Preserve the mounted reader's page, scroll position, history and time counter.
+      session.window.close();
       setOpenChapters(view.chapters);
       setOpenBookmarks(view.bookmarks);
     } catch (error) {
@@ -1442,17 +1606,23 @@ export function App() {
   }
 
   async function importBooks(message: string, action: () => Promise<readonly ShelfBook[]>) {
+    if (importingNote) return;
     setImportingNote(message);
+    let reported = false;
+    const stop = onImportFailures(() => {
+      reported = true;
+    });
     try {
       const imported = await action();
       if (!imported.length) return;
       await Promise.all([refreshPartition(), refreshGroups()]);
-      notify(`已导入 ${imported.length} 本书`, "success");
+      if (!reported) notify(`已导入 ${imported.length} 本书`, "success");
     } catch (error) {
       // A dropped batch may have completed earlier files before the first error.
       void refreshShelf().catch(() => {});
-      notify(importErrorMessage(error, "导入失败，请检查文件后重试"), "error");
+      if (!reported) notify(importErrorMessage(error, "导入失败，请检查文件后重试"), "error");
     } finally {
+      stop();
       setImportingNote(null);
     }
   }
@@ -1635,6 +1805,8 @@ export function App() {
     lobbyBooks,
     shelfBooks: books,
     circleFeed,
+    circleHasMore,
+    onLoadOlderCircle: () => requireRefresh(refreshCircle(circlePages.current + 1)),
     onRequireLogin: () => setAuthModalOpen(true),
     onRefreshLobby: () => requireRefresh(refreshLobby()),
     onEnrollBook: async (bookId) => {
@@ -1650,9 +1822,10 @@ export function App() {
       );
       resetWishes();
       if (found)
-        void openBook(found, {
-          chapterIndex: initialChapterIndex ?? found.currentChapterIndex,
-        });
+        void openBook(
+          found,
+          initialChapterIndex === undefined ? undefined : { chapterIndex: initialChapterIndex },
+        );
       else notify("请先下载离线内容后打开");
     },
     onDownloadOffline: downloadCoReading,
@@ -1700,6 +1873,9 @@ export function App() {
     libraryWorks,
     onRequireLogin: () => setAuthModalOpen(true),
     onSelectSalonKind: (kind) => requireRefresh(loadSalon(kind)),
+    salonHasMore,
+    onLoadOlderSalon: (kind) =>
+      requireRefresh(loadSalon(kind, false, salonPages.current[kind] + 1)),
     onPublishSalonNote: async (input) => {
       const kind = input.kind ?? "note";
       const created = await port.publishSalonNote({ ...input, kind });
@@ -1736,7 +1912,9 @@ export function App() {
     onUpdateReaderPrefs: updateReaderPrefs,
     onToggleDark: toggleDarkQuick,
     onChromeSync: syncSystemChrome,
-    onOpenSystemLookup: (term) => port.openSystemDictionary(term),
+    ...(supportsSystemLookup()
+      ? { onOpenSystemLookup: (term: string) => port.openSystemDictionary(term) }
+      : {}),
     ...readingTools,
     onRefresh: (kind = "folio") => requireRefresh(loadSalon(kind, true)),
     initialNoteDraft: salonDraftText,
@@ -1757,7 +1935,18 @@ export function App() {
         ...(openTarget?.paragraphIndex !== undefined
           ? { initialParagraphIndex: openTarget.paragraphIndex }
           : {}),
-        onChapterChange: (index) => void refreshBubbles(activeBook, index),
+        onLoadChapter: async (index) => {
+          const current = reader.current;
+          if (!current || current.book.id !== activeBook.id) return;
+          const chapter = await current.window.load(index);
+          if (!chapter || current !== reader.current) return;
+          setOpenChapters(current.window.chapters);
+          return chapter;
+        },
+        onChapterChange: (index) => {
+          reader.current?.window.activate(index);
+          void refreshBubbles(activeBook, index);
+        },
         ...(activeBook.origin === "local" && activeBook.format === "TXT"
           ? { onReloadWithEncoding: reloadTxtEncoding }
           : {}),
@@ -1781,14 +1970,32 @@ export function App() {
         },
         onSaveProgress: (params) => {
           if (reader.current?.book.id !== activeBook.id) return;
-          void port.saveReadingProgress({ bookId: activeBook.id, ...params }).then(
-            () => {
-              if (sameView()) void refreshShelf();
+          const id = activeBook.id;
+          const messageId = "progress:" + id;
+          const current = () => sameView() && !isWithdrawn(activeBook, deniedBooks.current);
+          progressWrites.enqueue({
+            progress: params,
+            current,
+            write: async (progress) => {
+              const saved = await port.saveReadingProgress({ bookId: id, ...progress });
+              if (!current()) return;
+              setToasts((items) =>
+                items.some((item) => item.id === messageId)
+                  ? items.filter((item) => item.id !== messageId)
+                  : items,
+              );
+              if (!saved) {
+                void refreshShelf();
+                return;
+              }
+              setBooks((items) =>
+                items.map((item) =>
+                  item.id === id && item.origin === saved.origin ? saved : item,
+                ),
+              );
             },
-            () => {
-              if (sameView()) notify("阅读进度保存失败，请重试", "error");
-            },
-          );
+            failed: (retry) => offerRetry(messageId, "阅读进度保存失败", retry),
+          });
         },
         onUpsertMark: async (mark) => {
           const saved = await port.upsertMark(mark);
@@ -1809,7 +2016,9 @@ export function App() {
           return added;
         },
         onSearchBook: (query) => port.searchFullText(query, activeBook.id),
-        onOpenSystemLookup: (term) => port.openSystemDictionary(term),
+        ...(supportsSystemLookup()
+          ? { onOpenSystemLookup: (term: string) => port.openSystemDictionary(term) }
+          : {}),
         onUpdateBookMemo: async (memo) => {
           await port.updateBookMetadata(activeBook.id, { bookMemo: memo });
           await refreshShelf();
@@ -1863,7 +2072,6 @@ export function App() {
         onClose: () => {
           setReaderDrawerBlocking(false);
           closeReader();
-          void refreshPartition();
         },
       }
     : null;
@@ -1901,6 +2109,7 @@ export function App() {
         onRequireLogin={() => setAuthModalOpen(true)}
       >
         <AppShell
+          readerOpen={!!readerProps}
           activeTab={activeTab}
           onSelectTab={selectTab}
           isDark={isDark}
@@ -2116,17 +2325,17 @@ export function App() {
                   const out = await port.exportLocalBackup(inc);
                   notify(`已导出 ${out.filename}`, "success");
                 }}
-                onImportBackup={async () => {
-                  const result = await port.importLocalBackup();
-                  if (result.restored) {
-                    await refreshAllLocal();
-                    notify(
-                      `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组`,
-                      "success",
-                    );
-                  }
-                  return result;
-                }}
+                {...(isTauriRuntime()
+                  ? {
+                      onImportBackup: async (request) => {
+                        const result = await port.importLocalBackup(request);
+                        if (result.restored || "undone" in result) {
+                          await refreshAllLocal();
+                        }
+                        return result;
+                      },
+                    }
+                  : {})}
                 {...readingTools}
                 updateInfo={updateInfo}
                 updateIgnoredVersion={ignoredUpdateVersion}
@@ -2156,6 +2365,8 @@ export function App() {
                 onAddWatchRoot={async () => {
                   const added = await port.addWatchRoot();
                   if (added) {
+                    if (added.failedCount)
+                      notify(`已添加文件夹，有 ${added.failedCount} 个文件未导入`, "neutral");
                     setWatchRoots(await port.listWatchRoots());
                     await Promise.all([refreshPartition(), refreshGroups()]);
                   }
@@ -2297,8 +2508,14 @@ export function App() {
           <PrivacyLockCurtain
             locked={isAppLocked}
             privacyMaskOnly={!isAppLocked && backgroundMaskActive}
-            onVerifyPin={(pin) => port.verifyAppLockPin(pin)}
-            onUnlocked={() => setIsAppLocked(false)}
+            onVerifyPin={async (pin) => {
+              await lockEvents.current;
+              return port.verifyAppLockPin(pin);
+            }}
+            onUnlocked={() => {
+              setIsAppLocked(false);
+              if (started.current) void verifySession(true);
+            }}
           />
         </Suspense>
       )}

@@ -436,3 +436,46 @@ fn bookmark_and_progress_tombstones_survive_late_puts_and_recapture() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn a_second_connection_can_edit_while_a_segment_is_in_flight() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let a = ps_db::Partition::open(&root.path().join("a"), "device")?;
+    let b = ps_db::Partition::open(&root.path().join("b"), "device")?;
+    let local = Journal::open(&a.db)?;
+    let seed = Segment::new("a", 1, 1, None, &[capture_note(&a, "seed")?])?;
+    apply_segment(&Journal::open(&b.db)?, &seed)?;
+    let remote = Segment::new("b", 1, 1, None, &[capture_note(&b, "elsewhere")?])?;
+    local.capture_local()?;
+    local.replay(&remote.path, &remote.bytes)?;
+    {
+        let other = ps_db::Partition::open(&root.path().join("a"), "device")?;
+        other.db.execute(
+            "UPDATE marks SET note='here',revision=revision+1 WHERE id='m'",
+            [],
+        )?;
+        let tx = other.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO marks(id,kind,note,updated_at) VALUES('discard','note','rolled back',1)",
+            [],
+        )?;
+        tx.rollback()?;
+    }
+    local.apply_cloud()?;
+    let pending = local.pending_conflicts()?;
+    assert_eq!(pending.len(), 1);
+    local.keep_both(&pending[0].id)?;
+    let notes = || {
+        a.db.prepare("SELECT note FROM marks ORDER BY note")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    };
+    assert_eq!(notes()?, ["elsewhere", "here"]);
+    for _ in 0..2 {
+        local.capture_local()?;
+        local.apply_cloud()?;
+    }
+    assert_eq!(notes()?, ["elsewhere", "here"]);
+    assert!(local.pending_conflicts()?.is_empty());
+    Ok(())
+}

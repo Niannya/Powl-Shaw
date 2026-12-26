@@ -1,3 +1,5 @@
+import { verifiedSpans } from "./mark-ranges";
+import type { MarkSpan } from "@/ports/types";
 export interface ReaderPosition {
   chapterIndex: number;
   chapterKey?: string;
@@ -7,7 +9,23 @@ export interface ReaderPosition {
   page?: number;
   scrollOffset?: number;
   followStrip?: boolean;
+  atEnd?: boolean;
+  /** 打开书时自动回到的位置；只轻提示那一句，不当作跳转来标整段。 */
+  resumed?: boolean;
 }
+
+export type ReaderLocation = {
+  readonly chapterIndex: number;
+  readonly chapterKey?: string;
+  readonly paragraphIndex?: number;
+  readonly startUtf16?: number;
+  readonly endUtf16?: number;
+  readonly exact?: string;
+  readonly matchTerm?: string;
+  readonly spans?: readonly MarkSpan[];
+  readonly status?: string;
+  readonly resumed?: boolean;
+};
 
 type Chapter = { index: number; key: string };
 type NoteChapter = Chapter & {
@@ -85,7 +103,8 @@ export interface ReadingAnchor extends ReaderPosition {
   viewportRatio: number;
 }
 
-function firstVisible(rects: DOMRectList, box: DOMRect) {
+type Clip = Pick<DOMRect, "left" | "right" | "top" | "bottom" | "height" | "width">;
+function firstVisible(rects: DOMRectList, box: Clip) {
   for (const rect of rects) {
     if (
       rect.width > 0 &&
@@ -102,12 +121,13 @@ function firstVisible(rects: DOMRectList, box: DOMRect) {
 
 // A paragraph may wrap across pages and contain several marked text nodes.
 // Searching prefixes keeps the predicate monotone even across column breaks.
-function firstCharacter(source: HTMLElement, box: DOMRect) {
+function firstCharacter(source: HTMLElement, box: Clip) {
   const doc = source.ownerDocument;
   const walker = doc.createTreeWalker(source, NodeFilter.SHOW_TEXT);
   const range = doc.createRange();
   let base = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest("[data-ps-skip]")) continue;
     const text = (node as Text).data;
     range.selectNodeContents(node);
     if (text.length && firstVisible(range.getClientRects(), box)) {
@@ -137,12 +157,19 @@ function firstCharacter(source: HTMLElement, box: DOMRect) {
 export function captureReadingAnchor(
   container: HTMLElement,
   chapter: Chapter | { chapterIndex: number; chapterKey: string },
+  pagination?: { track: HTMLElement; page: number; stride: number },
 ): ReadingAnchor | null {
   const vertical = container.dataset.mode === "vertical";
   // A centered paged track can be narrower than the frame. Its measure clips adjacent pages.
   const clip =
     container.dataset.mode === "paged" ? container.querySelector(".reader-measure") : null;
-  const box = (clip ?? container).getBoundingClientRect();
+  const { left, top, width, height } = (clip ?? container).getBoundingClientRect();
+  // Escape, backgrounding or a bookmark can arrive during the CSS transition.
+  // Measure against the destination column in the track's current coordinates.
+  const x = pagination
+    ? pagination.track.getBoundingClientRect().left + pagination.page * pagination.stride
+    : left;
+  const box = { left: x, right: x + width, top, bottom: top + height, width, height };
   if (!box.width || !box.height) return null;
   for (const source of container.querySelectorAll<HTMLElement>("[data-para-index]")) {
     const paragraphIndex = Number(source.dataset.paraIndex);
@@ -175,6 +202,7 @@ function positionRect(container: HTMLElement, { paragraphIndex, startUtf16 }: Re
     const walker = doc.createTreeWalker(source, NodeFilter.SHOW_TEXT);
     let offset = startUtf16;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest("[data-ps-skip]")) continue;
       const length = (node as Text).length;
       if (offset < length) {
         const range = doc.createRange();
@@ -196,6 +224,12 @@ export function placeReaderPosition(
   position: ReaderPosition,
   pagination?: { track: HTMLElement; stride: number },
 ) {
+  if (position.atEnd) {
+    if (pagination) return Number.MAX_SAFE_INTEGER;
+    if (container.dataset.mode === "vertical") container.scrollLeft = -container.scrollWidth;
+    else container.scrollTop = container.scrollHeight;
+    return 0;
+  }
   const rect = positionRect(container, position);
   if (pagination) {
     if (!rect) return position.paragraphIndex === undefined ? (position.page ?? 0) : 0;
@@ -260,4 +294,47 @@ export function jumpToReaderLocation(container: HTMLElement, position: ReaderPos
     ...position,
     viewportRatio: position.viewportRatio ?? 0.2,
   });
+}
+
+export function resolveLocation(
+  location: ReaderLocation,
+  chapters: readonly NoteChapter[],
+): NoteJumpTarget {
+  const {
+    status,
+    chapterIndex,
+    chapterKey = "",
+    paragraphIndex = -1,
+    startUtf16 = 0,
+    matchTerm,
+  } = location;
+  let exact = location.exact;
+  if (location.spans) {
+    const chapter =
+      (chapterKey && chapters.find((c) => c.key === chapterKey)) ||
+      chapters.find((c) => c.index === chapterIndex);
+    const parts = verifiedSpans(location, new Map(chapter?.paragraphs?.map((p) => [p.index, p])));
+    exact = parts?.[0]?.text ?? "";
+  }
+  const anchor = resolveNoteJumpTarget(
+    {
+      chapterIndex,
+      chapterKey,
+      paragraphIndex,
+      startUtf16,
+      ...(exact !== undefined && { exact }),
+      ...(location.endUtf16 !== undefined && { endUtf16: location.endUtf16 }),
+      anchorState: status === "detached" || status === "needs_relocation" ? status : "attached",
+    },
+    chapters,
+  );
+  if (!matchTerm || anchor.kind !== "sentence") return anchor;
+  const text = chapters
+    .find((c) => c.index === anchor.position.chapterIndex)
+    ?.paragraphs?.find((p) => p.index === paragraphIndex)?.text;
+  const pattern = new RegExp(matchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+  const offset = text === undefined ? undefined : pattern.exec(text)?.index;
+  return offset === undefined
+    ? anchor
+    : { ...anchor, position: { ...anchor.position, startUtf16: offset } };
 }

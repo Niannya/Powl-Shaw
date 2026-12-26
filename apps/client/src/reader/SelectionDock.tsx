@@ -243,7 +243,7 @@ export function SelectionDock({
         />
 
         {/* Row 1 (44px): 4 Color Swatches + Delete when highlighted */}
-        <div className="flex h-[44px] items-center justify-between px-2">
+        <div className="ps-dock-swatches flex h-[44px] items-center justify-between px-2">
           <div className="flex items-center gap-1.5">
             {HIGHLIGHT_SWATCHES.map((swatch) => {
               const isSelected = activeColor === swatch.color;

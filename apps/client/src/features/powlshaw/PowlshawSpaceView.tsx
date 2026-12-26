@@ -43,6 +43,8 @@ export interface PowlshawSpaceViewProps {
   readonly bulletins: readonly PowlshawBulletinItem[];
   readonly salonByKind: Partial<Record<SalonKind, readonly SalonPostItem[]>>;
   readonly salonLoadingByKind?: Partial<Record<SalonKind, boolean>>;
+  readonly salonHasMore?: Partial<Record<SalonKind, boolean>>;
+  readonly onLoadOlderSalon?: (kind: SalonKind) => Promise<void>;
   readonly salonErrorByKind?: Partial<Record<SalonKind, string | null>>;
   readonly onLoadSalonDetail?: (postId: string) => Promise<SalonPostItem | null>;
   readonly libraryEditions: readonly LibraryEventEdition[];

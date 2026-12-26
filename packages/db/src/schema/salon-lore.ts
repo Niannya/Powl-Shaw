@@ -47,6 +47,9 @@ export const salonPosts = sqliteTable(
       desc(t.isPinned),
       desc(t.lastActivityAt),
     ),
+    index("idx_salon_posts_v3_channel_act")
+      .on(t.channel, desc(t.isPinned), desc(t.lastActivityAt), desc(t.id))
+      .where(sql`${t.deletedAt} IS NULL AND ${t.isCollapsed} = 0`),
     index("idx_salon_posts_source_work").on(t.sourceWorkId),
     index("idx_salon_posts_channel_created")
       .on(t.channel, t.visibility, desc(t.createdAt), asc(t.id))

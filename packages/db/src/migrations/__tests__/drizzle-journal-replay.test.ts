@@ -42,7 +42,7 @@ describe("drizzle journal replay", () => {
       await drizzleMigrate(drizzle(client), { migrationsFolder });
 
       const applied = await client.execute("SELECT id FROM __drizzle_migrations ORDER BY id");
-      expect(applied.rows.length).toBe(17);
+      expect(applied.rows.length).toBe(18);
 
       const tables = await client.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",

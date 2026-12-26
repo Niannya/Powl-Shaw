@@ -10,8 +10,13 @@ import {
   WarmDrawer,
 } from "@/components/primitives";
 import { INTERFACE_PAPERS } from "@/lib/v3-tokens";
-import { getClientPort, isTauriRuntime, useBackHandler } from "@/ports/client-port";
-import type { AppLockConfig, CustomReadingFont } from "@/ports/types";
+import { getClientPort, isTauriRuntime, nativePlatform, useBackHandler } from "@/ports/client-port";
+import type {
+  AppLockConfig,
+  CustomReadingFont,
+  LocalBackupPreview,
+  LocalBackupRequest,
+} from "@/ports/types";
 import type {
   ProfileDashboardViewProps as Dashboard,
   ProfileUpdateInfo,
@@ -155,8 +160,8 @@ export function SettingsCards(props: Dashboard & { onOpen: Open }) {
         />
         <RestoreBackup {...props} />
         <ProfileRow
-          title="本机存储与文件夹"
-          hint={`已用 ${formatBytes(used)} · 管理监听文件夹和缓存`}
+          title={nativePlatform() === "desktop" ? "本机存储与文件夹" : "本机存储"}
+          hint={`已用 ${formatBytes(used)} · 管理缓存`}
           onClick={() => onOpen("storage")}
         />
       </SettingsGroup>
@@ -323,62 +328,144 @@ function About({
 }
 
 function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
-  const [confirming, setConfirming] = useState(false);
-  const { run, busy, status, clear } = useProfileAction();
-  const failed = "恢复未完成，部分内容可能已合并。请先核对本机书架和笔记，再检查备份文件并重试。";
-
-  function restore() {
-    if (!onImportBackup) return;
-    setConfirming(false);
+  const [proposal, setProposal] = useState<LocalBackupPreview>();
+  const [undo, setUndo] = useState<string>();
+  const { run, busy, status } = useProfileAction();
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+      pending.current?.();
+    };
+  }, []);
+  function request(input: LocalBackupRequest) {
+    if (!onImportBackup || busy) return;
+    const send = onImportBackup;
+    const reading = input.action === "preview";
+    const applying = input.action === "restore";
+    const undoing = input.action === "undo";
+    const failed = reading
+      ? "无法读取备份。请检查文件是否完整。"
+      : undoing
+        ? "撤回未完成，请核对本机笔记。"
+        : applying
+          ? "恢复未完成，书库可能已有变动。请核对内容后重新预览。"
+          : "笔记未导入。请重新预览并核对匹配结果。";
     void run(
-      "正在读取并合并备份…",
-      ({ restored, cancelled, booksRestored, marksRestored, groupsRestored }) => {
-        if (cancelled) return { state: "neutral", message: "已取消恢复。" };
-        if (!restored) return { state: "error", message: failed };
-        const counts = [
-          booksRestored != null && `${booksRestored} 本书`,
-          marksRestored != null && `${marksRestored} 条笔记`,
-          groupsRestored != null && `${groupsRestored} 个分组`,
-        ].filter(Boolean);
-        return {
-          state: "neutral",
-          message:
-            (counts.length ? `已处理 ${counts.join("、")}。` : "已读取备份。") +
-            "请核对书架和笔记，内容不同的记录可能仍保留原来的版本。",
-        };
+      reading ? "正在核对备份…" : undoing ? "正在撤回…" : applying ? "正在合并书库…" : "正在处理…",
+      (result) => {
+        if ("preview" in result) {
+          const cancel = () => {
+            void send({ action: "cancel", ticket: result.ticket }).catch(() => {});
+          };
+          if (open.current) {
+            setProposal(result);
+            pending.current = cancel;
+          } else cancel();
+          return { state: "neutral", message: "" };
+        }
+        if ("cancelled" in result) return { state: "neutral", message: "已取消恢复。" };
+        if ("undone" in result) {
+          setUndo(undefined);
+          return {
+            state: "success",
+            message: `已撤回 ${result.undone} 条笔记，保留 ${result.kept} 条后来有改动的记录。`,
+          };
+        }
+        setUndo(result.undoTicket);
+        if (result.undoTicket)
+          return {
+            state: "success",
+            message: `已导入 ${result.marksRestored} 条仅自己可见的笔记。离开此页前可以撤回。`,
+          };
+        const counts = `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组。`;
+        return result.booksFailed
+          ? {
+              state: "error",
+              message: counts + `另有 ${result.booksFailed} 本书未恢复，请检查原文件。`,
+            }
+          : { state: "success", message: counts };
       },
       failed,
-      onImportBackup,
+      () => {
+        if (!reading) {
+          pending.current = undefined;
+          setProposal(undefined);
+        }
+        if (applying) setUndo(undefined);
+        return send(input);
+      },
     );
   }
-
+  const plan = proposal?.preview;
   return (
     <>
       <ProfileRow
         title="从本地备份恢复"
-        hint={onImportBackup ? "将备份中的书籍和笔记合并到本机" : "请在破晓客户端中恢复备份"}
+        hint={onImportBackup ? "选择文件，预览后再决定恢复范围" : "请在破晓客户端中恢复备份"}
         icon="file-up"
-        disabled={!onImportBackup || busy}
-        expanded={confirming}
-        onClick={() => {
-          clear();
-          setConfirming(!confirming);
-        }}
+        disabled={!onImportBackup || busy || !!plan}
+        expanded={!!plan}
+        onClick={() => request({ action: "preview" })}
       />
-      {confirming && (
-        <div className="profile-stack pb-4">
+      {plan && proposal && (
+        <div className="profile-stack pb-4" aria-live="polite">
           <p>
-            将把书籍、笔记和分组合并到本机。若两边都有修改，可能只保留一版。建议先导出本机备份。
+            预计新增 {plan.books} 本书、{plan.marks} 条笔记和 {plan.groups} 个分组。备份包含{" "}
+            {plan.originals} 份原文件。
+          </p>
+          {plan.conflicts > 0 && <p>合并后还有 {plan.conflicts} 项冲突待处理。</p>}
+          {plan.invalidBooks > 0 && <p>将跳过 {plan.invalidBooks} 本信息不完整的书。</p>}
+          {plan.removed > 0 && (
+            <p role="alert">
+              合并书库将按备份中的删除记录移除本机 {plan.removed} 条记录。建议先导出本机备份。
+            </p>
+          )}
+          <p>
+            只导入笔记时，按原书和原文位置匹配。可导入 {plan.notes.matched} 条，重复{" "}
+            {plan.notes.duplicates} 条，未匹配 {plan.notes.unmatched} 条。阅读进度保持原样。
           </p>
           <div className="flex flex-wrap items-center justify-end gap-4">
-            <button type="button" className="profile-link" onClick={() => setConfirming(false)}>
+            <button
+              type="button"
+              disabled={busy}
+              className="profile-link"
+              onClick={() => request({ action: "cancel", ticket: proposal.ticket })}
+            >
               取消
             </button>
-            <ArictiaButton onClick={restore}>选择备份并恢复</ArictiaButton>
+            {plan.notes.matched > 0 && (
+              <button
+                type="button"
+                className="profile-link"
+                disabled={busy}
+                onClick={() => request({ action: "notes", ticket: proposal.ticket })}
+              >
+                只导入匹配的笔记
+              </button>
+            )}
+            <ArictiaButton
+              disabled={busy}
+              onClick={() => request({ action: "restore", ticket: proposal.ticket })}
+            >
+              合并书库
+            </ArictiaButton>
           </div>
         </div>
       )}
       {status}
+      {undo && !proposal && (
+        <button
+          type="button"
+          className="profile-link"
+          disabled={busy}
+          onClick={() => request({ action: "undo", ticket: undo })}
+        >
+          撤回上次导入的笔记
+        </button>
+      )}
     </>
   );
 }
@@ -464,43 +551,47 @@ function Storage({
         清理临时缓存
       </button>
       {status}
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="ps-display-title">监听文件夹</h3>
-        <button
-          className="profile-link"
-          disabled={busy}
-          onClick={() =>
-            void run("正在选择文件夹…", "", "无法添加文件夹，请检查访问权限。", onAddWatchRoot)
-          }
-        >
-          添加文件夹
-        </button>
-      </div>
-      {!watchRoots.length && (
-        <p className="profile-hint">在电脑上添加书库文件夹后，破晓会自动发现新书。</p>
-      )}
-      {watchRoots.map((root) => (
-        <div key={root.id} className="profile-inset">
-          <p>{root.path}</p>
-          <div className="flex items-center justify-between gap-2">
-            <span className="profile-hint">
-              {root.bookCount} 本{root.lastScannedAt && " · " + formatTime(root.lastScannedAt)}
-            </span>
+      {nativePlatform() === "desktop" && (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="ps-display-title">监听文件夹</h3>
             <button
               className="profile-link"
               disabled={busy}
-              aria-label={"停止监听 " + root.path}
               onClick={() =>
-                void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
-                  onRemoveWatchRoot(root.id),
-                )
+                void run("正在选择文件夹…", "", "无法添加文件夹，请检查访问权限。", onAddWatchRoot)
               }
             >
-              停止监听
+              添加文件夹
             </button>
           </div>
-        </div>
-      ))}
+          {!watchRoots.length && (
+            <p className="profile-hint">在电脑上添加书库文件夹后，破晓会自动发现新书。</p>
+          )}
+          {watchRoots.map((root) => (
+            <div key={root.id} className="profile-inset">
+              <p>{root.path}</p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="profile-hint">
+                  {root.bookCount} 本{root.lastScannedAt && " · " + formatTime(root.lastScannedAt)}
+                </span>
+                <button
+                  className="profile-link"
+                  disabled={busy}
+                  aria-label={"停止监听 " + root.path}
+                  onClick={() =>
+                    void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
+                      onRemoveWatchRoot(root.id),
+                    )
+                  }
+                >
+                  停止监听
+                </button>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
@@ -508,14 +599,23 @@ function Storage({
 function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSaveAppLock">) {
   const biometricSupported = appLock.biometricSupported === true;
   const [pin, setPin] = useState("");
+  const [again, setAgain] = useState("");
+  const mismatch = again.length >= pin.length && again !== pin;
+  const [current, setCurrent] = useState("");
   const { run, busy, status } = useProfileAction();
   async function save(patch: Partial<AppLockConfig>, newPin?: string) {
     const ok = await run(
       "正在保存…",
       newPin ? "解锁密码已保存" : "隐私设置已更新",
-      "未能保存设置，请重试。",
-      () =>
-        onSaveAppLock(
+      appLock.enabled && (newPin || patch.enabled === false)
+        ? "请核对当前解锁密码后重试。"
+        : "未能保存设置，请重试。",
+      async () => {
+        if (appLock.enabled && (newPin || patch.enabled === false)) {
+          if (!(await getClientPort().verifyAppLockPin(current))) throw new Error("当前密码不正确");
+          setCurrent("");
+        }
+        return onSaveAppLock(
           {
             ...appLock,
             ...patch,
@@ -523,12 +623,29 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
               biometricSupported && (patch.biometricEnabled ?? appLock.biometricEnabled),
           },
           newPin,
-        ),
+        );
+      },
     );
-    if (ok && newPin) setPin("");
+    if (ok && newPin) {
+      setPin("");
+      setAgain("");
+    }
   }
   return (
     <fieldset className="profile-stack" disabled={busy}>
+      {appLock.enabled && (
+        <label className="profile-field">
+          当前解锁密码（更换密码或关闭应用锁时填写）
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="current-password"
+            maxLength={32}
+            value={current}
+            onChange={(e) => setCurrent(e.currentTarget.value.replace(/\D/g, ""))}
+          />
+        </label>
+      )}
       <ProfileSwitch
         label="启用应用锁"
         disabled={!appLock.hasPin}
@@ -540,7 +657,7 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
         className="profile-stack"
         onSubmit={(event) => {
           event.preventDefault();
-          void save({ enabled: true }, pin);
+          if (again === pin) void save({ enabled: true }, pin);
         }}
       >
         <label className="profile-field">
@@ -556,11 +673,45 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
             onChange={(event) => setPin(event.target.value)}
           />
         </label>
-        <button className="profile-button" type="submit" disabled={!/^[0-9]{4,8}$/.test(pin)}>
+        <label className="profile-field">
+          再输入一次
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            required
+            maxLength={8}
+            value={again}
+            aria-invalid={mismatch}
+            onChange={(event) => setAgain(event.target.value)}
+          />
+          {mismatch && <span role="alert">两次输入的密码不一致</span>}
+        </label>
+        <button
+          className="profile-button"
+          type="submit"
+          disabled={!/^[0-9]{4,8}$/.test(pin) || again !== pin}
+        >
           {appLock.enabled ? "更新解锁密码" : "保存密码并启用应用锁"}
         </button>
       </form>
       {status}
+      {appLock.enabled && (
+        <div className="profile-stack">
+          <p>闲置后自动锁定</p>
+          <Choices
+            label="闲置后自动锁定"
+            options={[
+              ["60", "1 分钟"],
+              ["300", "5 分钟"],
+              ["900", "15 分钟"],
+              ["1800", "30 分钟"],
+            ]}
+            value={String(appLock.idleLockSeconds)}
+            onChange={(v) => void save({ idleLockSeconds: Number(v) })}
+          />
+        </div>
+      )}
       <ProfileSwitch
         label="生物识别解锁"
         hint={

@@ -69,7 +69,9 @@ export async function historicalPenMatches(
             AND a.display_name IN (${names.map(() => "?").join(",")})`,
     args: [...names],
   });
-  return result.rows.map((row) => readString(row["display_name"]));
+  // Show collision hints once per byline, in the order the writer entered them.
+  const matches = new Set(result.rows.map((row) => readString(row["display_name"])));
+  return [...new Set(names)].filter((name) => matches.has(name));
 }
 
 /** D79. Resolve free text only against the caller's own names. A legacy slug

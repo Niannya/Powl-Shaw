@@ -69,7 +69,7 @@ describe("db:fk-check teardown", () => {
 
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
-      expect(result.stdout).toContain("db:fk-check — applied 17 migration file(s)");
+      expect(result.stdout).toContain("db:fk-check — applied 18 migration file(s)");
       expect(result.stdout).toContain(
         "db:fk-check — 65 tables, FTS5 ok, 0 FK violation(s), integrity ok",
       );
@@ -89,7 +89,7 @@ describe("db:fk-check teardown", () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
       expect(result.stdout).toBe(
-        "db:fk-check — applied 17 migration file(s)\n" +
+        "db:fk-check — applied 18 migration file(s)\n" +
           "db:fk-check — 65 tables, FTS5 ok, 0 FK violation(s), integrity ok\n",
       );
     },

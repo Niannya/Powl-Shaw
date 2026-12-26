@@ -50,25 +50,74 @@ export function layoutMarginBubbles(
         a.lineEndX <= width,
     )
     .sort((a, b) => a.y - b.y || a.paragraphIndex - b.paragraphIndex);
+  const yBand = 44 + avoidanceRadius;
+  const maxY = height - half;
+  let activeStart = 0;
   for (const a of visible) {
     const x = Math.max(
       half,
       Math.min(width - half, a.lineEndX + (a.side === "left" ? -half : half)),
     );
-    const y = Math.max(half, Math.min(height - half, a.y));
-    const nearby = bubbles.filter(
-      (b) => Math.abs(b.x - x) < 44 && Math.abs(b.y - y) < 44 + avoidanceRadius,
-    );
+    const y = Math.max(half, Math.min(maxY, a.y));
+    const minNearbyY = y - yBand;
+    // `y` is monotonically non-decreasing and placed bubble centers never move, so any
+    // bubble with `b.y <= y - (44 + avoidanceRadius)` can never be nearby for this or any later anchor.
+    while (activeStart < bubbles.length && bubbles[activeStart]!.y <= minNearbyY) {
+      activeStart++;
+    }
+    const nearby: (typeof bubbles)[number][] = [];
+    for (let i = activeStart; i < bubbles.length; i++) {
+      const b = bubbles[i]!;
+      if (Math.abs(b.x - x) < 44 && Math.abs(b.y - y) < yBand) {
+        nearby.push(b);
+      }
+    }
+    if (nearby.length === 0) {
+      bubbles.push({ x, y, size: 44, count: 1, anchorIds: [a.id] });
+      continue;
+    }
     // The nearest legal center is the original center or a forbidden interval boundary.
-    const candidates = [y, ...nearby.flatMap((b) => [b.y - 44, b.y + 44])]
-      .filter((v) => v >= half && v <= height - half && Math.abs(v - y) <= avoidanceRadius)
-      .sort((u, v) => Math.abs(u - y) - Math.abs(v - y));
-    const placed = candidates.find((v) => !nearby.some((b) => dotsOverlap(b, { x, y: v })));
+    const candidates: number[] = [y];
+    for (let i = 0; i < nearby.length; i++) {
+      const by = nearby[i]!.y;
+      const above = by - 44;
+      if (above >= half && above <= maxY && Math.abs(above - y) <= avoidanceRadius) {
+        candidates.push(above);
+      }
+      const below = by + 44;
+      if (below >= half && below <= maxY && Math.abs(below - y) <= avoidanceRadius) {
+        candidates.push(below);
+      }
+    }
+    candidates.sort((u, v) => Math.abs(u - y) - Math.abs(v - y));
+    let placed: number | undefined;
+    for (let i = 0; i < candidates.length; i++) {
+      const v = candidates[i]!;
+      let overlaps = false;
+      for (let j = 0; j < nearby.length; j++) {
+        if (dotsOverlap(nearby[j]!, { x, y: v })) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        placed = v;
+        break;
+      }
+    }
     if (placed !== undefined) {
       bubbles.push({ x, y: placed, size: 44, count: 1, anchorIds: [a.id] });
     } else {
-      const distance = (b: MarginBubble) => Math.max(Math.abs(b.x - x), Math.abs(b.y - y));
-      const target = nearby.reduce((best, b) => (distance(b) < distance(best) ? b : best));
+      let target = nearby[0]!;
+      let bestDist = Math.max(Math.abs(target.x - x), Math.abs(target.y - y));
+      for (let i = 1; i < nearby.length; i++) {
+        const b = nearby[i]!;
+        const dist = Math.max(Math.abs(b.x - x), Math.abs(b.y - y));
+        if (dist < bestDist) {
+          bestDist = dist;
+          target = b;
+        }
+      }
       target.anchorIds.push(a.id);
       target.count++;
     }

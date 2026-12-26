@@ -121,6 +121,20 @@ final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
         }
     }
 
+    @objc func lookup(_ invoke: Invoke) throws {
+        let term = try invoke.parseArgs(VaultRequest.self).key
+        DispatchQueue.main.async { [weak self] in
+            guard let root = self?.web?.window?.rootViewController,
+                  root.presentedViewController == nil,
+                  UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term) else {
+                invoke.resolve(["opened": false])
+                return
+            }
+            root.present(UIReferenceLibraryViewController(term: term), animated: true)
+            invoke.resolve(["opened": true])
+        }
+    }
+
     @objc func root(_ invoke: Invoke) throws {
         var url = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                               appropriateFor: nil, create: true)
@@ -139,7 +153,7 @@ final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
         let storage = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: false)
         guard directory.deletingLastPathComponent().path == storage.resolvingSymlinksInPath().path,
-              directory.lastPathComponent.hasPrefix(".backup-"), source.pathExtension == "psv3",
+              directory.lastPathComponent.hasPrefix(".backup-"), ["psv3", "md"].contains(source.pathExtension),
               FileManager.default.isReadableFile(atPath: source.path) else {
             invoke.reject("Backup unavailable")
             return

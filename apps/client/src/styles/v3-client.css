@@ -246,26 +246,21 @@ button,
   box-shadow: var(--ps-shadow-card);
 }
 
+/* The production minifier drops the standard property when the prefixed one follows it. */
 .ps-surface-mist {
   background-color: var(--ps-surface-mist);
-  backdrop-filter: blur(var(--ps-mist-blur));
   -webkit-backdrop-filter: blur(var(--ps-mist-blur));
+  backdrop-filter: blur(var(--ps-mist-blur));
 }
 
 :root[data-mist="off"] .ps-surface-mist {
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
+/* Navigation colors are opaque, so a blur behind them would never be seen. */
 .ps-nav-mist {
   background-color: var(--ps-surface-nav);
-  backdrop-filter: blur(var(--ps-mist-blur));
-  -webkit-backdrop-filter: blur(var(--ps-mist-blur));
-}
-
-:root[data-mist="off"] .ps-nav-mist {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 /* --------------------------------------------------------------------------

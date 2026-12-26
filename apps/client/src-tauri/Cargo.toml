@@ -59,6 +59,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+percent-encoding.workspace = true
 tauri = { version = "2", features = [] }
 ps_db.workspace = true
 ps_migration.workspace = true

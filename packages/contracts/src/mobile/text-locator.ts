@@ -1,3 +1,10 @@
+import { isGraphemeRange } from "./grapheme.ts";
+export {
+  isGraphemeRange,
+  isGraphemeBoundary,
+  snapGraphemeStart,
+  snapGraphemeEnd,
+} from "./grapheme.ts";
 export interface SourceByteRange {
   readonly sourceByteStart: number;
   readonly sourceByteEnd: number;
@@ -44,21 +51,6 @@ export function codePointToUtf16(text: string, offset: number): number {
   }
   if (points !== offset) throw new RangeError("Code point offset out of bounds");
   return units;
-}
-
-export function isGraphemeRange(text: string, start: number, end: number): boolean {
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 0 ||
-    end < start ||
-    end > text.length
-  )
-    return false;
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
-  const boundary = (index: number) =>
-    index === text.length || segments.containing(index)?.index === index;
-  return boundary(start) && boundary(end);
 }
 
 /** Offsets are paragraph-relative. TXT bytes are absolute in the original file. */

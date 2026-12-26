@@ -1,4 +1,9 @@
-import { isGraphemeRange } from "@powlshaw/contracts";
+import {
+  isGraphemeRange,
+  isGraphemeBoundary,
+  snapGraphemeEnd,
+  snapGraphemeStart,
+} from "@powlshaw/contracts";
 
 export type TextRole = "noteref" | "footnote" | "decoration";
 export type ParagraphToken =
@@ -64,14 +69,21 @@ export function buildCanonicalParagraph(tokens: readonly ParagraphToken[]): Cano
       const run = byNode.get(nodeId);
       if (!run || !Number.isInteger(localUtf16) || localUtf16 < 0) return null;
       const index = run.startUtf16 + localUtf16;
-      return index <= run.endUtf16 && isGraphemeRange(canonicalText, index, index) ? index : null;
+      return index <= run.endUtf16 && isGraphemeBoundary(canonicalText, index) ? index : null;
     },
     toDomSegments(range) {
       checkSelection(canonicalText, range);
+      let lo = 0;
+      let hi = runs.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (runs[mid]!.endUtf16 <= range.startUtf16) lo = mid + 1;
+        else hi = mid;
+      }
       const segments: DomTextSegment[] = [];
-      for (const run of runs) {
+      for (let i = lo; i < runs.length; i++) {
+        const run = runs[i]!;
         if (run.startUtf16 >= range.endUtf16) break;
-        if (run.endUtf16 <= range.startUtf16) continue;
         segments.push({
           nodeId: run.nodeId,
           startUtf16: Math.max(range.startUtf16, run.startUtf16) - run.startUtf16,
@@ -108,9 +120,9 @@ export function createTextAnchorV3(
   }: AnchorLocation & Utf16Range,
 ): TextAnchorV3 {
   checkSelection(text, { startUtf16, endUtf16 });
-  // Keep the context bounded without persisting half of a surrogate pair.
-  const left = Math.max(0, startUtf16 - 32);
-  const right = endUtf16 + 32;
+  // Keep context bounded to <=32 UTF-16 code units without splitting any grapheme cluster.
+  const left = snapGraphemeStart(text, Math.max(0, startUtf16 - 32), startUtf16);
+  const right = snapGraphemeEnd(text, Math.min(text.length, endUtf16 + 32), endUtf16);
   return {
     bookId,
     contentRevision,
@@ -120,8 +132,8 @@ export function createTextAnchorV3(
     startUtf16,
     endUtf16,
     exact: text.slice(startUtf16, endUtf16),
-    prefix: text.slice(left, startUtf16).replace(/^[\uDC00-\uDFFF]/, ""),
-    suffix: text.slice(endUtf16, right).replace(/[\uD800-\uDBFF]$/, ""),
+    prefix: text.slice(left, startUtf16),
+    suffix: text.slice(endUtf16, right),
   };
 }
 
@@ -142,9 +154,9 @@ export function relocateTextAnchorV3(
   let startUtf16 = -1;
   for (let i = text.indexOf(exact); i !== -1; i = text.indexOf(exact, i + 1)) {
     const end = i + exact.length;
-    if (!isGraphemeRange(text, i, end)) continue;
     if (text.slice(Math.max(0, i - prefix.length), i) !== prefix || !text.startsWith(suffix, end))
       continue;
+    if (!isGraphemeRange(text, i, end)) continue;
     if (startUtf16 !== -1) return unresolved;
     startUtf16 = i;
   }

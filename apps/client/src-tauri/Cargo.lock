@@ -2933,6 +2933,7 @@ version = "3.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "percent-encoding",
  "ps_api_client",
  "ps_db",
  "ps_importer",
@@ -3060,6 +3061,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "ps_db",
+ "ps_reader_host",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3074,6 +3076,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "anyhow",
+ "ego-tree",
  "scraper",
  "uuid",
 ]

@@ -188,16 +188,23 @@ pub fn initialize(db: &Connection, scope: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn index_chapter(db: &Connection, id: &str, ordinal: usize, text: &[String]) -> Result<()> {
-    db.execute(
-        "DELETE FROM chapter_fts WHERE book_id=? AND ordinal=?",
-        params![id, ordinal],
-    )?;
+pub fn index_chapter_fresh(
+    db: &Connection,
+    id: &str,
+    ordinal: usize,
+    text: &[String],
+) -> Result<()> {
     let mut st = db.prepare_cached("INSERT INTO chapter_fts VALUES(?,?,?,?)")?;
     for (i, s) in text.iter().enumerate() {
         st.execute(params![id, ordinal, i, s])?;
     }
     Ok(())
+}
+
+pub fn index_chapter(db: &Connection, id: &str, ordinal: usize, text: &[String]) -> Result<()> {
+    db.prepare_cached("DELETE FROM chapter_fts WHERE book_id=? AND ordinal=?")?
+        .execute(params![id, ordinal])?;
+    index_chapter_fresh(db, id, ordinal, text)
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -225,8 +232,9 @@ pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
     // The legacy mirror may embed both the chapter bodies and quotation text.
     if let Some(raw) = db
         .query_row(
-            "SELECT value_json FROM golden_kv WHERE key='state_v1'",
-            [],
+            "SELECT value_json FROM golden_kv WHERE key='state_v1'
+                 AND (instr(value_json,?1)>0 OR instr(value_json,'\\u')>0)",
+            [id],
             |r| r.get::<_, String>(0),
         )
         .optional()?
@@ -253,6 +261,34 @@ pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
 }
 
 impl Partition {
+    /// A worker may attach to an initialized partition without running
+    /// migration or pending file cleanup on every network request.
+    pub fn attach(dir: &Path, scope: &str) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        let file = if scope == "device" {
+            "library.sqlite"
+        } else {
+            "account.sqlite"
+        };
+        let db = Connection::open_with_flags(
+            dir.join(file),
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.execute_batch(BUSY_TIMEOUT)?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
+        ensure!(
+            db.query_row(
+                "SELECT scope FROM partition_identity WHERE singleton=1",
+                [],
+                |r| r.get::<_, String>(0)
+            )? == scope
+        );
+        Ok(Self {
+            db,
+            dir: dir.to_path_buf(),
+            scope: scope.to_owned(),
+        })
+    }
     pub fn open(dir: &Path, scope: &str) -> Result<Self> {
         let personal = scope == "device";
         for sub in if personal {
@@ -301,7 +337,36 @@ impl Partition {
     }
     pub fn search(&self, book: Option<&str>, term: &str) -> Result<Vec<SearchHit>> {
         ensure!(!term.is_empty() && term.len() <= 512);
-        let (predicate, query) = if term.chars().count() < 3 {
+        let short = term.chars().count() < 3;
+        // Trigrams cannot narrow a one- or two-character query. Limit those
+        // searches to this book's spine, with the same access rules as FTS.
+        if let Some(id) = book.filter(|_| short) {
+            let tx = self
+                .db
+                .is_autocommit()
+                .then(|| self.db.unchecked_transaction())
+                .transpose()?;
+            let visible = self
+                .db
+                .prepare_cached(
+                    "SELECT coalesce(o.title,b.title), NOT EXISTS(
+                     SELECT 1 FROM spine_items WHERE book_id=?1 AND paragraphs_json IS NULL)
+                 FROM local_books b LEFT JOIN book_metadata_overrides o ON o.book_id=b.id
+                 WHERE b.id=?1 AND b.status!='taken_down' AND b.availability!='quarantine'
+                 AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
+                 AND (b.source_kind IN ('local','personal_cloud') OR
+                 (b.source_kind='reading_book' AND b.enrolled=1
+                  AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)))",
+                )?
+                .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+                .optional()?;
+            match visible {
+                None => return Ok(vec![]),
+                Some((title, true)) => return self.search_book_spine_short(id, &title, term),
+                Some((_, false)) => drop(tx), // Legacy spines can lack the paragraph cache.
+            }
+        }
+        let (predicate, query) = if short {
             ("instr(lower(body),lower(?1))>0", term.into())
         } else {
             (
@@ -313,6 +378,7 @@ impl Partition {
  FROM chapter_fts f JOIN local_books b ON b.id=f.book_id JOIN spine_items s ON s.book_id=b.id AND s.ordinal=f.ordinal
  LEFT JOIN book_metadata_overrides o ON o.book_id=b.id WHERE {predicate} AND (?2 IS NULL OR b.id=?2)
  AND b.status!='taken_down' AND b.availability!='quarantine'
+                 AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
  AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book' AND b.enrolled=1
  AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id))) LIMIT 200");
         Ok(self
@@ -331,9 +397,58 @@ impl Partition {
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
+    fn search_book_spine_short(
+        &self,
+        book_id: &str,
+        book_title: &str,
+        term: &str,
+    ) -> Result<Vec<SearchHit>> {
+        let matcher = ShortMatcher::new(term);
+        let mut st = self.db.prepare_cached(
+            "SELECT ordinal,coalesce(title,''),paragraphs_json
+             FROM spine_items
+             WHERE book_id=?1
+             ORDER BY ordinal",
+        )?;
+        let mut rows = st.query([book_id])?;
+        let mut hits = Vec::new();
+        while let Some(r) = rows.next()? {
+            let ordinal: usize = r.get(0)?;
+            let chapter_title: String = r.get(1)?;
+            let raw_json: String = r.get(2)?;
+            if !matcher.may_match_json(&raw_json) {
+                continue;
+            }
+            let paragraphs: Vec<String> = serde_json::from_str(&raw_json)?;
+            for (para_idx, body) in paragraphs.iter().enumerate() {
+                if let Some(byte_idx) = matcher.find(body) {
+                    hits.push(SearchHit {
+                        book_id: book_id.to_owned(),
+                        book_title: book_title.to_owned(),
+                        chapter_index: ordinal,
+                        chapter_title: chapter_title.clone(),
+                        paragraph_index: para_idx,
+                        snippet: extract_snippet(body, byte_idx),
+                        match_term: term.to_owned(),
+                    });
+                    if hits.len() >= 200 {
+                        return Ok(hits);
+                    }
+                }
+            }
+        }
+        Ok(hits)
+    }
+
     pub fn delete_book(&mut self, id: &str) -> Result<()> {
         let tx = self.db.transaction()?;
+        let personal = self.scope=="device" && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_books WHERE id=? AND source_kind IN ('local','personal_cloud'))",
+            [id],|r|r.get::<_,bool>(0))?;
         detach_and_delete(&tx, id)?;
+        if personal {
+            tx.execute("INSERT INTO preferences(target_kind,target_id,key,value_json) VALUES('book',?,'shelf.removed','true')", [id])?;
+        }
         tx.commit()?;
         self.finish_cleanup()
     }
@@ -482,4 +597,76 @@ impl Partition {
         ensure!(busy == 0, "WAL checkpoint busy; cleanup must be retried");
         Ok(())
     }
+}
+
+struct ShortMatcher<'a> {
+    term: &'a str,
+    lower: Option<String>,
+    can_precheck_json: bool,
+}
+
+impl<'a> ShortMatcher<'a> {
+    fn new(term: &'a str) -> Self {
+        let lower = if term.bytes().any(|b| b.is_ascii_alphabetic()) {
+            Some(term.to_ascii_lowercase())
+        } else {
+            None
+        };
+        let can_precheck_json = term.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\');
+        Self {
+            term,
+            lower,
+            can_precheck_json,
+        }
+    }
+
+    fn may_match_json(&self, raw_json: &str) -> bool {
+        if !self.can_precheck_json {
+            return true;
+        }
+        if raw_json.contains("\\u") {
+            return true;
+        }
+        self.find(raw_json).is_some()
+    }
+
+    fn find(&self, haystack: &str) -> Option<usize> {
+        match &self.lower {
+            Some(needle_lower) => find_ascii_ci(haystack, needle_lower),
+            None => haystack.find(self.term),
+        }
+    }
+}
+
+fn find_ascii_ci(haystack: &str, needle_lower: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return Some(0);
+    }
+    if n.len() > h.len() {
+        return None;
+    }
+    let first = n[0];
+    let last = h.len() - n.len();
+    for i in 0..=last {
+        if h[i].to_ascii_lowercase() == first
+            && h[i + 1..i + n.len()]
+                .iter()
+                .zip(&n[1..])
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn extract_snippet(body: &str, match_byte_idx: usize) -> String {
+    let start_byte = body[..match_byte_idx]
+        .char_indices()
+        .rev()
+        .nth(34)
+        .map_or(0, |(idx, _)| idx);
+    body[start_byte..].chars().take(120).collect()
 }

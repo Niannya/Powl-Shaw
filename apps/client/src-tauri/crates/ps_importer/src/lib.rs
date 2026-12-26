@@ -2,6 +2,9 @@ mod archive;
 pub use archive::repair_epub_images;
 mod epub_notes;
 mod mobi;
+mod plain;
+mod restore;
+pub use restore::same_spans as verify_mark_spans;
 mod txt;
 use anyhow::{Context, Result, bail, ensure};
 use ps_db::Partition;
@@ -65,11 +68,20 @@ impl<'a> Sink<'a> {
         lines: &[String],
         comic: bool,
     ) -> Result<()> {
+        let clean = ps_reader_host::sanitize_images(html, |_| None);
+        self.insert_clean(key, title, &clean, lines, comic)
+    }
+
+    fn insert_clean(
+        &mut self,
+        key: &str,
+        title: &str,
+        clean: &str,
+        lines: &[String],
+        comic: bool,
+    ) -> Result<()> {
         ensure!(self.n < 100000);
-        let digest = format!("{:x}", Sha256::digest(html));
-        let clean = ps_reader_host::sanitize_images(html, |src| {
-            ps_reader_host::image_index(src).map(|i| format!("psimg:{i}"))
-        });
+        let digest = format!("{:x}", Sha256::digest(clean));
         self.db.execute("INSERT INTO spine_items(id,book_id,ordinal,kind,title,href,stable_chapter_key,fts_rowid,html,paragraphs_json,content_digest) VALUES(?1,?2,?3,?4,?5,?6,?6,?3+1,?7,?8,?9)",params![format!("{}-{}",self.id,self.n),self.id,self.n,if comic{"comic_page"}else{"chapter"},title,key,clean,serde_json::to_string(lines)?,digest])?;
         // Empty comic pages have a spine entry but no searchable paragraphs.
         for (paragraph, line) in lines.iter().enumerate() {
@@ -98,7 +110,7 @@ impl<'a> Sink<'a> {
     }
     fn plain(&mut self, title: &str, lines: &[String]) -> Result<()> {
         let html = Self::plain_html(lines);
-        self.chapter(&format!("ch-{}", self.n), title, &html, lines, false)
+        self.insert_clean(&format!("ch-{}", self.n), title, &html, lines, false)
     }
 }
 // Big5 and Shift-JIS byte pairs can also be legal GB18030. Prefer a clean
@@ -191,9 +203,9 @@ fn text_reader<'a>(
 }
 
 fn text_line(reader: &mut impl BufRead, buf: &mut String) -> Result<usize> {
-    buf.clear();
-    let len = reader.by_ref().take(1024 * 1024 + 1).read_line(buf)?;
-    ensure!(len <= 1024 * 1024, "line too long");
+    let mut bytes = std::mem::take(buf).into_bytes();
+    let len = plain::read_text_line(reader, &mut bytes)?;
+    *buf = String::from_utf8(bytes)?;
     Ok(len)
 }
 
@@ -202,6 +214,7 @@ fn text(
     sink: &mut Sink,
     encoding: Option<&'static encoding_rs::Encoding>,
     layout: Option<&[(usize, usize, String)]>,
+    md: bool,
 ) -> Result<Meta> {
     let mut reader = text_reader(file, encoding)?;
     if let Some(layout) = layout {
@@ -223,45 +236,14 @@ fn text(
                 .take(100)
                 .collect();
             let html = Sink::plain_html(&lines);
-            sink.chapter(key, &title, &html, &lines, false)?;
+            sink.insert_clean(key, &title, &html, &lines, false)?;
         }
         while text_line(&mut reader, &mut buf)? > 0 {
             ensure!(buf.trim().is_empty(), "TXT layout changed");
         }
         return Ok(Meta::default());
     }
-    let heading = regex::Regex::new(
-        r"(?i)^(第\s*[零〇两兩一二三四五六七八九十百千万萬0-9０-９]+\s*[部卷章节節回篇幕]|chapter\s+(?:\d+|[ivxlcdm]+\b)|序章|楔子|尾[声聲]|番外|#{1,6}\s+\S)",
-    )?;
-    let mut title = String::new();
-    let mut lines = Vec::new();
-    let mut size = 0;
-    loop {
-        let mut buf = String::new();
-        let len = text_line(&mut reader, &mut buf)?;
-        if len == 0 {
-            break;
-        }
-        let s = buf.trim();
-        if s.is_empty() {
-            continue;
-        }
-        let is_heading = s.len() < 300 && heading.is_match(s);
-        if (is_heading || size >= 1024 * 1024) && !lines.is_empty() {
-            sink.plain(&title, &lines)?;
-            lines.clear();
-            size = 0;
-        }
-        if is_heading || title.is_empty() {
-            title = s.trim_start_matches('#').trim().chars().take(100).collect();
-        }
-        lines.push(s.to_owned());
-        size += len;
-    }
-    if !lines.is_empty() {
-        sink.plain(&title, &lines)?;
-    }
-    Ok(Meta::default())
+    plain::parse(&mut reader, sink, md)
 }
 
 // Decode before committing to a candidate. A bad optional picture must not
@@ -404,6 +386,20 @@ fn unlink_superseded_files(
 }
 
 pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
+    import_source(p, path, mode, true)?.context("not imported")
+}
+
+/// Directory watchers, backups and cloud downloads are not user requests
+/// to put a previously removed title back on the shelf.
+pub fn import_background(p: &mut Partition, path: &Path, mode: Mode) -> Result<Option<String>> {
+    import_source(p, path, mode, false)
+}
+fn import_source(
+    p: &mut Partition,
+    path: &Path,
+    mode: Mode,
+    explicit: bool,
+) -> Result<Option<String>> {
     ensure!(p.scope == "device" && !path.is_symlink() && path.is_file());
     let path = path.canonicalize()?;
     let extension = path
@@ -452,6 +448,21 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()?;
+    let book = existing.as_ref().map(|(key, _)| key).unwrap_or(&id);
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=?)",
+        [book],
+        |r| r.get::<_, bool>(0),
+    )? {
+        if !explicit {
+            return Ok(None);
+        }
+        tx.execute(
+            "UPDATE preferences SET value_json='false',revision=revision+1 WHERE scope_key='device'
+            AND target_kind='book' AND target_id=? AND key='shelf.removed'",
+            [book],
+        )?;
+    }
     let restoring = existing.is_some();
     let restore_suffix = restoring.then(|| {
         let nanos = SystemTime::now()
@@ -463,6 +474,7 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
     let mut superseded = Vec::new();
     let retained = (mode == Mode::Link).then_some(path.clone());
     let mut restore_layout = None;
+    let mut prior_marks = Vec::new();
     if let Some((found, status)) = existing {
         if status != "missing" {
             // An explicit re-import can fill in an older book's missing mappings.
@@ -482,13 +494,16 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
                     &mut Sink::new(&tx, &found)?,
                     archive::Import::NotesOnly,
                 )?;
-                tx.commit()?;
             }
-            return Ok(found);
+            tx.commit()?;
+            return Ok(Some(found));
         }
         ensure!(ps_db::safe_key(&found));
         id = found;
         superseded = managed_paths(&tx, &p.dir, &id)?;
+        if matches!(format.as_str(), "EPUB" | "MOBI" | "AZW3" | "MD") {
+            prior_marks = restore::before_rebuild(&tx, &id)?;
+        }
         if format == "TXT" {
             let layout = txt::chapter_layout(&tx, &id)?;
             if !layout.is_empty() {
@@ -532,14 +547,16 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
                 &mut sink,
                 txt::encoding(saved.as_deref().unwrap_or("auto"))?,
                 restore_layout.as_deref(),
+                false,
             )?
         }
-        "TXT" | "MD" => text(file, &mut sink, None, None)?,
+        "TXT" | "MD" => text(file, &mut sink, None, None, format == "MD")?,
         "MOBI" | "AZW3" => mobi::parse(file, &mut sink)?,
         "EPUB" => archive::parse(file, &mut sink, archive::Import::Epub)?,
         _ => archive::parse(file, &mut sink, archive::Import::Pages)?,
     };
     ensure!(sink.n > 0, "no chapters");
+    restore::reanchor(&tx, &id, prior_marks)?;
     if meta.cover.is_none() {
         for ext in ["jpg", "jpeg", "png", "webp", "gif"] {
             let candidate = path.with_extension(ext);
@@ -594,7 +611,7 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
         return Err(error.into());
     }
     unlink_superseded_files(&p.dir, &superseded, retained.as_deref())?;
-    Ok(id)
+    Ok(Some(id))
 }
 fn modified(p: &Path) -> Result<i64> {
     Ok(p.metadata()?
@@ -685,11 +702,29 @@ fn sniff_format(file: &mut File, extension: &str) -> Result<String> {
 }
 
 pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
+    let result = scan_report(p, root, true)?;
+    if result.imported.is_empty()
+        && let Some((_, e)) = result.failures.into_iter().next()
+    {
+        return Err(e);
+    }
+    Ok(result.imported)
+}
+
+#[derive(Default)]
+pub struct ScanReport {
+    pub imported: Vec<String>,
+    pub failures: Vec<(String, anyhow::Error)>,
+    pub changed: bool,
+}
+
+/// Only explicit watch requests register a root. Missing links are inferred
+/// after a complete enumeration, including when one file failed to parse.
+pub fn scan_report(p: &mut Partition, root: &Path, watch: bool) -> Result<ScanReport> {
     ensure!(p.scope == "device");
     let root = root.canonicalize()?;
-    let mut imported = Vec::new();
+    let mut report = ScanReport::default();
     let mut seen = std::collections::HashSet::new();
-    let mut first_error = None;
     for e in fs::read_dir(&root)? {
         let e = e?;
         let path = e.path();
@@ -707,9 +742,23 @@ pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
         ) {
             continue;
         }
-        let uri = path.to_str().context("path")?;
         seen.insert(path.clone());
-        let stamp = modified(&path)?;
+        let mut failed = |err| {
+            report
+                .failures
+                .push((e.file_name().to_string_lossy().into_owned(), err))
+        };
+        let Some(uri) = path.to_str() else {
+            failed(anyhow::anyhow!("path encoding"));
+            continue;
+        };
+        let stamp = match modified(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                failed(e);
+                continue;
+            }
+        };
         if p.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM file_bindings WHERE uri=? AND modified_ns=? AND status='ready')",
             params![uri, stamp],
@@ -717,37 +766,37 @@ pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
         )? {
             continue;
         }
-        let id = match import(p, &path, Mode::Link) {
-            Ok(id) => id,
+        let id = match import_background(p, &path, Mode::Link) {
+            Ok(Some(id)) => id,
+            Ok(None) => continue,
             Err(error) => {
-                first_error.get_or_insert(error);
+                failed(error);
                 continue;
             }
         };
         p.db.execute("UPDATE file_bindings SET status=CASE WHEN book_id=?1 THEN 'ready' ELSE 'changed' END,modified_ns=?2 WHERE uri=?3",params![id,stamp,uri])?;
-        imported.push(id);
+        report.imported.push(id);
+        report.changed = true;
     }
     // Only mark missing after a complete enumeration. Offline volumes keep all rows.
     let links=p.db.prepare("SELECT uri FROM file_bindings f JOIN local_books b ON b.id=f.book_id WHERE b.storage_mode='link' AND f.status='ready'")?.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for uri in links {
         let path = Path::new(&uri);
         if path.parent() == Some(root.as_path()) && !seen.contains(path) && !path.try_exists()? {
+            report.changed = true;
             p.db.execute(
                 "UPDATE file_bindings SET status='missing' WHERE uri=?",
                 [uri],
             )?;
         }
     }
-    p.db.execute(
-        "INSERT OR REPLACE INTO watch_roots VALUES(?,?,unixepoch()*1000)",
-        params![root.to_str(), modified(&root)?.to_string()],
-    )?;
-    if imported.is_empty()
-        && let Some(error) = first_error
-    {
-        return Err(error);
+    if watch {
+        p.db.execute(
+            "INSERT OR REPLACE INTO watch_roots VALUES(?,?,unixepoch()*1000)",
+            params![root.to_str(), modified(&root)?.to_string()],
+        )?;
     }
-    Ok(imported)
+    Ok(report)
 }
 
 #[cfg(test)]

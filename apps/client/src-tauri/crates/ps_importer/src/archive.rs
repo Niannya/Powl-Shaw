@@ -1,3 +1,5 @@
+mod chapter;
+pub(super) mod text;
 use super::*;
 use roxmltree::Document;
 use std::collections::{HashMap, HashSet};
@@ -198,12 +200,16 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
     ensure!(z.len() <= 20000);
     let mut total = 0u64;
     let mut names = Vec::new();
+    let mut compressed = 0u64;
     for i in 0..z.len() {
         let entry = z.by_index(i)?;
         ensure!(
             safe(entry.name()) && !entry.is_symlink() && entry.enclosed_name().is_some(),
             "unsafe zip entry"
         );
+        compressed = compressed
+            .checked_add(entry.compressed_size())
+            .context("archive length")?;
         total = total.checked_add(entry.size()).context("archive length")?;
         ensure!(
             total <= MAX
@@ -215,6 +221,12 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
             names.push(entry.name().to_owned());
         }
     }
+    // A small entry may compress extremely well. Apply the allowance once
+    // across the archive too, so many small entries cannot multiply it.
+    ensure!(
+        total <= compressed.saturating_mul(250).max(1024 * 1024),
+        "expansion limit"
+    );
     let mut meta = Meta::default();
     if !epub {
         names.retain(|n| raster(n));
@@ -232,7 +244,7 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
     let container = entries
         .lookup("META-INF/container.xml")
         .context("container")?;
-    let container = String::from_utf8(read(&mut z, container)?)?;
+    let container = text::xml(read(&mut z, container)?)?;
     let doc = Document::parse(&container)?;
     let opf = doc
         .descendants()
@@ -240,7 +252,7 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
         .and_then(|n| n.attribute("full-path"))
         .and_then(|path| entries.resolve("", path))
         .context("package")?;
-    let raw = String::from_utf8(read(&mut z, opf)?)?;
+    let raw = text::xml(read(&mut z, opf)?)?;
     let doc = Document::parse(&raw)?;
     let mut items = HashMap::new();
     let mut documents = HashSet::new();
@@ -343,7 +355,37 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
     let manifest: HashSet<_> = items.values().copied().collect();
     let mut first = Vec::new();
     let mut later = Vec::new();
+    let spine = doc.descendants().find(|n| n.has_tag_name("spine"));
+    let toc_item = doc
+        .descendants()
+        .find(|n| {
+            n.has_tag_name("item")
+                && n.attribute("properties")
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .any(|s| s == "nav")
+        })
+        .and_then(|n| n.attribute("id"));
+    let ncx_item = spine.and_then(|n| n.attribute("toc")).or_else(|| {
+        doc.descendants()
+            .find(|n| n.attribute("media-type") == Some("application/x-dtbncx+xml"))
+            .and_then(|n| n.attribute("id"))
+    });
+    // 目录损坏不影响读正文，章名退回正文标题。
+    let toc = [toc_item, ncx_item]
+        .into_iter()
+        .flatten()
+        .filter_map(|id| items.get(id))
+        .find_map(|path| {
+            let raw = text::xml(read(&mut z, path).ok()?).ok()?;
+            let toc = chapter::toc(&Document::parse(&raw).ok()?, &|link| {
+                entries.resolve(path, link).map(str::to_owned)
+            });
+            (!toc.is_empty()).then_some(toc)
+        })
+        .unwrap_or_default();
     let mut seen = HashSet::new();
+    let mut titles = HashSet::new();
     let mut notes = epub_notes::Notes::default();
     for (chapter, n) in doc
         .descendants()
@@ -366,15 +408,10 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
             }
             continue;
         }
-        let raw = String::from_utf8(read(&mut z, key)?)?;
+        let raw = text::xml(read(&mut z, key)?)?;
         let mut repaired = String::new();
         let x = parse_page(&raw, &mut repaired)?;
         let raw = x.input_text();
-        let title = x
-            .descendants()
-            .find(|n| n.has_tag_name("h1") || n.has_tag_name("title") || n.has_tag_name("h2"))
-            .map(value)
-            .unwrap_or_else(|| key.to_owned());
         let body = x
             .descendants()
             .find(|n| n.has_tag_name("body"))
@@ -395,32 +432,35 @@ pub(super) fn parse(file: &mut File, sink: &mut Sink, mode: Import) -> Result<Me
         }
         candidates.extend(image_links(body).filter_map(|src| entries.resolve(key, src)));
         let (paths, refs) = image_sources(key, body, &entries, Some(&manifest));
-        if paths.is_empty() {
-            let lines: Vec<_> = text_nodes(body)
-                .map(value)
-                .filter(|s| !s.is_empty())
-                .collect();
-            notes.collect(chapter, body, links, &lines);
-            sink.chapter(key, &title, &raw[body.range()], &lines, false)?;
-        } else {
-            let fragment = &raw[body.range()];
-            let normalized = normalize_image_wrappers(fragment, body, &refs);
-            let html = ps_reader_host::sanitize_images(&normalized, move |src| {
-                refs.get(src).map(|i| format!("psimg:{i}"))
-            });
-            let lines = ps_reader_host::illustrated_lines(&html)
-                .into_iter()
-                .map(|(text, _)| text)
-                .collect::<Vec<_>>();
-            let spine = format!("{}-{}", sink.id, sink.n);
-            notes.collect(chapter, body, links, &lines);
-            sink.chapter(key, &title, &html, &lines, false)?;
-            for (index, name) in paths.iter().enumerate() {
-                sink.db.execute(
-                    "INSERT INTO spine_images(spine_id,ordinal,href) VALUES(?,?,?)",
-                    params![spine, index, name],
-                )?;
-            }
+        let fragment = &raw[body.range()];
+        let normalized = normalize_image_wrappers(fragment, body, &refs);
+        let html = ps_reader_host::sanitize_images(&normalized, move |src| {
+            refs.get(src).map(|i| format!("psimg:{i}"))
+        });
+        let lines = ps_reader_host::illustrated_lines(&html)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>();
+        let own_title = x
+            .descendants()
+            .find(|n| n.has_tag_name("title") && n.parent().is_some_and(|p| p.has_tag_name("head")))
+            .map(value)
+            .filter(|t| !t.is_empty() && titles.insert(t.clone()));
+        let title = toc
+            .get(key)
+            .and_then(|entries| chapter::title_from_toc(&x, entries))
+            .or_else(|| chapter::heading(body))
+            .or(own_title)
+            .or_else(|| text::opening(&lines))
+            .unwrap_or_else(|| key.to_owned());
+        let spine = format!("{}-{}", sink.id, sink.n);
+        notes.collect(chapter, body, links, &lines);
+        sink.insert_clean(key, &title, &html, &lines, false)?;
+        for (index, name) in paths.iter().enumerate() {
+            sink.db.execute(
+                "INSERT INTO spine_images(spine_id,ordinal,href) VALUES(?,?,?)",
+                params![spine, index, name],
+            )?;
         }
     }
     notes.insert(&mut z, &entries, sink)?;

@@ -1,9 +1,11 @@
 mod commands;
 mod media;
 mod native;
+mod privacy;
 mod reader;
 mod reading_sync;
 mod remote;
+mod runtime;
 mod sync;
 use ps_reader_host::ReaderHost;
 use serde_json::Value;
@@ -16,6 +18,10 @@ use tauri::{
 #[derive(Default)]
 struct State {
     client: Mutex<Option<commands::Client>>,
+    backups: Mutex<sync::BackupSession>,
+    privacy: Mutex<privacy::Access>,
+    imports: Mutex<()>,
+    sync: Mutex<()>,
     host: Arc<ReaderHost>,
 }
 
@@ -39,7 +45,7 @@ async fn dispatch(
         "fonts_import_custom" => 44 << 20,
         _ => 8 << 20,
     };
-    if webview.label() != "main" || args.to_string().len() > limit {
+    if webview.label() != "main" || !runtime::fits_request(args, limit) {
         return Err("invalid_input".into());
     }
     let app = webview.app_handle().clone();
@@ -59,16 +65,15 @@ async fn dispatch(
                     .ok_or_else(|| anyhow::anyhow!("enabled"))?,
             );
         }
-        let state = app.state::<State>();
-        let mut guard = state.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
-        if guard.is_none() {
-            *guard = Some(commands::Client::open(&app, state.host.clone())?);
-        }
-        guard.as_mut().unwrap().execute(name, &args, &app)
+        app.state::<State>().execute(name, &args, &app)
     })
     .await
     .map_err(|_| "task_failed")?
     .map_err(|e| {
+        if e.is::<privacy::Locked>() {
+            return "app_locked".into();
+        }
+        #[cfg(debug_assertions)]
         eprintln!("[powlshaw:{name}] {e:#}");
         if matches!(
             name,
@@ -117,6 +122,8 @@ include!("ipc.rs");
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().manage(State::default());
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_fs::init());
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
@@ -124,17 +131,25 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(
         tauri::plugin::Builder::<tauri::Wry>::new("desktop-chrome")
-            .js_init_script(include_str!("window.js"))
+            .js_init_script(format!(
+                "Object.defineProperty(window,'__PS_DESKTOP_OS__',{{value:'{}'}});\n{}",
+                std::env::consts::OS,
+                include_str!("window.js")
+            ))
             .build(),
     );
     register(builder)
         .register_asynchronous_uri_scheme_protocol("psreader", |ctx, request, responder| {
-            let host = ctx.app_handle().state::<State>().host.clone();
+            let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<State>();
+                let resource = || state.privacy.lock().ok()?.resource_epoch();
                 let result = {
                     let mut response = tauri::http::Response::builder();
                     if request.method() == "GET"
-                        && let Ok(r) = host.handle(&request.uri().to_string())
+                        && let Some(epoch) = resource()
+                        && let Ok(r) = state.host.handle(&request.uri().to_string())
+                        && resource() == Some(epoch)
                     {
                         for (k, v) in r.headers {
                             response = response.header(k, v)
@@ -158,26 +173,12 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            let app = app.handle().clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let state = app.state::<State>();
-                let mut guard = state.client.lock().unwrap();
-                if guard.is_none() {
-                    *guard = commands::Client::open(&app, state.host.clone()).ok();
-                }
-            });
+            runtime::foreground(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Focused(true)) {
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    if let Ok(mut g) = app.state::<State>().client.lock()
-                        && let Some(c) = g.as_mut()
-                    {
-                        c.foreground(&app);
-                    }
-                });
+                runtime::foreground(window.app_handle());
             }
         })
         .run(tauri::generate_context!())

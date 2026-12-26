@@ -9,3 +9,4 @@ anyhow.workspace = true
 uuid.workspace = true
 ammonia.workspace = true
 scraper = "0.25"
+ego-tree = "0.10"

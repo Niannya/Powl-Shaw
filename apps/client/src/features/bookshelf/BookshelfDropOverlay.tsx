@@ -26,7 +26,7 @@ export function BookshelfDropOverlay({
         </div>
       ) : null}
       {dropNotice ? (
-        <div className="fixed inset-x-4 bottom-5 z-50 mx-auto flex max-w-[460px] items-start gap-2 rounded-[12px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-4 py-3 shadow-[var(--ps-shadow-float)]">
+        <div className="fixed inset-x-4 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+10px)] sm:bottom-6 z-50 mx-auto flex max-w-[460px] items-start gap-2 rounded-[12px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-4 py-3 shadow-[var(--ps-shadow-float)]">
           <span
             role="status"
             className="ps-ui-label max-h-[35dvh] min-w-0 flex-1 overflow-y-auto text-[13px] whitespace-pre-line text-[var(--accent-vermilion-ink)] [overflow-wrap:anywhere]"

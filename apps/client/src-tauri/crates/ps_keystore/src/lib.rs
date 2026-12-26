@@ -35,6 +35,7 @@ impl KeyStore for MemoryStore {
 pub mod native {
     use super::*;
     use keyring::{Entry, Error};
+    #[derive(Clone)]
     pub struct SystemStore;
     fn entry(k: &str) -> Result<Entry> {
         Ok(Entry::new("com.powlshaw.app", k)?)

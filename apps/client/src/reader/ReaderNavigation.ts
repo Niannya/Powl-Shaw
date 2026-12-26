@@ -1,4 +1,12 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type MouseEvent,
+} from "react";
+import { readingPoint, readingPercent } from "./reading-progress";
 import type { ReaderChapter } from "@/ports/types";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { observeReadingVisibility } from "./readingClock";
@@ -8,6 +16,7 @@ export type { ReaderPosition } from "./readerAnchor";
 
 export interface ReaderViewport {
   snapshot: () => Omit<ReaderPosition, "chapterIndex">;
+  fraction: () => number;
   turn: (delta: -1 | 1) => boolean;
 }
 
@@ -19,13 +28,28 @@ interface ReaderScope {
 export function useReadingProgress(
   reader: UnifiedReaderViewProps,
   ordinal: number,
-  { ownerDialog, active = true }: ReaderScope = {},
+  {
+    ownerDialog,
+    active = true,
+    viewport,
+  }: ReaderScope & { viewport?: { current: ReaderViewport | null } } = {},
 ) {
   const start = useRef<number | null>(document.hidden || !active ? null : performance.now());
   const accrued = useRef(0);
-  const commit = (next: number, completed?: ReaderChapter) => {
+  const pending = useRef<number | undefined>(undefined);
+  const cancel = useCallback(() => {
+    window.clearTimeout(pending.current);
+    pending.current = undefined;
+  }, []);
+  const commit = (
+    next: number,
+    completed?: ReaderChapter,
+    target?: ReaderPosition,
+    ready?: ReaderChapter,
+  ) => {
     if (!active || (ownerDialog && !ownerDialog.current?.open)) return;
-    const chapter = reader.chapters[next];
+    cancel();
+    const chapter = ready ?? reader.chapters[next];
     if (!chapter) return;
     const now = performance.now();
     if (start.current !== null) {
@@ -34,26 +58,49 @@ export function useReadingProgress(
     }
     const seconds = Math.floor(accrued.current / 1000);
     if (seconds >= 10) accrued.current -= seconds * 1000;
+    const live = next === ordinal && !target ? viewport?.current : null;
+    const position = target ?? live?.snapshot();
+    const fraction = live?.fraction() ?? (target?.atEnd || !viewport?.current ? 1 : 0);
+    const finished =
+      !!completed &&
+      completed.index === chapter.index &&
+      next === reader.chapters.length - 1 &&
+      reader.book.completedChapterKeys.length >= reader.chapters.length - 1;
     reader.onSaveProgress({
       chapterIndex: chapter.index,
       chapterKey: chapter.key,
       chapterTitle: chapter.title,
-      progressPercent: Math.round(((next + 1) * 100) / reader.chapters.length),
+      ...readingPoint(chapter, position),
+      progressPercent: readingPercent(
+        next,
+        reader.chapters.length,
+        fraction,
+        finished || reader.book.isFinished,
+      ),
       ...(completed ? { completedChapterKey: completed.key } : {}),
       ...(seconds >= 10 ? { elapsedSeconds: seconds } : {}),
     });
   };
   const latest = useRef(() => commit(ordinal));
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = () => commit(ordinal);
   });
+  // A long chapter can take much longer than the interval below. Save after
+  // actual movement settles, with one write for a burst of turns or a fling.
+  const checkpoint = useCallback(() => {
+    cancel();
+    pending.current = window.setTimeout(() => latest.current(), 1200);
+  }, [cancel]);
+  useLayoutEffect(() => cancel, [active, cancel]);
   useEffect(() => {
     const owner = ownerDialog?.current;
     function sync(visible: boolean) {
       if (!active || !visible || (ownerDialog && !owner?.open)) {
-        if (start.current !== null)
+        if (start.current !== null) {
           accrued.current += Math.max(0, performance.now() - start.current);
-        start.current = null;
+          start.current = null;
+          if (active) latest.current();
+        }
       } else start.current ??= performance.now();
     }
     const onToggle = () => sync(!document.hidden);
@@ -70,7 +117,7 @@ export function useReadingProgress(
       unsubscribe();
     };
   }, [active, ownerDialog]);
-  return commit;
+  return { commit, checkpoint };
 }
 
 interface InputOptions extends ReaderScope {

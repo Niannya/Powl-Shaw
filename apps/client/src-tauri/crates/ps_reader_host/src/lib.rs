@@ -44,59 +44,8 @@ pub fn image_index(src: &str) -> Option<usize> {
     src.strip_prefix("psimg:")?.parse().ok()
 }
 
-/// Image-only paragraphs keep the existing reader and FTS ordinals aligned.
-pub fn illustrated_lines(html: &str) -> Vec<(String, Option<usize>)> {
-    let fragment = scraper::Html::parse_fragment(html);
-    let mut lines = Vec::new();
-    let mut buf = String::new();
-    let flush = |buf: &mut String, lines: &mut Vec<(String, Option<usize>)>| {
-        if !buf.trim().is_empty() {
-            lines.push((buf.trim().to_owned(), None));
-        }
-        buf.clear();
-    };
-    for node in fragment.root_element().descendants() {
-        match node.value() {
-            scraper::Node::Text(t) => {
-                if node.prev_sibling().is_some_and(|n| {
-                    n.value().as_element().is_some_and(|e| {
-                        matches!(
-                            e.name(),
-                            "p" | "div"
-                                | "li"
-                                | "figure"
-                                | "blockquote"
-                                | "pre"
-                                | "h1"
-                                | "h2"
-                                | "h3"
-                                | "h4"
-                                | "h5"
-                                | "h6"
-                        )
-                    })
-                }) {
-                    flush(&mut buf, &mut lines);
-                }
-                buf.push_str(t);
-            }
-            scraper::Node::Element(e) => match e.name() {
-                "img" => {
-                    if let Some(i) = e.attr("src").and_then(image_index) {
-                        flush(&mut buf, &mut lines);
-                        lines.push((String::new(), Some(i)));
-                    }
-                }
-                "p" | "div" | "li" | "figure" | "figcaption" | "blockquote" | "pre" | "br"
-                | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => flush(&mut buf, &mut lines),
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    flush(&mut buf, &mut lines);
-    lines
-}
+mod segments;
+pub use segments::illustrated_lines;
 pub fn sanitize(html: &str) -> String {
     ammonia::Builder::default()
         .url_schemes(HashSet::new())
@@ -243,6 +192,9 @@ impl ReaderHost {
                 ("X-Content-Type-Options", "nosniff"),
             ],
         })
+    }
+    pub fn has_session(&self, token: &str) -> bool {
+        self.0.read().unwrap().sessions.contains_key(token)
     }
     pub fn close(&self, token: &str) {
         self.0.write().unwrap().sessions.remove(token);

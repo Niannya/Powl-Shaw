@@ -76,7 +76,7 @@ struct Mark {
 }
 
 // Match the reader's 24 UTF-16 units without splitting a surrogate pair.
-fn quote_context(chars: impl Iterator<Item = char>) -> String {
+pub(super) fn quote_context(chars: impl Iterator<Item = char>) -> String {
     chars
         .scan(24_usize, |left, ch| {
             *left = left.checked_sub(ch.len_utf16())?;
@@ -86,6 +86,9 @@ fn quote_context(chars: impl Iterator<Item = char>) -> String {
 }
 
 fn relocate(locator: &mut Value, quote: &str, lines: &[String]) -> Option<()> {
+    if locator.get("spans").is_some() {
+        return super::restore::same_spans(locator, quote, lines);
+    }
     let line = lines.get(usize::try_from(locator["paragraphIndex"].as_u64()?).ok()?)?;
     let mut at = line.find(quote)?;
     if line.rfind(quote)? != at {

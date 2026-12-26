@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type MouseEvent } from "react";
 import { ArictiaButton, Icon } from "@/components/primitives";
+import { nativePlatform } from "@/ports/client-port";
 import type { ShelfGroup } from "@/ports/types";
 import {
   FILTERS,
@@ -343,36 +344,40 @@ export function BookshelfToolbar({
                     </span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={onImportLink}
-                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
-                >
-                  <Icon name="link" size={16} />
-                  <span>
-                    <span className="ps-ui-label block text-[13px] text-[var(--ink-primary)]">
-                      关联原文件
-                    </span>
-                    <span className="ps-ui-label block text-[12px] text-[var(--ink-muted)]">
-                      不复制大文件
-                    </span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onImportFolder}
-                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
-                >
-                  <Icon name="folder-open" size={16} />
-                  <span>
-                    <span className="ps-ui-label block text-[13px] text-[var(--ink-primary)]">
-                      扫描书库文件夹
-                    </span>
-                    <span className="ps-ui-label block text-[12px] text-[var(--ink-muted)]">
-                      批量识别电子书
-                    </span>
-                  </span>
-                </button>
+                {["desktop", "android"].includes(nativePlatform()) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onImportLink}
+                      className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                    >
+                      <Icon name="link" size={16} />
+                      <span>
+                        <span className="ps-ui-label block text-[13px] text-[var(--ink-primary)]">
+                          关联原文件
+                        </span>
+                        <span className="ps-ui-label block text-[12px] text-[var(--ink-muted)]">
+                          不复制大文件
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onImportFolder}
+                      className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                    >
+                      <Icon name="folder-open" size={16} />
+                      <span>
+                        <span className="ps-ui-label block text-[13px] text-[var(--ink-primary)]">
+                          扫描书库文件夹
+                        </span>
+                        <span className="ps-ui-label block text-[12px] text-[var(--ink-muted)]">
+                          批量识别电子书
+                        </span>
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
             ) : null}
           </div>

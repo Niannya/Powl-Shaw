@@ -110,7 +110,8 @@ pub(super) fn references<'z>(
                         .any(|n| n.attribute("id") == Some(fragment.as_str())))
                 || (!explicit
                     && !fragment.to_ascii_lowercase().starts_with("fn")
-                    && !a.ancestors().any(|n| n.has_tag_name("sup")))
+                    && !a.ancestors().any(|n| n.has_tag_name("sup"))
+                    && !a.children().any(|n| n.has_tag_name("sup")))
             {
                 return None;
             }
@@ -156,7 +157,20 @@ impl<'z> Notes<'z> {
         mut links: Vec<Reference<'z>>,
         lines: &[String],
     ) {
-        if links.is_empty() || !align(body, &mut links, lines) {
+        if links.is_empty() {
+            return;
+        }
+        if !align(body, &mut links, lines, true) {
+            // Imported V3 books may have counted ruby readings as selectable
+            // text. Rebuild only their note coordinates, keeping existing rows.
+            for link in &mut links {
+                link.span = None;
+            }
+            if !align(body, &mut links, lines, false) {
+                return;
+            }
+        }
+        if links.iter().all(|l| l.span.is_none()) {
             return;
         }
         for (ordinal, link) in links.into_iter().enumerate() {
@@ -202,10 +216,10 @@ impl<'z> Notes<'z> {
                 continue;
             };
             let mut repaired = String::new();
-            let Ok(raw) = std::str::from_utf8(&bytes) else {
+            let Ok(raw) = archive::text::xml(bytes) else {
                 continue;
             };
-            let Ok(doc) = archive::parse_page(raw, &mut repaired) else {
+            let Ok(doc) = archive::parse_page(&raw, &mut repaired) else {
                 continue;
             };
             for node in doc.descendants().filter(|n| n.is_element()) {
@@ -275,7 +289,7 @@ impl Occurrence<'_> {
 // Both extractors preserve the order of non-whitespace characters. Walk those
 // characters in lockstep, taking all paragraph indices, spaces and UTF-16 offsets
 // from the real output. Never guess by searching for a (possibly repeated) label.
-fn align(body: Node, links: &mut [Reference], lines: &[String]) -> bool {
+fn align(body: Node, links: &mut [Reference], lines: &[String], skip_ruby: bool) -> bool {
     let mut output = lines.iter().enumerate().flat_map(|(paragraph, line)| {
         let mut utf16 = 0;
         line.char_indices().filter_map(move |(byte, c)| {
@@ -286,6 +300,13 @@ fn align(body: Node, links: &mut [Reference], lines: &[String]) -> bool {
     });
     let mut links = links.iter_mut().peekable();
     for node in archive::text_nodes(body) {
+        if skip_ruby
+            && node
+                .ancestors()
+                .any(|n| matches!(n.tag_name().name(), "rt" | "rp" | "rtc" | "template"))
+        {
+            continue;
+        }
         let pos = node.range().start;
         while links.peek().is_some_and(|link| link.anchor.end <= pos) {
             links.next();
@@ -450,6 +471,15 @@ mod tests {
             r#"<body><aside id="n">尾注</aside></body>"#,
         )?;
         let book = import(&mut p, &file, Mode::Link)?;
+        let row:(String,i64,i64,i64)=p.db.query_row(
+            "SELECT paragraphs_json,paragraph_index,start_utf16,end_utf16 FROM spine_items JOIN epub_notes ON spine_items.id=spine_id",
+            [],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        assert_eq!(row, (r#"["甲 𠮷 乙"]"#.to_owned(), 0, 2, 4));
+        // Simulate a pre-upgrade book whose importer split every text node.
+        p.db.execute(
+            r#"UPDATE spine_items SET paragraphs_json='["甲","𠮷","乙"]'"#,
+            [],
+        )?;
         assert_eq!(p.db.execute("DELETE FROM epub_notes", [])?, 1);
         p.db.execute("UPDATE spine_items SET title='kept'", [])?;
         assert_eq!(import(&mut p, &file, Mode::Link)?, book);
@@ -517,7 +547,13 @@ mod tests {
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        assert_eq!(counts, (128, 4096, 131));
+        assert_eq!(counts, (128, 4096, 2));
+        let text: String =
+            p.db.query_row("SELECT paragraphs_json FROM spine_items", [], |r| r.get(0))?;
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&text)?,
+            ["1".repeat(130), "𠮷".repeat(4100)]
+        );
         Ok(())
     }
 }

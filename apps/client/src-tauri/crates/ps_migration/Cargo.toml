@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 ps_db.workspace = true
+ps_reader_host.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

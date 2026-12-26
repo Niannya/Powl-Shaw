@@ -94,6 +94,8 @@ type Props = {
   comicDisplay?: ComicDisplay;
   readingFocusEnabled?: boolean;
   onReadingFocusChange?: (enabled: boolean) => void;
+  resumeCue?: boolean;
+  onResumeCueChange?: (enabled: boolean) => void;
   close: () => void;
 };
 
@@ -485,6 +487,13 @@ export function ReaderTypographyDrawer(props: Props) {
                 label="突出当前段"
                 checked={!!props.readingFocusEnabled}
                 onCheckedChange={props.onReadingFocusChange}
+              />
+            )}
+            {props.onResumeCueChange && !direction && (
+              <WarmSwitch
+                label="打开书时标出上次读到的那句"
+                checked={!!props.resumeCue}
+                onCheckedChange={props.onResumeCueChange}
               />
             )}
             <div className="reader-choices">

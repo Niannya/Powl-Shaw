@@ -13,7 +13,10 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+#[cfg(target_os = "android")]
 use tauri::AppHandle;
+mod positions;
+mod window;
 
 pub fn confined(dir: &Path, rel: &str) -> Result<PathBuf> {
     let file = dir.join(rel).canonicalize()?;
@@ -28,16 +31,7 @@ pub(crate) fn url(token: &str, key: &str) -> String {
     };
     format!("{prefix}/v3/{token}/{key}")
 }
-fn page(file: &File, name: &str) -> Result<Resource> {
-    let mut archive = zip::ZipArchive::new(file)?;
-    let mut bytes = Vec::new();
-    archive
-        .by_name(name)?
-        .take((32 << 20) + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 32 << 20);
-    checked_image(bytes)
-}
+mod zip_cache;
 const MAX_IMAGE_PIXELS: u64 = 25_000_000;
 
 fn pixels(width: u32, height: u32) -> Result<u64> {
@@ -194,7 +188,12 @@ fn checked_image(bytes: Vec<u8>) -> Result<Resource> {
     })
 }
 
-fn open_archive(_app: &AppHandle, dir: &Path, uri: &str, copy: bool) -> Result<File> {
+fn open_archive(
+    #[cfg(target_os = "android")] _app: &AppHandle,
+    dir: &Path,
+    uri: &str,
+    copy: bool,
+) -> Result<File> {
     #[cfg(target_os = "android")]
     if uri.starts_with("content://") {
         return crate::native::descriptor(_app, uri, "r");
@@ -205,14 +204,6 @@ fn open_archive(_app: &AppHandle, dir: &Path, uri: &str, copy: bool) -> Result<F
         PathBuf::from(uri)
     };
     Ok(File::open(path)?)
-}
-fn archive_image(p: &Partition, book: &str, name: String, app: &AppHandle) -> Result<Loader> {
-    let (uri,copy)=p.db.query_row("SELECT uri,storage_mode='copy' FROM file_bindings JOIN local_books ON book_id=id WHERE book_id=? AND file_bindings.status='ready'",[book],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
-    let dir = p.dir.clone();
-    let _app = app.clone();
-    Ok(Box::new(move || {
-        page(&open_archive(&_app, &dir, &uri, copy)?, &name)
-    }))
 }
 // The IPC consumer owns the HTML. Do not mirror the whole book into a second
 // ReaderHost session: only the lazily loaded image URLs reference that host.
@@ -317,8 +308,58 @@ pub fn plain(html: &str) -> Vec<String> {
     }
     lines
 }
+/// Look up settings and the winning local cover in a single statement. Bind
+/// only the ids that survived the shelf query, including single-book edits.
+fn shelf_details(p: &Partition, books: &[ps_db::ShelfBook]) -> Result<HashMap<String, V>> {
+    let requested: Vec<_> = books
+        .iter()
+        .map(|b| {
+            (
+                &b.id,
+                b.cover_url
+                    .as_deref()
+                    .and_then(|v| v.strip_prefix("cover:")),
+            )
+        })
+        .collect();
+    let mut query = p.db.prepare_cached(
+        "WITH requested(id, asset) AS (
+             SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?1)
+         )
+         SELECT r.id,h.value,m.value,f.value,c.value,
+         CASE WHEN r.asset IS NOT NULL THEN coalesce(
+           (SELECT relative_path FROM cover_variants WHERE book_id=r.id ORDER BY width DESC LIMIT 1),
+           (SELECT relative_path FROM assets WHERE book_id=r.id AND id=r.asset AND kind='cover' AND state='ready'))
+         END
+         FROM requested r
+         LEFT JOIN client_settings h ON h.key='hide:'||r.id
+         LEFT JOIN client_settings m ON m.key='memo:'||r.id
+         LEFT JOIN client_settings f ON f.key='finished:'||r.id
+         LEFT JOIN client_settings c ON c.key='cover:'||r.id")?;
+    let mut rows = query.query([serde_json::to_string(&requested)?])?;
+    let mut details = HashMap::with_capacity(books.len());
+    while let Some(row) = rows.next()? {
+        let setting = |i: usize, default: V| -> Result<V> {
+            Ok(match row.get::<_, Option<String>>(i)? {
+                Some(raw) => serde_json::from_str(&raw)?,
+                None => default,
+            })
+        };
+        details.insert(
+            row.get(0)?,
+            json!({
+                "hide":setting(1,json!(false))?, "memo":setting(2,json!(""))?,
+                "finished":setting(3,V::Null)?, "cover":setting(4,V::Null)?,
+                "file":row.get::<_,Option<String>>(5)?,
+            }),
+        );
+    }
+    Ok(details)
+}
+
 impl Client {
     pub fn close_book(&mut self, book: &str) {
+        self.release_book_windows(book);
         for k in [
             format!("cover:{book}"),
             format!("chapters:{book}"),
@@ -333,46 +374,53 @@ impl Client {
         let mut out = Vec::new();
         let mut cache = Vec::new();
         for p in self.parts() {
-            for b in p.books()? {
+            let books = p.books_filtered(only)?;
+            if books.is_empty() {
+                continue;
+            }
+            let mut details = shelf_details(p, &books)?;
+            for b in books {
                 if self.denied(p, &b.id)? {
-                    continue;
-                }
-                if only.is_some_and(|ids| !ids.contains(&b.id)) {
                     continue;
                 }
                 let mut value = json!(b);
                 let key = &b.id;
-                value["hideAnnotations"] = get(p, &format!("hide:{key}"), json!(false))?;
-                value["bookMemo"] = get(p, &format!("memo:{key}"), json!(""))?;
-                if get(p, &format!("finished:{key}"), V::Null)? == true {
+                let mut detail = details.remove(key).context("book details")?;
+                value["hideAnnotations"] = detail["hide"].take();
+                value["bookMemo"] = detail["memo"].take();
+                if detail["finished"] == true {
                     value["isFinished"] = json!(true);
                     value["progressPercent"] = json!(100);
                 }
-                value["coverUrl"] = get(p, &format!("cover:{key}"), V::Null)?;
+                value["coverUrl"] = detail["cover"].take();
                 if value["coverUrl"].is_null()
-                    && let Some(asset) = b
-                        .cover_url
-                        .as_deref()
-                        .and_then(|s| s.strip_prefix("cover:"))
+                    && let Some(path) = detail["file"].as_str()
                 {
                     let slot = format!("cover:{key}");
-                    if let Some(t)=self.sessions.get(&slot){
-                        value["coverUrl"]=json!(url(t,"cover"))
-                    } else if let Some((path,_mime))=p.db.query_row(
-                        "SELECT relative_path,mime FROM (SELECT relative_path,'image/png' mime,width FROM cover_variants WHERE book_id=?1 UNION ALL SELECT relative_path,mime,0 FROM assets WHERE book_id=?1 AND id=?2 AND kind='cover' AND state='ready') ORDER BY width DESC LIMIT 1",
-                        params![key,asset],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?
-                        && let Ok(file)=confined(&p.dir,&path)
-                        && (file.starts_with(p.dir.join("covers")) || file.starts_with(p.dir.join("reading")))
+                    if let Some(t) = self
+                        .sessions
+                        .get(&slot)
+                        .filter(|t| self.host.has_session(t))
                     {
-                        let load:Loader=Box::new(move||{
-                            let mut bytes=Vec::new();
-                            File::open(&file)?.take((8<<20)+1).read_to_end(&mut bytes)?;
-                            ensure!(bytes.len()<=8<<20);
+                        value["coverUrl"] = json!(url(t, "cover"))
+                    } else if let Ok(file) = confined(&p.dir, path)
+                        && (file.starts_with(p.dir.join("covers"))
+                            || file.starts_with(p.dir.join("reading")))
+                    {
+                        let load: Loader = Box::new(move || {
+                            let mut bytes = Vec::new();
+                            File::open(&file)?
+                                .take((8 << 20) + 1)
+                                .read_to_end(&mut bytes)?;
+                            ensure!(bytes.len() <= 8 << 20);
                             checked_image(bytes)
                         });
-                        let token=self.host.open_pages(b.co_reading_book_id.as_deref().unwrap_or(key),HashMap::from([("cover".into(),load)]))?;
-                        value["coverUrl"]=json!(url(&token,"cover"));
-                        cache.push((slot,token));
+                        let token = self.host.open_pages(
+                            b.co_reading_book_id.as_deref().unwrap_or(key),
+                            HashMap::from([("cover".into(), load)]),
+                        )?;
+                        value["coverUrl"] = json!(url(&token, "cover"));
+                        cache.push((slot, token));
                     }
                 }
                 out.push(value)
@@ -381,12 +429,12 @@ impl Client {
         self.sessions.extend(cache);
         Ok(V::Array(out))
     }
-    pub fn chapters(
-        &mut self,
+    fn load_spine(
+        &self,
         book: &str,
-        app: &AppHandle,
+        #[cfg(target_os = "android")] app: &AppHandle,
         chapter_index: Option<u64>,
-    ) -> Result<V> {
+    ) -> Result<(V, Option<String>)> {
         let p = self.part(book)?;
         let reference = p.db.query_row(
             "SELECT coalesce(remote_ref,id) FROM local_books WHERE id=? AND availability='ready'",
@@ -397,15 +445,28 @@ impl Client {
         if p.scope=="device" && let Some((uri,copy))=p.db.query_row(
             "SELECT f.uri,b.storage_mode='copy' FROM local_books b JOIN file_bindings f ON f.book_id=b.id
              WHERE b.id=? AND b.format IN ('EPUB','FIXED_EPUB') AND f.status='ready' AND EXISTS(
-               SELECT 1 FROM spine_items WHERE book_id=b.id AND instr(html,'<img')>0 AND instr(html,'psimg:')=0)",
-            [book],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
-            && let Ok(mut archive)=open_archive(app,&p.dir,&uri,copy){
+               SELECT 1 FROM spine_items WHERE book_id=b.id AND ordinal BETWEEN coalesce(?2,0) AND coalesce(?2,9223372036854775807)
+               AND instr(html,'<img')>0 AND instr(html,'psimg:')=0)",
+            params![book,chapter_index],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
+            && let Ok(mut archive)=open_archive(#[cfg(target_os="android")] app,&p.dir,&uri,copy){
             // A missing or replaced linked file must not block cached text.
             let _=ps_importer::repair_epub_images(p,book,&mut archive);
         }
 
         let mut pages: HashMap<String, Loader> = HashMap::new();
-        let mut st=p.db.prepare("SELECT ordinal,coalesce(stable_chapter_key,href),coalesce(title,''),coalesce(html,''),coalesce(paragraphs_json,'[]'),kind,href,id FROM spine_items WHERE book_id=?1 AND (?2 IS NULL OR ordinal=?2) ORDER BY ordinal")?;
+        let mut source = None;
+        let mut archive_image = |name| -> Result<Loader> {
+            if source.is_none() {
+                source = Some(zip_cache::Archive::for_book(
+                    p,
+                    book,
+                    #[cfg(target_os = "android")]
+                    app,
+                )?);
+            }
+            Ok(source.as_ref().expect("bound archive").loader(name))
+        };
+        let mut st=p.db.prepare("SELECT ordinal,coalesce(stable_chapter_key,href),coalesce(title,''),coalesce(html,''),coalesce(paragraphs_json,'[]'),kind,href,id FROM spine_items WHERE book_id=?1 AND ordinal BETWEEN coalesce(?2,0) AND coalesce(?2,9223372036854775807) ORDER BY ordinal")?;
         let mut rows = st.query(params![book, chapter_index])?;
         while let Some(row) = rows.next()? {
             let index = row.get::<_, usize>(0)?;
@@ -415,7 +476,7 @@ impl Client {
             let mut assets = BTreeSet::new();
             let opaque = format!("item{index}");
             if row.get_ref(5)?.as_str()? == "comic_page" {
-                pages.insert(opaque, archive_image(p, book, row.get(6)?, app)?);
+                pages.insert(opaque, archive_image(row.get(6)?)?);
             } else {
                 let spine = row.get::<_, String>(7)?;
 
@@ -426,10 +487,7 @@ impl Client {
                 })? {
                     let (n, name) = item?;
                     assets.insert(n);
-                    pages.insert(
-                        format!("image{index}_{n}"),
-                        archive_image(p, book, name, app)?,
-                    );
+                    pages.insert(format!("image{index}_{n}"), archive_image(name)?);
                 }
                 let mut images=p.db.prepare("SELECT relative_path,CAST(origin AS INTEGER) FROM assets WHERE book_id=? AND canonical_chapter_slug=? AND kind='illustration' AND state='ready' ORDER BY origin")?;
                 for asset in images.query_map(params![book, spine], |r| {
@@ -501,6 +559,7 @@ impl Client {
         drop(st);
 
         attach_epub_notes(p, book, chapter_index, &mut out)?;
+        let mut window_id = None;
         if !pages.is_empty() {
             let token = self.host.open_pages(&reference, pages)?;
             for ch in &mut out {
@@ -509,7 +568,7 @@ impl Client {
                         para["imageUrl"] = json!(url(&token, key))
                     }
                 }
-                let idx = ch["index"].as_u64().context("chapter")?;
+                let idx = ch["index"].as_u64().expect("chapter ordinal");
                 if ch["html"].as_str().is_some_and(|h| h.contains("psimg:")) {
                     let session = token.clone();
                     ch["html"] = V::String(sanitize_images(
@@ -524,17 +583,20 @@ impl Client {
                 }
             }
 
-            if let Some(old) = self.sessions.insert(format!("pages:{book}"), token) {
-                self.host.close(&old)
-            }
+            window_id = Some(token);
         }
-        self.part(book)?;
-        Ok(V::Array(out))
+        if let Err(error) = self.part(book) {
+            if let Some(token) = &window_id {
+                self.host.close(token);
+            }
+            return Err(error);
+        }
+        Ok((V::Array(out), window_id))
     }
 }
 pub fn root_item(p: &Partition, uri: &str) -> Result<V> {
     let hash = format!("{:x}", Sha256::digest(uri));
-    let (time,count)=p.db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ',updated_at/1000,'unixepoch'),(SELECT count(*) FROM file_bindings WHERE substr(uri,1,length(?1))=?1) FROM watch_roots WHERE uri=?1",[uri],|r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?)))?;
+    let (time,count)=p.db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ',updated_at/1000,'unixepoch'),(SELECT count(*) FROM file_bindings WHERE substr(uri,1,length(?1))=?1 AND (substr(uri,length(?1)+1,1) IN ('/',char(92)) OR substr(?1,-1) IN ('/',char(92)))) FROM watch_roots WHERE uri=?1",[uri],|r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?)))?;
     Ok(
         json!({"id":hash,"path":Path::new(uri).file_name().unwrap_or_default().to_string_lossy(),"bookCount":count,"lastScannedAt":time}),
     )
@@ -617,6 +679,9 @@ fn marks(c: &Client, p: &Partition, book: Option<&str>) -> Result<Vec<V>> {
                 v[k] = loc[k].clone()
             }
         }
+        if loc["spans"].is_array() && v["anchorState"] != "detached" {
+            v["spans"] = loc["spans"].clone();
+        }
         v["partition"] = json!(partition_name(p));
         items.push(v)
     }
@@ -645,6 +710,7 @@ fn marks(c: &Client, p: &Partition, book: Option<&str>) -> Result<Vec<V>> {
                     return false;
                 }
                 item["bookId"] = V::Null;
+                item.as_object_mut().unwrap().remove("spans");
                 for field in [
                     "bookTitle",
                     "bookAuthor",
@@ -681,21 +747,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 reading_sync::schedule(c, Some(b));
                 return Ok(V::Null);
             }
-            p.navigate(
-                b,
-                input["chapterIndex"].as_u64().context("index")? as usize,
-                0,
-            )?;
-            if let Some(k) = input["completedChapterKey"].as_str() {
-                p.complete(b, k, true)?;
-            }
-            let mut left = input["elapsedSeconds"].as_u64().unwrap_or(0).min(86400);
-            let end = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
-            while left > 0 {
-                let seconds = left.min(300);
-                p.record_session(&id(), b, end - left as i64 * 1000, seconds as u32)?;
-                left -= seconds;
-            }
+            positions::save(p, b, input)?;
             return Ok(V::Null);
         }
         "reader_search_fts" => {
@@ -790,7 +842,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
         }
         "reader_list_bookmarks" => {
             let p = c.part(book.context("book")?)?;
-            for row in p.db.prepare("SELECT id,chapter_index,chapter_key,chapter_title,excerpt,strftime('%Y-%m-%dT%H:%M:%fZ',created_at/1000.0,'unixepoch') FROM bookmarks WHERE book_id=? ORDER BY chapter_index")?.query_map([book],|r|Ok(json!({"id":r.get::<_,String>(0)?,"bookId":book,"chapterIndex":r.get::<_,usize>(1)?,"chapterKey":r.get::<_,String>(2)?,"chapterTitle":r.get::<_,String>(3)?,"excerpt":r.get::<_,String>(4)?,"createdAt":r.get::<_,String>(5)?})))?{out.push(row?)}
+            out = positions::bookmarks(p, book.context("book")?)?;
             c.ensure_readable(p, book.context("book")?)?;
         }
         "reader_toggle_bookmark" => {
@@ -802,26 +854,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 reading_sync::schedule(c, Some(b));
                 return Ok(json!(added));
             }
-            let key = text(i, "chapterKey")?;
-            if p.db.execute(
-                "DELETE FROM bookmarks WHERE book_id=? AND chapter_key=?",
-                [b, key],
-            )? > 0
-            {
-                return Ok(json!(false));
-            }
-            p.db.execute(
-                "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,unixepoch()*1000)",
-                params![
-                    id(),
-                    b,
-                    i["chapterIndex"].as_u64(),
-                    key,
-                    text(i, "chapterTitle")?,
-                    text(i, "excerpt")?
-                ],
-            )?;
-            return Ok(json!(true));
+            return Ok(json!(positions::toggle(p, b, i)?));
         }
         "stats_get_summary" => {
             let mut days = BTreeMap::<String, (u64, BTreeSet<String>)>::new();
@@ -832,14 +865,19 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 if p.scope != "device" {
                     other_devices += reading_sync::additional_seconds(p)?;
                 }
-                finished += p.books()?.iter().filter(|b| b.is_finished).count();
-                notes += marks(c, p, None)?.len();
-                let mut st=p.db.prepare("SELECT date(started_at/1000,'unixepoch','localtime'),credited_seconds,coalesce(book_id,'') FROM reading_sessions")?;
-                let mut rows = st.query([])?;
-                while let Some(row) = rows.next()? {
-                    let day = days.entry(row.get(0)?).or_default();
-                    day.0 += row.get::<_, u64>(1)?;
-                    day.1.insert(row.get(2)?);
+                if p.scope == "device" {
+                    let (complete_count, owned) = p.stats_counts()?;
+                    finished += complete_count;
+                    notes += owned;
+                } else {
+                    // Account notes may have to be filtered even after the SQL read.
+                    finished += p.books()?.iter().filter(|b| b.is_finished).count();
+                    notes += marks(c, p, None)?.len();
+                }
+                for (date, seconds, book) in p.daily_reading_stats()? {
+                    let day = days.entry(date).or_default();
+                    day.0 += seconds;
+                    day.1.insert(book);
                 }
             }
             let month = &now()[..7];
@@ -916,7 +954,7 @@ mod tests {
         account.db.execute_batch("INSERT INTO local_books(id,remote_ref,source_kind,stable_identity,title,format,created_at,enrolled)
             VALUES('book','ref','reading_book','reading:slug','Title','COREADING',0,1);
             INSERT INTO marks(id,book_id,kind,note,quote,locator_json,updated_at) VALUES
-            ('same','book','note','mine','restricted','{\"prefix\":\"restricted\",\"suffix\":\"restricted\"}',1),
+            ('same','book','note','mine','restricted','{\"prefix\":\"restricted\",\"suffix\":\"restricted\",\"spans\":[{\"paragraphIndex\":7}]}',1),
             ('empty','book','highlight',null,'restricted',null,2);")?;
         c.personal.db.execute_batch(
             "INSERT INTO marks(id,kind,note,updated_at) VALUES('same','note','personal',1)",
@@ -927,6 +965,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(!rows[0].to_string().contains("restricted"));
         assert_eq!(rows[0]["note"], "mine");
+        assert!(rows[0].get("spans").is_none());
         assert_eq!(rows[0]["partition"], "account");
         assert!(execute(&c, "reader_delete_mark", &json!({"markId":"same"})).is_err());
         assert!(

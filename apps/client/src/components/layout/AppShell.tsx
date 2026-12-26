@@ -156,6 +156,7 @@ const PRIMARY_TABS: readonly {
 ];
 
 export interface AppShellProps {
+  readonly readerOpen?: boolean;
   readonly activeTab: PrimaryTab;
   readonly onSelectTab: (tab: PrimaryTab) => void;
   readonly isDark: boolean;
@@ -178,6 +179,7 @@ export interface AppShellProps {
  * Strict breakpoint lock: `640px (sm)` / `1024px (lg)` / `1280px (xl)`.
  */
 export function AppShell({
+  readerOpen = false,
   activeTab,
   onSelectTab,
   isDark,
@@ -195,7 +197,10 @@ export function AppShell({
   const themeAction = isDark ? "切换到日间模式" : "切换到夜间模式";
 
   return (
-    <div className="relative flex min-h-dvh w-full flex-col bg-[var(--bg-page)] text-[var(--ink-primary)] sm:flex-row">
+    <div
+      inert={readerOpen}
+      className="relative flex min-h-dvh w-full flex-col bg-[var(--bg-page)] text-[var(--ink-primary)] sm:flex-row"
+    >
       {/* Left Spine Rail (`640..1023px`: 76px) / Expandable Desktop Sidebar (`>= 1024px`: 216px or 76px) */}
       <aside
         aria-label="主导航"

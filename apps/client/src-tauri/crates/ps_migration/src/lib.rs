@@ -1,6 +1,7 @@
 mod digests;
 mod filter;
 mod golden;
+mod text;
 use anyhow::{Result, anyhow, ensure};
 pub use filter::*;
 use rusqlite::{Connection, OpenFlags};
@@ -341,8 +342,7 @@ pub fn migrate(
             receipt(&tx, "CLEAN_DEMO", "")?;
             tx.commit()?;
         }
-        verify(&stage)?;
-        receipt(&stage, "VERIFY", "")?;
+        text::repair(&stage, dir, scope)?;
         receipt(&stage, "COMMIT", "")?;
         for db in [&original, &stage] {
             ensure!(
@@ -360,10 +360,15 @@ pub fn migrate(
         drop(original);
     }
     let db = Connection::open(path)?;
-    if done(&db, "COMPLETE")? {
+    let complete = done(&db, "COMPLETE")?;
+    if complete && text::indexed(&db)? {
         return Ok(());
     }
     ps_db::initialize(&db, scope)?;
+    text::repair(&db, dir, scope)?;
+    if complete {
+        return Ok(());
+    }
     let partition = ps_db::Partition {
         db,
         dir: dir.canonicalize()?,

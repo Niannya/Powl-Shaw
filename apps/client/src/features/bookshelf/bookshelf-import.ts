@@ -7,7 +7,9 @@ function failureMessage(reason: string) {
     case "import_file_too_large":
       return "单个文件不能超过 512 MiB";
     case "import_unsupported_format":
-      return "不支持这种文件格式";
+      return "文件损坏或格式不受支持";
+    case "import_permission_denied":
+      return "请重新授权读取文件";
     case "native_required":
       return "请在破晓客户端导入这类书籍";
     default:

@@ -210,8 +210,8 @@ fn save_with_access(
     let idx = b.chapter(p, input)?;
     let now = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
     let (old, mut far) = prior(p, key)?;
-    // Today's IPC reports chapter boundaries. Do not zero a finer Web
-    // position just because a five-minute foreground timer fired.
+    // A timer or an older reader can report chapter-only progress. Preserve
+    // any finer position received from another device in that chapter.
     let mut current = if old["chapterIndex"] == idx && input.get("paragraphIndex").is_none() {
         wire(&old)
     } else {
@@ -314,16 +314,20 @@ fn toggle_with_access(
     let idx = b.chapter(p, input)?;
     let chapter = text(input, "chapterKey")?;
     let excerpt = text(input, "excerpt")?;
-    // The drawer passes the selected excerpt. Preserve other paragraph
-    // bookmarks in this chapter even though the HUD is chapter-based.
+    // Drawer actions target a specific id even if several bookmarks share the
+    // same excerpt. Older clients and the chapter toggle can omit the id.
     let prior = tx
         .query_row(
             "SELECT id FROM bookmarks WHERE book_id=? AND chapter_key=?
-        ORDER BY (excerpt=?) DESC,created_at DESC,id LIMIT 1",
-            params![key, chapter, excerpt],
+            AND (?3 IS NULL OR id=?3)
+            ORDER BY (excerpt=?4) DESC,created_at DESC,id LIMIT 1",
+            params![key, chapter, input["bookmarkId"].as_str(), excerpt],
             |r| r.get::<_, String>(0),
         )
         .optional()?;
+    if input["bookmarkId"].is_string() && prior.is_none() {
+        return Ok(false);
+    }
     let add = prior.is_none();
     let (paragraph, offset) = if let Some(old) = prior {
         tx.execute(
@@ -863,7 +867,7 @@ struct Job {
 impl Job {
     fn run(self) -> Result<()> {
         ensure!(self.access.current());
-        let p = Partition::open(&self.dir, &self.scope)?;
+        let p = Partition::attach(&self.dir, &self.scope)?;
         let key = if let Some(key) = self.preferred {
             key
         } else {
