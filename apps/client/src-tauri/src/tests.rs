@@ -143,6 +143,11 @@ fn shelf_and_reader_round_trip_without_paths() -> Result<()> {
     assert_eq!(hit[0]["chapterIndex"], 0);
     let input = json!({"bookId":book,"chapterIndex":0,"chapterKey":"ch-0","chapterTitle":"one","excerpt":"Reading","elapsedSeconds":330,"completedChapterKey":"ch-0"});
     reader::execute(&c, "reader_save_progress", &json!({"params":input}))?;
+    let exact = json!({"bookId":book,"chapterIndex":0,"chapterKey":"ch-0","chapterTitle":"Chapter 1","paragraphIndex":1,"offsetUtf16":8,"excerpt":"before dawn.","progressPercent":42.5});
+    reader::execute(&c, "reader_save_progress", &json!({"params":exact}))?;
+    let current = &c.shelf(Some(std::slice::from_ref(&book)))?[0]["currentLocator"];
+    assert_eq!(current["paragraphIndex"], 1);
+    assert_eq!(current["offsetUtf16"], 8);
     let bm = json!({"input":input});
     assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, true);
     let bookmarks = reader::execute(&c, "reader_list_bookmarks", &json!({"bookId":book}))?;
@@ -166,6 +171,27 @@ fn shelf_and_reader_round_trip_without_paths() -> Result<()> {
     assert_eq!(view["bookmarks"][0]["chapterTitle"], "Chapter 1");
     assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, false);
     assert_eq!(c.shelf(None)?[0]["completedChapterKeys"], json!(["ch-0"]));
+    let bm = json!({"input":exact});
+    assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, true);
+    let list = reader::execute(&c, "reader_list_bookmarks", &json!({"bookId":book}))?;
+    assert_eq!(list[0]["paragraphIndex"], 1);
+    assert_eq!(list[0]["startUtf16"], 8);
+    let mut outdated = exact.clone();
+    outdated["bookmarkId"] = json!("missing");
+    assert_eq!(
+        reader::execute(&c, "reader_toggle_bookmark", &json!({"input":outdated}))?,
+        false
+    );
+    assert_eq!(
+        reader::execute(&c, "reader_list_bookmarks", &json!({"bookId":book}))?,
+        list
+    );
+    assert_eq!(reader::execute(&c, "reader_toggle_bookmark", &bm)?, false);
+    // Inject a late failure after updating the current position.
+    let before = c.shelf(None)?[0]["currentLocator"].clone();
+    c.personal.db.execute_batch("CREATE TEMP TRIGGER refuse_time BEFORE INSERT ON reading_sessions BEGIN SELECT RAISE(ABORT,'time unavailable'); END;")?;
+    assert!(reader::execute(&c, "reader_save_progress", &json!({"params":input})).is_err());
+    assert_eq!(c.shelf(None)?[0]["currentLocator"], before);
     assert!(!view.to_string().contains("sample.txt"));
     let stats = reader::execute(&c, "stats_get_summary", &json!({}))?;
     assert_eq!(stats["totalMinutes"], 5);

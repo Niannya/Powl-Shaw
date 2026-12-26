@@ -379,6 +379,17 @@ impl Client {
                 }
             }
             "library_list_watch_roots" | "library_remove_watch_root" => reader::roots(p, a),
+            "reader_save_progress" => {
+                reader::execute(self, name, a)?;
+                let saved = text(&a["params"], "bookId")?;
+                // The write is committed. A failed shelf projection must not prompt a
+                // second write of the same reading interval.
+                Ok(self
+                    .shelf(Some(&[saved.to_owned()]))
+                    .ok()
+                    .and_then(|mut v| v.as_array_mut()?.pop())
+                    .unwrap_or(V::Null))
+            }
             "reader_release_window" => {
                 self.release_window(book, text(a, "windowId")?);
                 Ok(V::Null)

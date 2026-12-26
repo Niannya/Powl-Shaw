@@ -1,3 +1,4 @@
+import { readingPercent } from "./reading-progress";
 import {
   memo,
   useEffect,
@@ -344,7 +345,7 @@ function RunningHeader({
     const update = () => {
       const extent = vertical ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
       const offset = vertical ? -el.scrollLeft : el.scrollTop;
-      setScrolled(extent > 0 ? Math.min(1, Math.max(0, offset / extent)) : 1);
+      setScrolled(extent > 0 ? Math.min(1, Math.max(0, offset / extent)) : 0);
     };
     update();
     const observer = new ResizeObserver(update);
@@ -356,8 +357,13 @@ function RunningHeader({
       el.removeEventListener("scroll", update);
     };
   }, [frame, paged, vertical, layout]);
-  const fraction = paged ? (layout.page + 1) / layout.total : scrolled;
-  const overallPercent = (100 * (ordinal + fraction)) / reader.chapters.length;
+  const fraction = paged ? layout.page / layout.total : scrolled;
+  const overallPercent = readingPercent(
+    ordinal,
+    reader.chapters.length,
+    fraction,
+    reader.book.isFinished,
+  );
   useLayoutEffect(() => {
     if (hudVisible) onProgress?.(overallPercent);
   }, [onProgress, hudVisible, overallPercent]);

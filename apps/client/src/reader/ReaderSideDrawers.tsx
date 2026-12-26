@@ -290,6 +290,7 @@ function Contents({ reader, chapter, jump }: Subject) {
                 label={`删除书签 · ${b.chapterTitle}`}
                 run={() =>
                   reader.onToggleBookmark({
+                    bookmarkId: b.id,
                     chapterIndex: b.chapterIndex,
                     chapterKey: b.chapterKey,
                     chapterTitle: b.chapterTitle,

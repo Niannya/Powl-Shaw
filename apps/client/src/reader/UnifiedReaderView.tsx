@@ -14,7 +14,8 @@ import {
 import { Stamp } from "@/components/primitives";
 import { useBackHandler } from "@/ports/client-port";
 import { getReadingSurfaceCssVars, resolveReadingPaperPalette } from "@/lib/v3-tokens";
-import type { CustomReadingFont } from "@/ports/types";
+import { readingPoint } from "./reading-progress";
+import type { CustomReadingFont, ReadingProgress, BookmarkInput } from "@/ports/types";
 import type {
   BookTypographyOverride,
   CoReadingBubbleInput,
@@ -102,24 +103,12 @@ export interface UnifiedReaderViewProps {
   readonly onToggleDark: () => void;
   readonly onUpdatePrefs: (patch: Partial<ReaderTypographyPrefs>) => void;
   readonly onToggleHideAnnotations: (hide: boolean) => void;
-  readonly onSaveProgress: (params: {
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    progressPercent: number;
-    completedChapterKey?: string;
-    elapsedSeconds?: number;
-  }) => void;
+  readonly onSaveProgress: (params: ReadingProgress) => void;
   readonly onUpsertMark: (
     mark: Omit<ReaderHighlightMark, "createdAt" | "updatedAt">,
   ) => Promise<ReaderHighlightMark>;
   readonly onDeleteMark: (markId: string, partition?: "personal" | "account") => Promise<void>;
-  readonly onToggleBookmark: (input: {
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    excerpt: string;
-  }) => Promise<boolean>;
+  readonly onToggleBookmark: (input: BookmarkInput) => Promise<boolean>;
   readonly onSearchBook: (query: string) => Promise<readonly SearchHit[]>;
   readonly onOpenSystemLookup?: (term: string) => Promise<boolean>;
   readonly onUpdateBookMemo: (memo: string) => Promise<void>;
@@ -428,7 +417,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     onChromeSync(palette.sheet, !isDark, prefs.immersiveHideStatusBar);
   }, [palette.sheet, isDark, prefs.immersiveHideStatusBar, onChromeSync]);
 
-  const commit = useReadingProgress(reader, ordinal);
+  const commit = useReadingProgress(reader, ordinal, { viewport });
   const hideHud = useCallback(() => {
     setHud(false);
     setMenu(false);
@@ -562,7 +551,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
       setPosition(target);
       if (next !== ordinal) {
         reader.onChapterChange?.(target.chapterIndex);
-        commit(next, mode === "turn" && next > ordinal ? chapter : undefined);
+        commit(next, mode === "turn" && next > ordinal ? chapter : undefined, target, ready);
       }
     }
     if (!entry.deferred) return display(entry);
@@ -593,7 +582,13 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     const target = index === undefined ? undefined : chapters[index];
     if (target) {
       rest.onPageTurn();
-      navigate({ chapterIndex: target.index }, manual ? "jump" : "turn");
+      navigate(
+        { chapterIndex: target.index, ...(!comic && !manual && delta < 0 && { atEnd: true }) },
+        manual ? "jump" : "turn",
+      );
+    } else if (!comic && delta > 0 && !manual && ordinal === chapters.length - 1) {
+      commit(ordinal, chapter);
+      open("finis");
     }
   }
   function turn(delta: -1 | 1) {
@@ -622,12 +617,19 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   useBackHandler(!note, () => back(true));
   async function bookmark() {
     try {
+      const point = readingPoint(chapter, viewport.current?.snapshot());
+      const current = chapter.paragraphs.find(
+        (p) => p.index === point.paragraphIndex && !p.hasHeimu,
+      );
       const added = await reader.onToggleBookmark({
+        ...point,
         chapterIndex: chapter.index,
         chapterKey: chapter.key,
         chapterTitle: chapter.title,
         excerpt: excerptPrefix(
-          chapter.paragraphs.find((p) => !p.hasHeimu)?.text ?? chapter.title,
+          current?.text.slice(point.offsetUtf16) ||
+            chapter.paragraphs.find((p) => !p.hasHeimu)?.text ||
+            chapter.title,
           60,
         ),
       });

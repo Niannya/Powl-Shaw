@@ -15,6 +15,7 @@ use std::{
 };
 #[cfg(target_os = "android")]
 use tauri::AppHandle;
+mod positions;
 mod window;
 
 pub fn confined(dir: &Path, rel: &str) -> Result<PathBuf> {
@@ -742,21 +743,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 reading_sync::schedule(c, Some(b));
                 return Ok(V::Null);
             }
-            p.navigate(
-                b,
-                input["chapterIndex"].as_u64().context("index")? as usize,
-                0,
-            )?;
-            if let Some(k) = input["completedChapterKey"].as_str() {
-                p.complete(b, k, true)?;
-            }
-            let mut left = input["elapsedSeconds"].as_u64().unwrap_or(0).min(86400);
-            let end = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
-            while left > 0 {
-                let seconds = left.min(300);
-                p.record_session(&id(), b, end - left as i64 * 1000, seconds as u32)?;
-                left -= seconds;
-            }
+            positions::save(p, b, input)?;
             return Ok(V::Null);
         }
         "reader_search_fts" => {
@@ -851,7 +838,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
         }
         "reader_list_bookmarks" => {
             let p = c.part(book.context("book")?)?;
-            for row in p.db.prepare("SELECT id,chapter_index,chapter_key,chapter_title,excerpt,strftime('%Y-%m-%dT%H:%M:%fZ',created_at/1000.0,'unixepoch') FROM bookmarks WHERE book_id=? ORDER BY chapter_index")?.query_map([book],|r|Ok(json!({"id":r.get::<_,String>(0)?,"bookId":book,"chapterIndex":r.get::<_,usize>(1)?,"chapterKey":r.get::<_,String>(2)?,"chapterTitle":r.get::<_,String>(3)?,"excerpt":r.get::<_,String>(4)?,"createdAt":r.get::<_,String>(5)?})))?{out.push(row?)}
+            out = positions::bookmarks(p, book.context("book")?)?;
             c.ensure_readable(p, book.context("book")?)?;
         }
         "reader_toggle_bookmark" => {
@@ -863,26 +850,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 reading_sync::schedule(c, Some(b));
                 return Ok(json!(added));
             }
-            let key = text(i, "chapterKey")?;
-            if p.db.execute(
-                "DELETE FROM bookmarks WHERE book_id=? AND chapter_key=?",
-                [b, key],
-            )? > 0
-            {
-                return Ok(json!(false));
-            }
-            p.db.execute(
-                "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,unixepoch()*1000)",
-                params![
-                    id(),
-                    b,
-                    i["chapterIndex"].as_u64(),
-                    key,
-                    text(i, "chapterTitle")?,
-                    text(i, "excerpt")?
-                ],
-            )?;
-            return Ok(json!(true));
+            return Ok(json!(positions::toggle(p, b, i)?));
         }
         "stats_get_summary" => {
             let mut days = BTreeMap::<String, (u64, BTreeSet<String>)>::new();

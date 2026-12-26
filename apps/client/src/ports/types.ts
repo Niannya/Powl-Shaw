@@ -18,6 +18,34 @@ export type TxtEncoding = "auto" | "utf-8" | "gb18030" | "big5" | "shift_jis";
 export type StorageMode = "copy" | "link";
 export type FileBindingStatus = "ready" | "missing" | "permission_lost" | "changed" | "offline";
 
+export interface TextLocator {
+  readonly chapterIndex: number;
+  readonly chapterKey?: string;
+  readonly paragraphIndex: number;
+  readonly offsetUtf16: number;
+}
+
+export interface ReadingProgress {
+  readonly chapterIndex: number;
+  readonly chapterKey: string;
+  readonly chapterTitle: string;
+  readonly paragraphIndex?: number;
+  readonly offsetUtf16?: number;
+  readonly progressPercent: number;
+  readonly completedChapterKey?: string;
+  readonly elapsedSeconds?: number;
+}
+
+export interface BookmarkInput {
+  readonly chapterIndex: number;
+  readonly chapterKey: string;
+  readonly chapterTitle: string;
+  readonly paragraphIndex?: number;
+  readonly offsetUtf16?: number;
+  readonly excerpt: string;
+  readonly bookmarkId?: string;
+}
+
 export interface ShelfBook {
   readonly id: string;
   readonly origin: ShelfBookOrigin;
@@ -37,6 +65,8 @@ export interface ShelfBook {
   readonly bindingStatus: FileBindingStatus;
   readonly currentChapterIndex: number;
   readonly currentChapterTitle: string;
+  readonly currentLocator?: TextLocator | null;
+  readonly furthestLocator?: TextLocator | null;
   readonly totalChapters: number;
   readonly completedChapterKeys: readonly string[];
   readonly progressPercent: number;
@@ -132,6 +162,8 @@ export interface ReaderHighlightMark {
 }
 
 export interface ReaderBookmark {
+  readonly paragraphIndex?: number;
+  readonly startUtf16?: number;
   readonly id: string;
   readonly bookId: string;
   readonly chapterIndex: number;

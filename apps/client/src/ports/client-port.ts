@@ -26,6 +26,8 @@ import type {
   LibraryWorkSummary,
   PowlshawBulletinItem,
   ReaderBookmark,
+  ReadingProgress,
+  BookmarkInput,
   ReaderChapter,
   ReaderWindow,
   ReaderWindowRequest,
@@ -173,15 +175,7 @@ export interface ClientPort {
   releaseBookWindow?(bookId: string, windowId: string): Promise<void>;
   loadBookChapters(bookId: string, chapterIndex?: number): Promise<readonly ReaderChapter[]>;
   reloadTxtEncoding(bookId: string, encoding: TxtEncoding): Promise<ReloadedTxt>;
-  saveReadingProgress(params: {
-    bookId: string;
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    progressPercent: number;
-    completedChapterKey?: string;
-    elapsedSeconds?: number;
-  }): Promise<void>;
+  saveReadingProgress(params: ReadingProgress & { bookId: string }): Promise<ShelfBook | null>;
   searchFullText(query: string, bookId?: string): Promise<readonly SearchHit[]>;
   listMarks(bookId?: string): Promise<readonly ReaderHighlightMark[]>;
   upsertMark(
@@ -192,13 +186,7 @@ export interface ClientPort {
   ): Promise<ReaderHighlightMark>;
   deleteMark(markId: string, partition?: "personal" | "account"): Promise<void>;
   listBookmarks(bookId: string): Promise<readonly ReaderBookmark[]>;
-  toggleBookmark(input: {
-    bookId: string;
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    excerpt: string;
-  }): Promise<boolean>;
+  toggleBookmark(input: BookmarkInput & { bookId: string }): Promise<boolean>;
   openSystemDictionary(term: string): Promise<boolean>;
 
   // Auth, devices & profile (100% native API)
@@ -1246,6 +1234,12 @@ function createZeroDemoWebAdapter(): ClientPort {
         return {
           ...b,
           currentChapterIndex: params.chapterIndex,
+          currentLocator: {
+            chapterIndex: params.chapterIndex,
+            chapterKey: params.chapterKey,
+            paragraphIndex: params.paragraphIndex ?? 0,
+            offsetUtf16: params.offsetUtf16 ?? 0,
+          },
           currentChapterTitle: params.chapterTitle,
           completedChapterKeys: completed,
           progressPercent: params.progressPercent,
@@ -1275,6 +1269,7 @@ function createZeroDemoWebAdapter(): ClientPort {
         }
         lsSetStrict("stats_days", days);
       }
+      return book ?? null;
     },
     async searchFullText(query, bookId) {
       const q = query.trim().toLowerCase();
@@ -1369,7 +1364,10 @@ function createZeroDemoWebAdapter(): ClientPort {
     async toggleBookmark(input) {
       const all = lsGet<ReaderBookmark[]>("bookmarks", []);
       const existing = all.find(
-        (b) => b.bookId === input.bookId && b.chapterIndex === input.chapterIndex,
+        (b) =>
+          b.bookId === input.bookId &&
+          b.chapterIndex === input.chapterIndex &&
+          (!input.bookmarkId || b.id === input.bookmarkId),
       );
       if (existing) {
         lsSetStrict(
@@ -1378,9 +1376,11 @@ function createZeroDemoWebAdapter(): ClientPort {
         );
         return false;
       }
+      if (input.bookmarkId) return false;
       all.unshift({
         id: uid("bm"),
         ...input,
+        ...(input.offsetUtf16 !== undefined && { startUtf16: input.offsetUtf16 }),
         createdAt: new Date().toISOString(),
       });
       lsSetStrict("bookmarks", all);

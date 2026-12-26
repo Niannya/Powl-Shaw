@@ -43,7 +43,8 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     const remember = () => {
       // Keep the same character through resize bursts and late font loads. Never
       // replace an explicit jump with the first line of an intermediate page.
-      if (anchor.current?.paragraphIndex !== undefined) return;
+      if (anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0)
+        return;
       if (paged && article.getAnimations?.().some((animation) => animation.playState === "running"))
         return;
       const captured = captureReadingAnchor(el, chapter);
@@ -179,7 +180,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
       snapshot() {
         const el = frame.current!;
         const point =
-          anchor.current?.paragraphIndex !== undefined
+          anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0
             ? anchor.current
             : captureReadingAnchor(el, chapter);
         return {
@@ -188,6 +189,15 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
             : { scrollOffset: vertical ? el.scrollLeft : el.scrollTop }),
           ...point,
         };
+      },
+      fraction() {
+        if (paged) return layout.page / layout.total;
+        const el = frame.current;
+        if (!el) return 0;
+        const extent = vertical
+          ? el.scrollWidth - el.clientWidth
+          : el.scrollHeight - el.clientHeight;
+        return extent > 0 ? (vertical ? -el.scrollLeft : el.scrollTop) / extent : 0;
       },
       turn(delta) {
         if (paged) {

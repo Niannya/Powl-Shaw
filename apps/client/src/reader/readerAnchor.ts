@@ -7,6 +7,7 @@ export interface ReaderPosition {
   page?: number;
   scrollOffset?: number;
   followStrip?: boolean;
+  atEnd?: boolean;
 }
 
 export type ReaderLocation = {
@@ -207,6 +208,12 @@ export function placeReaderPosition(
   position: ReaderPosition,
   pagination?: { track: HTMLElement; stride: number },
 ) {
+  if (position.atEnd) {
+    if (pagination) return Number.MAX_SAFE_INTEGER;
+    if (container.dataset.mode === "vertical") container.scrollLeft = -container.scrollWidth;
+    else container.scrollTop = container.scrollHeight;
+    return 0;
+  }
   const rect = positionRect(container, position);
   if (pagination) {
     if (!rect) return position.paragraphIndex === undefined ? (position.page ?? 0) : 0;

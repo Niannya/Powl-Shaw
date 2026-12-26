@@ -23,6 +23,7 @@ import type { PowlshawSpaceViewProps } from "@/features/powlshaw/PowlshawSpaceVi
 import type { ProfileDashboardViewProps } from "@/features/profile/ProfileDashboardView";
 import { autoSyncKey, readAutoSyncOnLaunch } from "@/features/profile/cloudPresets";
 import { WishProvider } from "@/features/wishlist/WishProvider";
+import { ProgressQueue } from "@/reader/reading-progress";
 import { BookWindow } from "@/reader/book-window";
 import { useAppCommands, type OpenTarget } from "@/lib/useAppCommands";
 import { useBookTypography } from "@/lib/useBookTypography";
@@ -367,6 +368,7 @@ export function App() {
   // Active reader state
   const [openBookId, setOpenBookId] = useState<string | null>(null);
   const [openTarget, setOpenTarget] = useState<(OpenTarget & { key: number }) | null>(null);
+  const [progressWrites] = useState(() => new ProgressQueue());
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!openBookId && opener.current) {
@@ -697,6 +699,12 @@ export function App() {
       },
     );
   }, [port, read]);
+
+  useEffect(() => {
+    if (activeTab === "profile" && !openBookId && !isAppLocked && appLockLoaded === "ready") {
+      void read("stats", "阅读统计刷新失败", () => port.getReadingStats(), setStats);
+    }
+  }, [activeTab, openBookId, isAppLocked, appLockLoaded, read, port]);
 
   const refreshPartition = useCallback(async () => {
     if (changingSession.current) return;
@@ -1215,6 +1223,15 @@ export function App() {
         !isWithdrawn(book, deniedBooks.current);
       ++txtReloadSequence.current;
       pendingBook.current = book;
+      const point = book.currentLocator;
+      if (!target && point) {
+        target = {
+          chapterIndex: point.chapterIndex,
+          ...(point.chapterKey && { chapterKey: point.chapterKey }),
+          paragraphIndex: point.paragraphIndex,
+          startUtf16: point.offsetUtf16,
+        };
+      }
       const chapterIndex = target?.chapterIndex ?? book.currentChapterIndex;
       const view = new BookWindow(port, book.id);
       try {
@@ -1786,9 +1803,10 @@ export function App() {
       );
       resetWishes();
       if (found)
-        void openBook(found, {
-          chapterIndex: initialChapterIndex ?? found.currentChapterIndex,
-        });
+        void openBook(
+          found,
+          initialChapterIndex === undefined ? undefined : { chapterIndex: initialChapterIndex },
+        );
       else notify("请先下载离线内容后打开");
     },
     onDownloadOffline: downloadCoReading,
@@ -1930,14 +1948,32 @@ export function App() {
         },
         onSaveProgress: (params) => {
           if (reader.current?.book.id !== activeBook.id) return;
-          void port.saveReadingProgress({ bookId: activeBook.id, ...params }).then(
-            () => {
-              if (sameView()) void refreshShelf();
+          const id = activeBook.id;
+          const messageId = "progress:" + id;
+          const current = () => sameView() && !isWithdrawn(activeBook, deniedBooks.current);
+          progressWrites.enqueue({
+            progress: params,
+            current,
+            write: async (progress) => {
+              const saved = await port.saveReadingProgress({ bookId: id, ...progress });
+              if (!current()) return;
+              setToasts((items) =>
+                items.some((item) => item.id === messageId)
+                  ? items.filter((item) => item.id !== messageId)
+                  : items,
+              );
+              if (!saved) {
+                void refreshShelf();
+                return;
+              }
+              setBooks((items) =>
+                items.map((item) =>
+                  item.id === id && item.origin === saved.origin ? saved : item,
+                ),
+              );
             },
-            () => {
-              if (sameView()) notify("阅读进度保存失败，请重试", "error");
-            },
-          );
+            failed: (retry) => offerRetry(messageId, "阅读进度保存失败", retry),
+          });
         },
         onUpsertMark: async (mark) => {
           const saved = await port.upsertMark(mark);
@@ -2014,7 +2050,6 @@ export function App() {
         onClose: () => {
           setReaderDrawerBlocking(false);
           closeReader();
-          void refreshPartition();
         },
       }
     : null;

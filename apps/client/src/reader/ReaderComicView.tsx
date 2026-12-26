@@ -398,6 +398,7 @@ export function ReaderComicView({
   useImperativeHandle(
     viewport,
     () => ({
+      fraction: () => 1,
       snapshot() {
         const el = scroller.current;
         if (!el) return {};
