@@ -77,9 +77,9 @@ fn position(mark: &PriorMark, lines: &[String]) -> Option<(usize, usize)> {
     only_hit(lines, q)
 }
 
-// A multi-paragraph highlight is one note. Reuse its exact ranges together
-// after a reparse, or keep the quotation for manual relocation.
-pub(super) fn same_spans(anchor: &Value, quote: &str, lines: &[String]) -> Option<()> {
+/// A multi-paragraph quote is one annotation. Reuse it only when every
+/// original UTF-16 range matches, for both reparsing and selective restore.
+pub fn same_spans(anchor: &Value, quote: &str, lines: &[String]) -> Option<()> {
     let spans = anchor["spans"].as_array()?;
     if spans.len() < 2 || spans.len() > lines.len() {
         return None;
@@ -144,8 +144,7 @@ pub(super) fn reanchor(db: &Connection, book: &str, prior: Vec<PriorMark>) -> Re
             .transpose()?
             .unwrap_or_default();
         for m in marks {
-            if m.anchor.get("spans").is_some() && same_spans(&m.anchor, &m.quote, &lines).is_some()
-            {
+            if same_spans(&m.anchor, &m.quote, &lines).is_some() {
                 continue;
             }
             if m.anchor.get("spans").is_none()

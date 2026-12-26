@@ -104,6 +104,7 @@ fn signature(row: &Value, loc: &Value) -> String {
             loc["paragraphIndex"],
             loc["startUtf16"],
             loc["endUtf16"],
+            loc["spans"],
             row["quote"],
             row["note"]
         ])
@@ -136,6 +137,20 @@ fn matches_text(db: &Connection, row: &Value, loc: &Value) -> Result<bool> {
         || para > u32::MAX as u64
     {
         return Ok(false);
+    }
+    if loc.get("spans").is_some() {
+        let lines = db
+            .prepare_cached(
+                "SELECT paragraphs_json FROM spine_items
+            WHERE book_id=?1 AND ordinal=?2 AND stable_chapter_key=?3 AND kind='chapter'",
+            )?
+            .query_row(params![book, ch, key], |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok());
+        return Ok(
+            lines.is_some_and(|lines| ps_importer::verify_mark_spans(loc, quote, &lines).is_some())
+        );
     }
     let text=db.prepare_cached("SELECT CASE WHEN json_valid(paragraphs_json) THEN json_extract(paragraphs_json,?4) END
        FROM spine_items WHERE book_id=?1 AND ordinal=?2 AND stable_chapter_key=?3 AND kind='chapter'")?

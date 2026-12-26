@@ -88,3 +88,41 @@ fn notes_are_private_exact_idempotent_and_undo_keeps_subsequent_edits() -> Resul
     assert_eq!(count(&b)?, 1);
     Ok(())
 }
+
+#[test]
+fn notes_only_restore_validates_every_paragraph_and_keeps_one_note_per_selection() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut a = Partition::open(&root.path().join("a"), "device")?;
+    let mut b = Partition::open(&root.path().join("b"), "device")?;
+    let file = root.path().join("book.txt");
+    std::fs::write(&file, "Chapter 1\n夜色𠮷山\n灯火灯火\nChapter 2\n海上")?;
+    let id = ps_importer::import(&mut a, &file, ps_importer::Mode::Copy)?;
+    ps_importer::import(&mut b, &file, ps_importer::Mode::Copy)?;
+    for (name, end, quote) in [
+        ("one", 2, "𠮷山\n灯火"),
+        ("dup", 2, "𠮷山\n灯火"),
+        ("bad-quote", 2, "𠮷山\n古道"),
+        ("bad-offset", 3, "𠮷山\n灯火"),
+    ] {
+        let loc = json!({"chapterIndex":0,"chapterKey":"ch-0","paragraphIndex":1,"startUtf16":2,"endUtf16":5,
+            "spans":[{"paragraphIndex":1,"startUtf16":2,"endUtf16":5},
+                     {"paragraphIndex":2,"startUtf16":0,"endUtf16":end}]});
+        a.db.execute("INSERT INTO marks(id,book_id,kind,locator_json,quote,note,updated_at) VALUES(?,?,'highlight',?,?,'夜路',1)",params![name,id,loc.to_string(),quote])?;
+    }
+    let bytes = archive(&a)?;
+    let plan = preview_library(&b, bytes.as_slice())?;
+    assert_eq!(plan.notes.matched, 1, "{:?}", plan.notes);
+    assert_eq!(plan.notes.duplicates, 1);
+    assert_eq!(plan.notes.unmatched, 2);
+    let undo = import_notes(&b, bytes.as_slice(), &plan)?;
+    assert_eq!(count(&b)?, 1);
+    let restored = b.db.query_row(
+        "SELECT quote,json_array_length(locator_json,'$.spans') FROM marks",
+        [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?)),
+    )?;
+    assert_eq!(restored, ("𠮷山\n灯火".into(), 2));
+    assert_eq!(undo.undo(&b)?, 1);
+    assert_eq!(count(&b)?, 0);
+    Ok(())
+}

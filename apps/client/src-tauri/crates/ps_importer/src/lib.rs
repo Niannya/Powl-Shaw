@@ -4,6 +4,7 @@ mod epub_notes;
 mod mobi;
 mod plain;
 mod restore;
+pub use restore::same_spans as verify_mark_spans;
 mod txt;
 use anyhow::{Context, Result, bail, ensure};
 use ps_db::Partition;
