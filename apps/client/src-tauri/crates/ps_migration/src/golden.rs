@@ -166,9 +166,6 @@ pub fn clean(db: &Connection, dir: &Path, scope: &str) -> Result<()> {
         } else if exists {
             for (i, c) in b.chapters.iter().enumerate() {
                 db.execute("INSERT INTO spine_items(id,book_id,ordinal,kind,href,stable_chapter_key,fts_rowid,paragraphs_json) VALUES(?1,?2,?3,'chapter',?4,?4,?3+1,?5) ON CONFLICT(book_id,ordinal) DO UPDATE SET stable_chapter_key=?4,paragraphs_json=?5",params![format!("golden:{id}:{i}"),id,i,c.id,json!(c.paragraphs).to_string()])?;
-                if decision == Decision::Keep {
-                    ps_db::index_chapter(db, &id, i, &c.paragraphs)?;
-                }
             }
         }
     }

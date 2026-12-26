@@ -3060,6 +3060,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "ps_db",
+ "ps_reader_host",
  "rusqlite",
  "serde",
  "serde_json",
