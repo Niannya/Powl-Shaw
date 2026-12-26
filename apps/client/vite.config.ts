@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { powlshawFontCssPlugin } from "./build/fontCss";
+import { powlshawFontCssPlugin } from "./vite-plugins/fontCss";
 
 const clientRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(clientRoot, "..", "..");
