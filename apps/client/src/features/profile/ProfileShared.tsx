@@ -1,44 +1,27 @@
 import { useRef, useState, type ReactNode } from "react";
-import {
-  EditorialSectionHeader,
-  Icon,
-  WarmSwitch,
-  type ClientIconName,
-} from "@/components/primitives";
+import { Icon, WarmSwitch, type ClientIconName } from "@/components/primitives";
 
-export function SectionHeading({
-  eyebrow,
-  title,
-  action,
-}: {
-  eyebrow: string;
-  title: string;
-  action?: ReactNode;
-}) {
+export function SectionHeading({ title, action }: { title: string; action?: ReactNode }) {
   return (
-    <EditorialSectionHeader
-      className="profile-heading"
-      eyebrow={eyebrow}
-      title={title}
-      action={action}
-    />
+    <header className="profile-heading flex justify-between">
+      <h2 className="ps-display-title">{title}</h2>
+      {action}
+    </header>
   );
 }
 
 export function SettingsGroup({
-  eyebrow,
   title,
   action,
   children,
 }: {
-  eyebrow: string;
   title: string;
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="profile-section profile-settings-group">
-      <SectionHeading eyebrow={eyebrow} title={title} action={action} />
+      <SectionHeading title={title} action={action} />
       {children}
     </section>
   );

@@ -65,7 +65,7 @@ function DayBooks({ stats, books, date }: CalendarData & { date: string }) {
           aria-controls={listId}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? "收起" : `另有 ${remaining} 本`}
+          {expanded ? "收起" : `展开其余 ${remaining} 本`}
         </button>
       )}
     </>
@@ -121,7 +121,7 @@ function MonthGrid({ archive, stats, books }: CalendarData & { archive: ReadingA
             <DayBooks key={detail.date} date={detail.date} stats={stats} books={books} />
           ) : (
             <p className="profile-hint mt-1" role="status">
-              {detail.minutes ? "当天没有记录书名" : "这一天还没有阅读记录"}
+              {detail.minutes ? "当天未记录书名" : "当天没有阅读记录"}
             </p>
           )}
         </div>
@@ -139,7 +139,6 @@ export function ReadingCalendarCard({ stats, books, marks, onNotes, savePng, onN
     <>
       <PaperCard className="profile-section profile-archive">
         <SectionHeading
-          eyebrow={`READING ARCHIVE · ${archive.key.replace("-", ".") || "ALL"}`}
           title="阅读记录"
           action={
             <button className="profile-link" onClick={() => setReport(true)}>
@@ -161,7 +160,7 @@ export function ReadingCalendarCard({ stats, books, marks, onNotes, savePng, onN
         <div className="mt-3 border-t border-[var(--border-hair)]">
           <ProfileRow
             title="全部笔记与书摘"
-            hint={marks[0]?.note || marks[0]?.exact || "在正文中长按选字，留下划线和想法"}
+            hint={marks[0]?.note || marks[0]?.exact || "长按选中文字，即可划线或写笔记"}
             onClick={onNotes}
           />
         </div>

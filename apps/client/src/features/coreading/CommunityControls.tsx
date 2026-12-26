@@ -2,15 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/primitives";
 
 export const field =
-  "block w-full min-w-0 min-h-11 rounded-[10px] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 text-base text-[var(--ink-primary)]";
+  "block w-full min-w-0 min-h-11 rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 text-base text-[var(--ink-primary)]";
 export const control =
-  "ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] disabled:cursor-default disabled:opacity-60";
+  "ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[2px] border-0 bg-transparent px-2 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] disabled:cursor-default disabled:opacity-60";
 export const pill =
-  "ps-ui-label inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full border px-3 text-[13px] whitespace-nowrap disabled:cursor-default";
+  "ps-ui-label inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[2px] border border-[var(--border-hair)] px-3 text-[13px] whitespace-nowrap disabled:cursor-default";
 export const selected =
-  "border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-xs";
+  "border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]";
 export const quiet =
-  "border-transparent bg-transparent text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)]";
+  "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)]";
 
 export function usePendingAction() {
   const [pending, setPending] = useState(false);

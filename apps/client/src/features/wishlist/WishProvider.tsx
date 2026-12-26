@@ -190,7 +190,7 @@ export function WishAction({ item, className = "", disabled = false }: WishActio
       aria-busy={pending}
       aria-label={label}
       disabled={disabled || pending}
-      className={`ps-ui-label inline-flex min-h-11 min-w-11 items-center justify-center rounded-[10px] border px-3 py-2 text-[12px] text-[var(--ink-primary)] cursor-pointer ${
+      className={`ps-ui-label inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--ps-radius-control)] border px-3 py-2 text-[12px] text-[var(--ink-primary)] cursor-pointer ${
         wished
           ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)]"
           : "border-[var(--ps-border-card)] bg-transparent"

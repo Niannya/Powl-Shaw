@@ -155,34 +155,88 @@ fn strip(mut b: &[u8], flags: usize) -> Result<&[u8]> {
     }
     Ok(b)
 }
-pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
+struct Header {
+    offsets: Vec<u64>,
+    head: Vec<u8>,
+    header_len: usize,
+    count: usize,
+    first_image: Option<usize>,
+}
+
+fn read_header(f: &mut File) -> Result<Header> {
+    f.rewind()?;
+    let size = f.metadata()?.len();
+    ensure!(size <= MAX);
     let mut h = [0; 78];
     f.read_exact(&mut h)?;
     ensure!(&h[60..68] == b"BOOKMOBI");
     let n = short(&h, 76)?;
+    let mut table = vec![0; n * 8];
+    f.read_exact(&mut table)?;
     let mut offsets = Vec::with_capacity(n + 1);
-    for _ in 0..n {
-        let mut e = [0; 8];
-        f.read_exact(&mut e)?;
-        offsets.push(long(&e, 0)? as u64);
+    for entry in table.as_chunks::<8>().0 {
+        offsets.push(long(entry, 0)? as u64);
     }
-    offsets.push(f.metadata()?.len());
-    ensure!(offsets.is_sorted());
+    offsets.push(size);
+    ensure!(n > 0 && offsets[0] >= (78 + n * 8) as u64 && offsets.is_sorted());
     let head = record(f, &offsets, 0)?;
-    ensure!(
-        slice(&head, 16, 4)? == b"MOBI" && short(&head, 12)? == 0,
-        "unsupported or protected book"
-    );
+    ensure!(short(&head, 12)? == 0, "import_drm_protected");
+    ensure!(slice(&head, 16, 4)? == b"MOBI", "invalid MOBI header");
     let header_len = long(&head, 20)?;
     ensure!(header_len <= head.len().saturating_sub(16));
     let count = short(&head, 8)?;
     ensure!(count < n);
-    let enc = match long(&head, 28)? {
+    // The MOBI header starts after the 16-byte PalmDOC header. The image
+    // base at byte 108 exists independently of the optional EXTH metadata.
+    let first_image = if header_len >= 96 {
+        Some(long(&head, 108)?).filter(|&i| i > count && i < n)
+    } else {
+        None
+    };
+    Ok(Header {
+        offsets,
+        head,
+        header_len,
+        count,
+        first_image,
+    })
+}
+
+const IMAGE_KEY: &str = "mobi-image:";
+
+/// Reopen a page using the same record table and DRM checks as import.
+pub fn read_mobi_image(f: &mut File, key: &str) -> Result<Vec<u8>> {
+    let index: usize = key
+        .strip_prefix(IMAGE_KEY)
+        .context("MOBI image key")?
+        .parse()?;
+    let header = read_header(f)?;
+    ensure!(
+        index >= header.first_image.context("MOBI images")? && index < header.offsets.len() - 1
+    );
+    let bytes = record(f, &header.offsets, index)?;
+    ps_reader_host::image_mime(&bytes)?;
+    Ok(bytes)
+}
+
+pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
+    let Header {
+        offsets,
+        head,
+        header_len,
+        count,
+        first_image,
+    } = read_header(f)?;
+    let n = offsets.len() - 1;
+    let declared = long(&head, 4)? as u64;
+    let codepage = long(&head, 28)?;
+    let encoding = |s: &[u8]| match codepage {
         1252 => encoding_rs::WINDOWS_1252,
         65001 => encoding_rs::UTF_8,
-        _ => bail!("unsupported encoding"),
+        _ if std::str::from_utf8(s).is_err_and(|e| e.error_len().is_some()) => encoding_rs::GB18030,
+        _ => encoding_rs::UTF_8,
     };
-    let decode = |s: &[u8]| enc.decode(s).0.into_owned();
+    let decode = |s: &[u8]| encoding(s).decode(s).0.trim_end_matches('\0').to_owned();
     let mut meta = Meta {
         title: decode(slice(&head, long(&head, 84)?, long(&head, 88)?)?),
         ..Meta::default()
@@ -194,7 +248,6 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
         let mut pos = 12;
         let fields = long(exth, 8)?;
         ensure!(fields <= 10000);
-        let first_image = long(&head, 108)?;
         let mut image = [None, None];
         for _ in 0..fields {
             let tag = long(exth, pos)?;
@@ -209,11 +262,9 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
                 104 => meta.isbn = decode(data),
                 503 => meta.title = decode(data),
                 524 => meta.language = decode(data),
-                201 | 202 if data.len() == 4 && first_image != u32::MAX as usize => {
+                201 | 202 if data.len() == 4 => {
                     let offset = long(data, 0)?;
-                    if offset != u32::MAX as usize
-                        && let Some(index) = first_image.checked_add(offset)
-                        && index > count
+                    if let Some(index) = first_image.and_then(|first| first.checked_add(offset))
                         && index < n
                     {
                         image[tag - 201] = Some(index);
@@ -244,7 +295,8 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
     } else {
         None
     };
-    let mut body_decoder = enc.new_decoder_without_bom_handling();
+    let mut body_decoder = None;
+    let mut chapters = Chapters::default();
     let mut text = Vec::new();
     let mut total = 0u64;
     for i in 1..=count {
@@ -261,36 +313,157 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
             _ => bail!("compression"),
         }
         total += out.len() as u64;
-        ensure!(total <= MAX && out.len() <= 65536);
+        // Raw records are already bounded by PART. Keep the tighter
+        // expansion cap for PalmDOC and HUFF/CDIC records.
+        ensure!(total <= MAX && (compression == 1 || out.len() <= 65536));
+        // A few writers report characters instead of bytes. Never discard
+        // printable content based on a short length alone. Account for all
+        // expanded bytes before removing final record padding.
+        if i == count {
+            let keep = declared.saturating_sub(total - out.len() as u64) as usize;
+            if declared != 0
+                && keep < out.len()
+                && out[keep..]
+                    .iter()
+                    .all(|b| b.is_ascii_whitespace() || matches!(*b, 0 | 0x1a | 0xff))
+            {
+                out.truncate(keep);
+            }
+            while out.last() == Some(&0) {
+                out.pop();
+            }
+        }
         text.extend(out);
-        if i == count || text.len() >= 1024 * 1024 {
-            let end = if i == count {
+        const WINDOW: usize = 1024 * 1024;
+        while text.len() >= WINDOW || (i == count && !text.is_empty()) {
+            let last = i == count && text.len() <= WINDOW;
+            let end = if last {
                 text.len()
             } else {
-                text.iter()
-                    .rposition(|b| *b == b'>')
-                    .map_or(text.len(), |p| p + 1)
+                let text = &text[..WINDOW];
+                // Prefer a complete block to an arbitrary tag or byte boundary.
+                text.windows(2)
+                    .rposition(|w| w == b"</")
+                    .and_then(|pos| {
+                        text[pos..]
+                            .iter()
+                            .position(|b| *b == b'>')
+                            .map(|n| pos + n + 1)
+                    })
+                    .filter(|end| *end >= text.len() / 2)
+                    .or_else(|| {
+                        // A sequence of void img tags may have no closing
+                        // block. Keep a partial final tag in the next window.
+                        text.iter()
+                            .rposition(|&b| matches!(b, b'<' | b'>'))
+                            .filter(|&pos| pos >= WINDOW / 2 && text[pos] == b'<')
+                    })
+                    .unwrap_or(text.len())
             };
-            let cap = body_decoder
+            // An ASCII-only preface is not evidence for a nonstandard code
+            // page. Defer the UTF-8 / GB18030 choice until there is evidence.
+            if body_decoder.is_none() && !matches!(codepage, 1252 | 65001) && text[..end].is_ascii()
+            {
+                chapters.parse_html(std::str::from_utf8(&text[..end])?, sink)?;
+                text.drain(..end);
+                continue;
+            }
+            let decoder = body_decoder
+                .get_or_insert_with(|| encoding(&text[..end]).new_decoder_with_bom_removal());
+            let cap = decoder
                 .max_utf8_buffer_length(end)
                 .context("mobi decode buffer overflow")?;
             let mut html = String::with_capacity(cap);
-            let (result, _, _) = body_decoder.decode_to_string(&text[..end], &mut html, i == count);
+            let (result, _, _) = decoder.decode_to_string(&text[..end], &mut html, last);
             ensure!(
                 matches!(result, encoding_rs::CoderResult::InputEmpty),
                 "mobi decode truncated"
             );
-            let plain = ammonia_text(&html)?;
-            sink.chapter(&format!("part-{i}"), &meta.title, &html, &[plain], false)?;
+            chapters.parse_html(&html, sink)?;
             text.drain(..end);
+        }
+    }
+    chapters.flush(sink)?;
+    if sink.n == 0
+        && let Some(first) = first_image
+    {
+        // recindex is one-based relative to the first image, not an absolute
+        // PalmDB record. Never substitute an unrelated cover or thumbnail.
+        let mut seen = std::collections::HashSet::new();
+        for reference in chapters.images {
+            let index = first + usize::from(reference) - 1;
+            if index >= n || !seen.insert(index) {
+                continue;
+            }
+            let Ok(page) = record(f, &offsets, index).and_then(decode_raster) else {
+                continue;
+            };
+            if meta.cover.is_none() && thumbnail_height(&page, 480) <= 8192 {
+                meta.cover = Some(page);
+            }
+            let key = format!("{IMAGE_KEY}{index}");
+            let title = format!("第 {} 页", sink.n + 1);
+            sink.chapter(&key, &title, "", &[], true)?;
         }
     }
     Ok(meta)
 }
-fn ammonia_text(html: &str) -> Result<String> {
-    Ok(regex::Regex::new("<[^>]*>")?
-        .replace_all(&ps_reader_host::sanitize(html), " ")
-        .into_owned())
+
+const CHAPTER_BYTES: usize = 64 * 1024;
+
+#[derive(Default)]
+struct Chapters {
+    title: String,
+    lines: Vec<String>,
+    bytes: usize,
+    images: Vec<u16>,
+}
+
+impl Chapters {
+    fn flush(&mut self, sink: &mut Sink) -> Result<()> {
+        if let Some(first) = self.lines.first() {
+            if self.title.is_empty() {
+                self.title = first.chars().take(100).collect();
+            }
+            sink.plain(&self.title, &self.lines)?;
+            self.lines.clear();
+            self.title.clear();
+            self.bytes = 0;
+        }
+        Ok(())
+    }
+
+    fn parse_html(&mut self, html: &str, sink: &mut Sink) -> Result<()> {
+        visit_blocks(html, |block| {
+            let mut line = match block {
+                TextBlock::ImageRecord(index) => {
+                    if sink.n == 0 && self.lines.is_empty() && self.images.len() < u16::MAX as usize
+                    {
+                        self.images.push(index);
+                    }
+                    return Ok(());
+                }
+                TextBlock::PageBreak => return self.flush(sink),
+                TextBlock::Heading(text) => {
+                    self.flush(sink)?;
+                    self.title = text.chars().take(100).collect();
+                    text
+                }
+                TextBlock::Paragraph(text) => text,
+            };
+            while !line.is_empty() {
+                if self.bytes + line.len() > CHAPTER_BYTES {
+                    self.flush(sink)?;
+                }
+                let end = line.floor_char_boundary(CHAPTER_BYTES.min(line.len()));
+                let (part, rest) = line.split_at(end);
+                self.lines.push(part.to_owned());
+                self.bytes += part.len();
+                line = rest;
+            }
+            Ok(())
+        })
+    }
 }
 #[test]
 fn palm_backreference() {

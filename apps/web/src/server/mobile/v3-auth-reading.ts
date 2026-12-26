@@ -61,6 +61,7 @@ import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { resolveBookMedia } from "../media/access";
 import { getStorageProvider } from "../storage";
 import { issueSubscription, retryRevocations } from "../reading/revocation-push";
+import { publicCoverUrlFromSetting } from "../reading/covers";
 
 type Device = NonNullable<Awaited<ReturnType<typeof getLiveDevice>>>;
 type Row = Record<string, unknown>;
@@ -244,7 +245,7 @@ export function routeV3(id: RouteId) {
         console.error(
           "Mobile V3 request failed",
           id,
-          error instanceof Error ? error.name : "unknown",
+          error instanceof Error ? `${error.name}: ${error.message.slice(0, 160)}` : "unknown",
         );
       return Response.json(
         {
@@ -585,6 +586,7 @@ const viewerJoin = `LEFT JOIN users viewer ON viewer.id=? LEFT JOIN reading_enro
 // Shared by the lobby, manifests, feed and both checks around the object-store read.
 const summaryColumns = `b.id,b.slug,b.title,b.book_author,b.status,b.total_chapters,b.content_revision,
   b.intro_markdown,b.deleted_at,enr.id AS membership,
+  (SELECT value_json FROM site_settings WHERE key='reading.cover.'||b.id LIMIT 1) AS cover_setting_json,
   (SELECT COUNT(*) FROM reading_enrollments e WHERE e.book_id=b.id) AS enrolled_count,
   (SELECT COUNT(*) FROM reading_chapters ch JOIN margin_bubbles m ON m.target_type='book_chapter'
     AND m.target_id=ch.id WHERE ch.book_id=b.id AND m.visibility='co_reading_shared' AND m.note_text<>?) AS bubble_count,
@@ -606,7 +608,7 @@ function summary(r: Row) {
     editionNo: "NO. " + String(r.edition_no).padStart(2, "0"),
     // Chapter images have no separate grant for public cover use.
     coverMediaRef: null,
-    coverUrl: null,
+    coverUrl: publicCoverUrlFromSetting(String(r.slug), r.cover_setting_json),
     enrolledCount: Number(r.enrolled_count),
     bubbleCount: Number(r.bubble_count),
     essayCount: Number(r.essay_count),

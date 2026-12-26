@@ -96,7 +96,7 @@ export function ContinueReadingBanner({
             onClick={() => onOpenBook(book)}
             className="ps-focus-inset ps-ui-label min-h-[44px] shrink-0 border-0 border-b border-[var(--accent-vermilion)] bg-transparent px-2 text-[13px] text-[var(--ink-primary)] cursor-pointer"
           >
-            恢复阅读
+            继续阅读
           </button>
         </section>
 
@@ -112,7 +112,7 @@ export function ContinueReadingBanner({
                 onClick={() => onOpenBook(item)}
                 className="ps-focus-inset flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-0 text-left cursor-pointer"
               >
-                <span className="h-5 w-[3px] shrink-0 rounded-full bg-[var(--accent-vermilion)]" />
+                <span className="h-5 w-[3px] shrink-0 rounded-none bg-[var(--accent-vermilion)]" />
                 <span className="min-w-0 flex-1 truncate ps-ui-label text-[13px] text-[var(--ink-primary)]">
                   {item.title}
                 </span>

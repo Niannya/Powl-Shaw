@@ -249,7 +249,7 @@ export function ReadingReportModal({ archive, onPeriod, onClose, savePng, onNoti
           ref={canvas}
           width={1680}
           height={2240}
-          className="w-full rounded-[5px] border border-[var(--border-hair)]"
+          className="w-full rounded-[var(--ps-radius-control)] border border-[var(--border-hair)]"
           style={{ visibility: preview === "ready" ? "visible" : "hidden" }}
           aria-label={archive.title + "阅读报告预览"}
           hidden={preview === "error"}

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
-import { Icon, WarmDialog } from "@/components/primitives";
+import { WarmDialog } from "@/components/primitives";
+import { BookActions, type BookActionHandlers } from "./BookActionSheet";
 import type { BookJourneyActions } from "./BookJourney";
 import { HardcoverCover } from "./HardcoverCover";
 import type { ShelfBook } from "@/ports/types";
@@ -18,25 +19,13 @@ export function BookDetailSheet({
   onOpenBook,
   onOpenBookAtLocation,
   onLoadBookJourney,
-  onEditMetadata,
-  onManageGroups,
-  onDownload,
-  onRelink,
-  onToggleFinished,
-  onResetProgress,
-  onRemove,
+  ...actions
 }: BookJourneyActions &
+  BookActionHandlers &
   Readonly<{
     book: ShelfBook | null;
     onClose: () => void;
     onOpenBook: (book: ShelfBook) => void;
-    onEditMetadata: () => void;
-    onManageGroups: () => void;
-    onDownload: () => void;
-    onRelink: () => void;
-    onToggleFinished: () => void;
-    onResetProgress: () => void;
-    onRemove: () => void;
   }>) {
   const started =
     book &&
@@ -49,126 +38,75 @@ export function BookDetailSheet({
       open={Boolean(book)}
       onClose={onClose}
       title="书籍详情"
-      widthClass="w-[min(560px,calc(100vw-24px))]"
+      widthClass="w-[min(560px,calc(100vw-24px))] [--ps-radius-modal:2px] [--ps-radius-book-edge:2px] [&>.ps-drawer-scroll]:contents [&_.ps-touch-btn]:rounded-[2px] [&_.ps-touch-btn]:border [&_.ps-touch-btn]:border-[var(--border-control)]"
     >
+      {/* The dialog's default scroll wrapper uses display: contents to keep one scroll area. */}
       {book ? (
-        <div className="flex flex-col gap-4">
-          <div className="flex gap-4">
-            <div className="w-[104px] shrink-0">
-              <HardcoverCover book={book} size="detail" />
+        <div className="ps-drawer-scroll min-h-0 overflow-y-auto px-5 py-4">
+          <div className="flex flex-col gap-4">
+            <div className="flex gap-4">
+              <div className="w-[104px] shrink-0">
+                <HardcoverCover book={book} size="detail" />
+              </div>
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <h2 className="ps-display-title m-0 text-[20px] text-[var(--ink-primary)]">
+                  {book.title}
+                </h2>
+                <p className="ps-ui-label mt-1.5 mb-3 text-[13px] text-[var(--ink-secondary)]">
+                  {book.author.trim() || "未知作者"}
+                </p>
+                <p className="ps-ui-label m-0 text-[12px] text-[var(--ink-secondary)]">
+                  {book.format === "COREADING" ? "共读" : book.format}
+                  {" · "}
+                  {book.storageMode === "link" ? "关联原文件" : "本机副本"}
+                  {book.fileSizeBytes > 0 ? ` · ${formatBytes(book.fileSizeBytes)}` : null}
+                </p>
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <h2 className="ps-display-title m-0 line-clamp-3 text-[20px] text-[var(--ink-primary)]">
-                {book.title}
-              </h2>
-              <p className="ps-ui-label mt-1.5 mb-3 text-[13px] text-[var(--ink-secondary)]">
-                {book.author.trim() && book.author !== "未知作者" ? book.author : "本地文档"}
-              </p>
-              <p className="ps-ui-label m-0 text-[12px] text-[var(--ink-secondary)]">
-                {book.format === "COREADING" ? "共读" : book.format}
-                {" · "}
-                {book.storageMode === "link" ? "关联原文件" : "本机副本"}
-                {book.fileSizeBytes > 0 ? ` · ${formatBytes(book.fileSizeBytes)}` : null}
-              </p>
-            </div>
-          </div>
 
-          <p className="ps-display-title m-0 border-t border-[var(--border-hair)] pt-4 text-[16px] text-[var(--ink-primary)] tabular-nums">
-            {book.isFinished
-              ? "已读完"
-              : started
-                ? `读到 第 ${book.currentChapterIndex + 1} 章 · ${Math.round(book.progressPercent)}%`
-                : "还没开始读"}
-          </p>
-
-          <button type="button" onClick={() => onOpenBook(book)} className="ps-arictia-btn w-full">
-            <Icon name="book-open" size={16} />
-            {started && !book.isFinished ? "继续阅读" : "开始阅读"}
-          </button>
-
-          <Suspense
-            fallback={
-              <p role="status" className="ps-ui-label m-0">
-                正在读取阅读记录…
-              </p>
-            }
-          >
-            <BookJourney
-              key={book.id}
-              book={book}
-              onLoadBookJourney={onLoadBookJourney}
-              onOpenChapter={(index) => {
-                if (!onOpenBookAtLocation) return onOpenBook(book);
-                onClose();
-                onOpenBookAtLocation(book.id, index);
-              }}
-            />
-          </Suspense>
-
-          {book.description ? (
-            <p className="ps-prose m-0 text-[14px] leading-relaxed text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
-              {book.description}
+            <p className="ps-display-title m-0 border-t border-[var(--border-hair)] pt-4 text-[16px] text-[var(--ink-primary)] tabular-nums">
+              {book.isFinished
+                ? "已读完"
+                : started
+                  ? `第 ${book.currentChapterIndex + 1} 章 · ${Math.round(book.progressPercent)}%`
+                  : "未开始阅读"}
             </p>
-          ) : null}
 
-          <div className="grid gap-1 border-t border-[var(--border-hair)] pt-2">
             <button
               type="button"
-              onClick={onEditMetadata}
-              className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+              onClick={() => onOpenBook(book)}
+              className="ps-ui-label min-h-[44px] min-w-[44px] w-full cursor-pointer rounded-[2px] border border-[var(--border-control)] bg-[var(--ink-primary)] px-4 text-[14px] text-[var(--bg-sheet)]"
             >
-              <Icon name="edit" size={16} /> 编辑信息与换封面
+              {started && !book.isFinished ? "继续阅读" : "开始阅读"}
             </button>
-            <button
-              type="button"
-              onClick={onManageGroups}
-              className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+
+            <Suspense
+              fallback={
+                <p role="status" className="ps-ui-label m-0">
+                  正在加载阅读记录…
+                </p>
+              }
             >
-              <Icon name="tag" size={16} /> 管理分组
-            </button>
-            {book.origin === "coreading" ? (
-              <button
-                type="button"
-                onClick={onDownload}
-                className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-              >
-                <Icon name="download" size={16} /> 下载 / 更新离线内容
-              </button>
+              <BookJourney
+                key={book.id}
+                book={book}
+                onLoadBookJourney={onLoadBookJourney}
+                onOpenChapter={(index) => {
+                  if (!onOpenBookAtLocation) return onOpenBook(book);
+                  onClose();
+                  onOpenBookAtLocation(book.id, index);
+                }}
+              />
+            </Suspense>
+
+            {book.description ? (
+              <p className="ps-prose m-0 text-[14px] leading-relaxed text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
+                {book.description}
+              </p>
             ) : null}
-            {book.storageMode === "link" && book.bindingStatus !== "ready" ? (
-              <button
-                type="button"
-                onClick={onRelink}
-                className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--accent-vermilion-ink)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-              >
-                <Icon name="link" size={16} /> 重新关联原文件
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={onToggleFinished}
-              className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-            >
-              <Icon name="check" size={16} /> {book.isFinished ? "标记为未读完" : "标为已读完"}
-            </button>
-            <button
-              type="button"
-              onClick={onResetProgress}
-              className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-            >
-              <Icon name="rotate-ccw" size={16} /> 重置进度
-            </button>
-            <button
-              type="button"
-              onClick={onRemove}
-              className="ps-ui-label flex min-h-[44px] items-center gap-2 border-0 bg-transparent px-2 text-left text-[13px] text-[var(--accent-vermilion-ink)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-            >
-              <Icon name="trash" size={16} /> 从书架移除
-            </button>
+
+            <BookActions book={book} {...actions} />
           </div>
-          <p className="ps-ui-label m-0 text-[12px] text-[var(--ink-secondary)]">
-            从书架移除后，笔记和原文件都会保留。
-          </p>
         </div>
       ) : null}
     </WarmDialog>

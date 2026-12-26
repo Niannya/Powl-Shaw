@@ -1,18 +1,9 @@
 import { Activity, useMemo, useState } from "react";
-import {
-  ArictiaButton,
-  EmptyPlate,
-  Icon,
-  LiteraryIllustration,
-  PaperCard,
-  Stamp,
-  TopProgressThread,
-} from "@/components/primitives";
+import { ArictiaButton, Icon, TopProgressThread } from "@/components/primitives";
 import type { WorkTarget } from "./libraryHistory";
 import {
   control,
   Feedback,
-  pill,
   quiet,
   selected,
   usePendingAction,
@@ -30,8 +21,8 @@ type CatalogProps = {
   view: PowlshawSpaceViewProps;
   refresh: () => void;
   loading: boolean;
-  edition: string;
-  onEdition: (slug: string) => void;
+  edition: string | undefined;
+  onSelectEdition: (slug: string) => void | Promise<void>;
 };
 
 export function LibraryCatalogView({
@@ -53,7 +44,7 @@ function LibraryCatalogContent({
   refresh,
   loading,
   edition,
-  onEdition,
+  onSelectEdition,
   recent,
   onRead,
 }: CatalogProps & { selection: ReturnType<typeof usePendingAction> }) {
@@ -66,17 +57,32 @@ function LibraryCatalogContent({
   const hasCatalog = !!(libraryWorks.length || libraryEditions.length);
   const [requestedCategory, setCategory] = useState<LibraryCategory>("all");
   const [track, setTrack] = useState("");
+  const [lastTotal, setLastTotal] = useState<number>();
   const editions = useMemo(() => orderEditions(libraryEditions), [libraryEditions]);
-  const category = editions.some((ed) => ed.kind === requestedCategory) ? requestedCategory : "all";
-  const active = editions.find(
-    (ed) => ed.slug === edition && (category === "all" || ed.kind === category),
-  );
-  const scopedWorks = useMemo(() => {
-    if (active) return libraryWorks.filter((work) => work.editionSlug === active.slug);
-    if (category === "all") return libraryWorks;
+  const active = editions.find((ed) => ed.slug === edition);
+  const category =
+    (!active || active.kind === requestedCategory) &&
+    editions.some((ed) => ed.kind === requestedCategory)
+      ? requestedCategory
+      : "all";
+  const { scopedWorks, total } = useMemo(() => {
     const slugs = new Set(editions.filter((ed) => ed.kind === category).map((ed) => ed.slug));
-    return libraryWorks.filter((work) => slugs.has(work.editionSlug));
-  }, [active, category, editions, libraryWorks]);
+    const rows =
+      category === "all"
+        ? libraryWorks
+        : libraryWorks.filter((work) => slugs.has(work.editionSlug));
+    // Filter before deduplication so a work can still appear in each of its editions.
+    const scoped = active ? rows.filter((work) => work.editionSlug === active.slug) : rows;
+    const scopedWorks = [...new Map(scoped.map((work) => [work.slug, work])).values()];
+    // A single-edition response cannot tell us how many distinct works are in the catalog.
+    const total =
+      edition === ""
+        ? scopedWorks.length
+        : scoped.length === rows.length
+          ? lastTotal
+          : new Set(rows.map((work) => work.slug)).size;
+    return { scopedWorks, total };
+  }, [active, category, edition, editions, libraryWorks, lastTotal]);
   const tracks = useMemo(() => {
     const counts = new Map<string, number>();
     for (const work of scopedWorks) {
@@ -103,21 +109,17 @@ function LibraryCatalogContent({
     function commit() {
       setCategory(next);
       setTrack("");
-      onEdition(slug);
+      setLastTotal(next === category && slug ? total : undefined);
       setRequested(null);
     }
     // The parent may replace the catalog with a single edition. Reload all
     // works when leaving it, then filter categories and tracks locally.
     if (slug === edition && !selection.error) return commit();
     setRequested({ category: next, slug });
-    void selection.run(
-      () => view.onSelectLibraryEdition(slug || undefined),
-      "目录加载失败，请重试。",
-      commit,
-    );
+    void selection.run(() => onSelectEdition(slug), "目录加载失败，请重试。", commit);
   }
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-3.5">
       <TopProgressThread active={busy} />
       {hasCatalog && (
         <>
@@ -125,12 +127,13 @@ function LibraryCatalogContent({
             <LibraryEditionPicker
               editions={editions}
               category={category}
-              current={active?.slug ?? ""}
+              current={edition}
+              total={total}
               busy={busy}
               onChoose={choose}
             />
           ) : (
-            <h2 className="ps-display-title m-0 text-[21px]">全部收录作品</h2>
+            <h2 className="ps-display-title m-0 text-[20px]">全部作品</h2>
           )}
           {tracks.size > 1 && (
             <div
@@ -143,7 +146,7 @@ function LibraryCatalogContent({
                   key={name}
                   type="button"
                   aria-pressed={selectedTrack === name}
-                  className={pill + " " + (selectedTrack === name ? selected : quiet)}
+                  className={"ps-editorial-chip " + (selectedTrack === name ? selected : quiet)}
                   onClick={() => setTrack(name)}
                 >
                   {name || "全部赛道"}
@@ -152,7 +155,7 @@ function LibraryCatalogContent({
               ))}
             </div>
           )}
-          <label className="flex min-h-11 min-w-0 items-center gap-2 rounded-[10px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3 text-[var(--ink-muted)] focus-within:border-[var(--border-control)]">
+          <label className="flex min-h-11 min-w-0 items-center gap-2 rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 text-[var(--ink-muted)] focus-within:border-[var(--accent-vermilion)]">
             <Icon name="search" size={16} />
             <span className="sr-only">搜索篇名或笔名</span>
             <input
@@ -160,7 +163,7 @@ function LibraryCatalogContent({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索篇名或笔名"
-              className="min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--ink-primary)]"
+              className="min-h-11 min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--ink-primary)]"
             />
           </label>
         </>
@@ -169,14 +172,14 @@ function LibraryCatalogContent({
         <section className="flex min-w-0 flex-col gap-2">
           <h2 className="ps-ui-label m-0 flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)]">
             <Icon name="history" size={15} />
-            最近文库阅读
+            最近阅读
           </h2>
-          <div className="ps-no-scrollbar flex gap-2 overflow-x-auto">
+          <div className="ps-no-scrollbar flex gap-1.5 overflow-x-auto">
             {recentWorks.map((work) => (
               <button
                 type="button"
                 key={work.slug}
-                className={pill + " " + selected + " max-w-[82%]"}
+                className="ps-editorial-chip max-w-[82%] border-[var(--border-hair)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)] hover:border-[var(--border-control)]"
                 onClick={() => onRead(work)}
               >
                 <span className="truncate">{work.title}</span>
@@ -187,10 +190,10 @@ function LibraryCatalogContent({
         </section>
       )}
       {active && !search && (
-        <PaperCard className="relative flex min-w-0 items-center gap-4 p-5 sm:gap-6 sm:p-7">
+        <section className="flex min-w-0 items-center gap-4 border-y border-[var(--border-hair)] py-4 sm:gap-5">
           {active.kind === "contest" && editionNumber(active) && (
             <div
-              className="ps-display-title max-w-[36%] border-r border-[var(--border-hair)] pr-4 text-[clamp(2.6rem,9vw,5rem)] leading-none text-[var(--accent-vermilion-ink)] tabular-nums sm:pr-6"
+              className="ps-display-title max-w-[36%] border-r border-[var(--border-hair)] pr-4 text-[clamp(2rem,7vw,3.5rem)] leading-none text-[var(--accent-vermilion-ink)] tabular-nums sm:pr-5"
               style={{ fontFamily: "var(--font-edition-numeral, var(--font-display-serif))" }}
             >
               {editionNumber(active)}
@@ -200,7 +203,7 @@ function LibraryCatalogContent({
             <span className="ps-ui-label text-[12px] text-[var(--ink-muted)]">
               {active.kind === "contest" ? "破晓杯正赛" : "常规活动"} · 收录 {active.workCount} 篇
             </span>
-            <h2 className="ps-display-title my-1.5 text-[22px] leading-snug sm:text-[28px]">
+            <h2 className="ps-display-title my-1 text-[20px] leading-snug sm:text-[24px]">
               {active.title}
             </h2>
             {active.theme && (
@@ -214,10 +217,7 @@ function LibraryCatalogContent({
               </p>
             )}
           </div>
-          <div className="hidden sm:block">
-            <LiteraryIllustration variant="library" />
-          </div>
-        </PaperCard>
+        </section>
       )}
       {selection.error && requested && (
         <div className="flex items-center justify-between gap-3">
@@ -234,24 +234,17 @@ function LibraryCatalogContent({
       )}
       {busy && !works.length ? (
         <Feedback>正在加载文库…</Feedback>
-      ) : !hasCatalog ? (
-        <EmptyPlate
-          illustration="library"
-          title="破晓文库"
-          description="历届破晓杯正赛与活动作品收录于此，点开即可安静阅读。"
-          primaryAction={<ArictiaButton onClick={refresh}>刷新目录</ArictiaButton>}
-        />
       ) : !works.length ? (
-        <EmptyPlate
-          illustration="library"
-          title={search ? "没有匹配的作品" : "暂无收录作品"}
-          description={search ? "换一个篇名或笔名试试。" : "稍后再来，或看看其他届次。"}
-          primaryAction={
-            <ArictiaButton onClick={() => (search ? setQuery("") : choose("all", ""))}>
-              {search ? "清除搜索" : "查看全部届次"}
-            </ArictiaButton>
-          }
-        />
+        <div className="py-8 text-center">
+          <p role="status" className="ps-ui-label mb-4 text-[var(--ink-secondary)]">
+            {search ? "没有匹配的作品" : "暂无作品"}
+          </p>
+          <ArictiaButton
+            onClick={() => (!hasCatalog ? refresh() : search ? setQuery("") : choose("all", ""))}
+          >
+            {!hasCatalog ? "刷新目录" : search ? "清除搜索" : "查看全部作品"}
+          </ArictiaButton>
+        </div>
       ) : (
         <section>
           <div className="ps-ui-label mb-2 flex justify-between text-[13px] text-[var(--ink-muted)]">
@@ -269,41 +262,41 @@ function LibraryCatalogContent({
                         ? "活动作品"
                         : "全部作品")}
             </span>
-            <span>{works.length} 篇</span>
+            <span className="ps-tabular shrink-0">{works.length} 篇</span>
           </div>
-          <PaperCard className="divide-y divide-[var(--border-hair)]">
+          <div className="ps-library-entries">
             {works.map((work, index) => (
               <button
                 type="button"
                 key={work.id}
-                className="ps-pressable flex min-h-[76px] w-full cursor-pointer items-center gap-3 border-0 bg-transparent p-4 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)] sm:gap-5 sm:px-6"
+                className="ps-library-entry ps-pressable flex min-h-11 w-full min-w-11 cursor-pointer items-center gap-3 px-4 py-3.5 text-left text-[var(--ink-primary)] sm:gap-4 sm:px-5"
                 onClick={() => onRead(work)}
               >
-                <span className="ps-tabular max-w-[18%] min-w-6 text-[14px] text-[var(--ink-muted)] [overflow-wrap:anywhere]">
+                <span className="ps-tabular max-w-[18%] min-w-6 self-start text-[14px] leading-[1.8] text-[var(--accent-vermilion-ink)] [overflow-wrap:anywhere]">
                   {(work.ordinal || String(index + 1)).padStart(2, "0")}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="ps-display-title block text-[18px] leading-snug sm:text-[20px]">
+                  <span className="ps-display-title block text-[18px] leading-[1.4]">
                     {work.title}
                   </span>
-                  <span className="ps-ui-label mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
-                    {work.penName}
+                  <span className="ps-entry-meta ps-ui-label mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
+                    <span className="ps-entry-author">{work.penName}</span>
                     {work.trackLabel && (
-                      <Stamp tone="neutral" className="text-[12px]">
+                      <span className="rounded-[2px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-whisper)] px-1.5 py-0.5">
                         {work.trackLabel}
-                      </Stamp>
+                      </span>
+                    )}
+                    {work.wordCount > 0 && (
+                      <span className="ps-tabular whitespace-nowrap text-[var(--ink-muted)]">
+                        {work.wordCount.toLocaleString("zh-CN")} 字
+                      </span>
                     )}
                   </span>
                 </span>
-                {work.wordCount > 0 && (
-                  <span className="ps-tabular shrink-0 text-[12px] text-[var(--ink-muted)]">
-                    {work.wordCount.toLocaleString("zh-CN")} 字
-                  </span>
-                )}
                 <Icon name="chevron-right" size={15} className="shrink-0 text-[var(--ink-muted)]" />
               </button>
             ))}
-          </PaperCard>
+          </div>
         </section>
       )}
     </div>

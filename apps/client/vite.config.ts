@@ -1,6 +1,6 @@
 import { existsSync, createReadStream } from "node:fs";
 import { cp, mkdir } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -44,7 +44,12 @@ function powlshawBundledFontsPlugin(): Plugin {
       const outFontsDir = resolve(clientRoot, "dist", "fonts");
       if (existsSync(webFontsDir)) {
         await mkdir(outFontsDir, { recursive: true });
-        await cp(webFontsDir, outFontsDir, { recursive: true, force: true });
+        await cp(webFontsDir, outFontsDir, {
+          recursive: true,
+          force: true,
+          // Only the server's Open Graph renderer uses this subset.
+          filter: (source) => basename(source) !== "og-display-subset.ttf",
+        });
       }
     },
   };

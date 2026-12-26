@@ -11,6 +11,9 @@ const required = [
   "VaultArgs",
   "PickArgs",
   "BackInterceptArgs",
+  "VolumeTurnArgs",
+  "SavePngArgs",
+  "BackupArgs",
 ].map((name) => "Lcom/powlshaw/app/" + name + ";");
 required.push("Lapp/tauri/plugin/PluginManager;");
 const page = 16384;

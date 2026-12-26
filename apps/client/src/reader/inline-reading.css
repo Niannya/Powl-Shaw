@@ -1,8 +1,10 @@
-.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose {
+.reader-track[data-reading-focus="true"]
+  .reader-paragraph:not([data-focused], [data-page-focus], [data-jump-focus])
+  .ps-prose {
   color: var(--ink-secondary);
 }
 
-.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose mark {
+.reader-track[data-reading-focus="true"] .reader-paragraph .ps-prose mark {
   color: var(--ink-primary);
 }
 
@@ -49,7 +51,7 @@
   overflow: auto;
   padding: 16px;
   border: 1px solid var(--border-control);
-  border-radius: 10px;
+  border-radius: var(--ps-radius-control, 2px);
   background: var(--bg-sheet);
   color: var(--ink-primary);
   box-shadow: 0 10px 30px color-mix(in oklab, var(--ink-primary) 18%, transparent);
@@ -62,7 +64,7 @@
 }
 
 .inline-note-popover--sheet {
-  border-radius: 14px 14px 0 0;
+  border-radius: var(--ps-radius-control, 2px) var(--ps-radius-control, 2px) 0 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

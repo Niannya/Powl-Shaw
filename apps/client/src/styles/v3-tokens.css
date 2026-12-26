@@ -36,25 +36,23 @@
   --ps-surface-rail: #f3f1ec;
   --ps-rail-divider: color-mix(in oklab, var(--ink-primary) 12%, transparent);
 
-  /* Warm tactile geometry radii (eliminates v0.3.0 harsh 0px boxes) */
-  --ps-radius-book-spine: 2px;
-  --ps-radius-book-edge: 6px;
-  --ps-radius-card: 12px;
-  --ps-radius-drawer: 20px;
-  --ps-radius-modal: 16px;
-  --ps-radius-pill: 999px;
-  --ps-radius-control: 10px;
-  --ps-radius-stamp: 4px;
+  /* Flat paper edges with a curved fore-edge and a shallow mobile sheet lip. */
+  --ps-radius-book-spine: 0px;
+  --ps-radius-book-edge: 3px;
+  --ps-radius-card: 2px;
+  --ps-radius-drawer: 6px;
+  --ps-radius-modal: 2px;
+  --ps-radius-pill: 2px;
+  --ps-radius-control: 2px;
+  --ps-radius-stamp: 2px;
 
   /* Surface borders & grounding shadows (Day) */
   --ps-border-card: color-mix(in oklab, var(--ink-primary) 9%, transparent);
   --ps-border-card-strong: color-mix(in oklab, var(--ink-primary) 16%, transparent);
   --ps-border-book: color-mix(in oklab, var(--ink-primary) 11%, transparent);
-  --ps-shadow-card:
-    0 1px 2px color-mix(in oklab, var(--ink-primary) 4%, transparent),
-    0 6px 18px -8px color-mix(in oklab, var(--ink-primary) 8%, transparent);
-  --ps-shadow-book: 0 4px 12px -4px rgba(27, 26, 24, 0.14), 0 1px 2px rgba(27, 26, 24, 0.08);
-  --ps-shadow-float: 0 12px 32px -6px rgba(27, 26, 24, 0.16), 0 2px 6px rgba(27, 26, 24, 0.08);
+  --ps-shadow-card: 0 1px 0 color-mix(in oklab, var(--ink-primary) 4%, transparent);
+  --ps-shadow-book: 0 2px 5px -2px color-mix(in oklab, var(--ink-primary) 14%, transparent);
+  --ps-shadow-float: 0 8px 22px -6px color-mix(in oklab, var(--ink-primary) 12%, transparent);
 
   /* Light paper mist (default on; disabled cleanly under [data-mist="off"]) */
   --ps-surface-mist: color-mix(in oklab, var(--bg-sheet) 94%, transparent);
@@ -88,9 +86,9 @@
   --ps-border-card: rgba(235, 230, 222, 0.09);
   --ps-border-card-strong: rgba(235, 230, 222, 0.18);
   --ps-border-book: rgba(235, 230, 222, 0.12);
-  --ps-shadow-card: inset 0 0 0 1px rgba(235, 230, 222, 0.09), 0 4px 14px -7px rgba(0, 0, 0, 0.34);
-  --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 6px 16px -4px rgba(0, 0, 0, 0.48);
-  --ps-shadow-float: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 14px 36px -6px rgba(0, 0, 0, 0.58);
+  --ps-shadow-card: inset 0 0 0 1px rgba(235, 230, 222, 0.11);
+  --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 2px 5px -2px rgba(0, 0, 0, 0.36);
+  --ps-shadow-float: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 8px 22px -6px rgba(0, 0, 0, 0.44);
 
   --ps-surface-mist: color-mix(in oklab, var(--bg-sheet) 94%, transparent);
   --ps-surface-nav: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
@@ -189,11 +187,10 @@ dialog.ps-dialog::backdrop {
     --ps-border-card: rgba(235, 230, 222, 0.09);
     --ps-border-card-strong: rgba(235, 230, 222, 0.18);
     --ps-border-book: rgba(235, 230, 222, 0.12);
-    --ps-shadow-card:
-      inset 0 0 0 1px rgba(235, 230, 222, 0.09), 0 4px 14px -7px rgba(0, 0, 0, 0.34);
-    --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 6px 16px -4px rgba(0, 0, 0, 0.48);
+    --ps-shadow-card: inset 0 0 0 1px rgba(235, 230, 222, 0.11);
+    --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 2px 5px -2px rgba(0, 0, 0, 0.36);
     --ps-shadow-float:
-      inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 14px 36px -6px rgba(0, 0, 0, 0.58);
+      inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 8px 22px -6px rgba(0, 0, 0, 0.44);
     --ps-surface-nav: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
     --ps-cover-wash-pct: 7%;
     --ps-cover-tuorong-pct: 7%;

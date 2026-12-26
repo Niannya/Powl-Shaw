@@ -10,7 +10,6 @@ import {
   type Ref,
 } from "react";
 import { ReaderFilament } from "./ReaderHud";
-import { Fleuron } from "@/components/primitives";
 import { opticalFontSize, type ReadingFontPreset } from "@/lib/v3-tokens";
 import type { ReaderChapter, ReaderParagraph, ReaderHighlightMark } from "@/ports/types";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
@@ -51,12 +50,59 @@ type CanvasProps = {
   onOpenFootnote?: ((note: InlineFootnote) => void) | undefined;
 };
 
+export function hasReadableContent(chapter: ReaderChapter) {
+  return chapter.paragraphs.some((p) => p.text.trim() || p.imageUrl);
+}
+
+export function withDisplayParagraphs(chapter: ReaderChapter): ReaderChapter {
+  if (chapter.paragraphs.length || (!chapter.html && !chapter.imageUrl)) return chapter;
+
+  // Share one paragraph list with jumps, selections and bookmarks without parsing
+  // every HTML-only chapter before the first page can paint.
+  let cached: readonly ReaderParagraph[] | undefined;
+  return {
+    ...chapter,
+    get paragraphs() {
+      return (cached ??= extractParagraphs(chapter));
+    },
+  };
+}
+
+function extractParagraphs(chapter: ReaderChapter): readonly ReaderParagraph[] {
+  const paragraphs: ReaderParagraph[] = [];
+  if (chapter.html?.trim()) {
+    // Keep imported markup inert. Only plain text reaches the reading surface.
+    const template = document.createElement("template");
+    template.innerHTML = chapter.html;
+    const content = template.content;
+    for (const node of content.querySelectorAll("script, style, title, noscript, template")) {
+      node.remove();
+    }
+    for (const block of content.querySelectorAll(
+      "p, div, section, article, blockquote, pre, li, h1, h2, h3, h4, h5, h6, td, th, br, hr",
+    )) {
+      block.before("\n");
+      block.after("\n");
+    }
+    for (const line of (content.textContent ?? "").split(/\r?\n/)) {
+      const text = line.trim();
+      if (!text) continue;
+      const index = paragraphs.length;
+      paragraphs.push({ index, id: `${chapter.key}-html-${index}`, text });
+    }
+  }
+  if (!paragraphs.length && chapter.imageUrl) {
+    paragraphs.push({ index: 0, id: `${chapter.key}-image`, text: "", imageUrl: chapter.imageUrl });
+  }
+  return paragraphs;
+}
+
 function markStyle(mark: ReaderHighlightMark): CSSProperties {
   const color = `var(--ps-mark-${mark.color})`;
   return mark.style === "fill"
     ? {
         backgroundColor: `color-mix(in oklab, ${color} calc(var(--ps-mark-fill-alpha) * 100%), transparent)`,
-        borderRadius: 3,
+        borderRadius: 2,
       }
     : {
         backgroundColor: "transparent",
@@ -72,6 +118,7 @@ const Paragraph = memo(function Paragraph({
   para,
   marks,
   focused,
+  jumpFocused,
   onSelect,
   onImage,
   readingFocusEnabled,
@@ -82,6 +129,7 @@ const Paragraph = memo(function Paragraph({
   para: ReaderParagraph;
   marks: readonly ReaderHighlightMark[];
   focused: boolean;
+  jumpFocused: boolean;
   readingFocusEnabled: boolean;
   onFocusParagraph: (index: number) => void;
   onOpenFootnote?: ((note: InlineFootnote) => void) | undefined;
@@ -163,6 +211,7 @@ const Paragraph = memo(function Paragraph({
     <section
       className="reader-paragraph"
       data-focused={focused || undefined}
+      data-jump-focus={jumpFocused || undefined}
       data-no-indent={noIndent || undefined}
       data-poetry={noIndent || undefined}
       onPointerDown={() => {
@@ -373,7 +422,7 @@ function RunningHeader({
 
 export function ReaderCanvas({
   reader,
-  chapter,
+  chapter: sourceChapter,
   ordinal,
   position,
   viewport,
@@ -389,6 +438,8 @@ export function ReaderCanvas({
   onOpenFootnote,
 }: CanvasProps) {
   const { prefs, book, chapters } = reader;
+  const chapter = useMemo(() => withDisplayParagraphs(sourceChapter), [sourceChapter]);
+  const readable = hasReadableContent(chapter);
   const next = chapters[ordinal + 1];
   const isLastChapter = !next;
   const fontFamily = prefs.usePublisherStyles ? "var(--font-body-serif)" : activeFont.cssFamily;
@@ -396,12 +447,12 @@ export function ReaderCanvas({
     prefs.fontSizePx,
     prefs.usePublisherStyles ? 1 : activeFont.opticalScale,
   );
-  const { frame, track, paged, vertical, layout, focus } = useReaderLayout({
+  const { frame, track, paged, vertical, layout, jumpFocus } = useReaderLayout({
     prefs,
     position,
     chapter,
     viewport,
-    typography: `${fontFamily}:${fontSize}:${readingFocusEnabled ? "focus" : "plain"}`,
+    typography: `${fontFamily}:${fontSize}`,
   });
   const [footnoteOpen, setFootnoteOpen] = useState(false);
   const readingFocus = useReadingFocus({
@@ -411,7 +462,7 @@ export function ReaderCanvas({
     vertical,
     frozen: footnoteOpen,
   });
-  const activeFocus = readingFocusEnabled ? readingFocus.activeParagraph : focus;
+  const activeFocus = readingFocusEnabled ? readingFocus.activeParagraph : null;
   const marks = useMemo(() => {
     const paragraphs = new Map(chapter.paragraphs.map((p) => [p.index, p]));
     return reader.marks.filter((mark) => {
@@ -437,6 +488,7 @@ export function ReaderCanvas({
           para={para}
           marks={grouped.get(para.index) ?? noMarks}
           focused={activeFocus === para.index}
+          jumpFocused={jumpFocus === para.index}
           onSelect={onSelect}
           onImage={onImage}
           readingFocusEnabled={readingFocusEnabled}
@@ -449,6 +501,7 @@ export function ReaderCanvas({
       chapter.paragraphs,
       grouped,
       activeFocus,
+      jumpFocus,
       onSelect,
       onImage,
       readingFocusEnabled,
@@ -501,6 +554,7 @@ export function ReaderCanvas({
   }, [chapter, marks, onSelect, track]);
 
   const margin = { compact: 18, standard: 26, wide: 40 }[prefs.marginPreset];
+  const tx = Number.isFinite(layout.page * layout.stride) ? -layout.page * layout.stride : 0;
   const style = {
     "--reader-margin": `${margin}px`,
     "--reader-edge": bubbles.length && !vertical ? "44px" : "0px",
@@ -542,7 +596,7 @@ export function ReaderCanvas({
         <div className="reader-measure">
           <article
             ref={track}
-            data-turn-mode={paged ? prefs.pageTurnMode : undefined}
+            data-turn-mode={paged ? (layout.animateTurn ? prefs.pageTurnMode : "none") : undefined}
             data-reading-focus={readingFocusEnabled || undefined}
             className={paged ? "reader-track ps-reader-paginated-track" : "reader-track"}
             style={{
@@ -550,19 +604,31 @@ export function ReaderCanvas({
               lineHeight: prefs.lineHeight,
               ...(paged
                 ? {
-                    transform: `translate3d(calc(${-layout.page * layout.stride}px + var(--reader-drag, 0px)), 0, 0)`,
+                    transform: `translate3d(calc(${tx}px + var(--reader-drag, 0px)), 0, 0)`,
                   }
                 : {}),
             }}
           >
             <h1 className="reader-chapter-title">{chapter.title || book.title}</h1>
-            {paragraphs}
-            <footer className="reader-finis" inert={paged && layout.page + 1 < layout.total}>
-              <Fleuron variant={isLastChapter ? "eclipse-phases" : "cjk-rings"} />
-              <button type="button" onClick={isLastChapter ? onFinish : onNext}>
-                {isLastChapter ? "生成 3:4 读完藏书票" : `下一章 · ${next.title} →`}
-              </button>
-            </footer>
+            {readable ? (
+              <>
+                {paragraphs}
+                <footer className="reader-finis" inert={paged && layout.page + 1 < layout.total}>
+                  <button type="button" onClick={isLastChapter ? onFinish : onNext}>
+                    {isLastChapter ? "生成 3:4 读完藏书票" : `下一章 · ${next.title} →`}
+                  </button>
+                </footer>
+              </>
+            ) : (
+              <div className="reader-finis">
+                <p role="status">本章无正文内容</p>
+                {next && (
+                  <button type="button" onClick={onNext}>
+                    前往下一章
+                  </button>
+                )}
+              </div>
+            )}
           </article>
         </div>
       </div>

@@ -152,7 +152,7 @@ export function HardcoverCover({
       {selecting ? (
         <span
           aria-hidden="true"
-          className={`absolute left-2.5 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
+          className={`absolute left-2.5 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-[var(--ps-radius-control)] border transition-colors ${
             selected
               ? "border-[var(--accent-vermilion)] bg-[var(--accent-vermilion)] text-white"
               : "border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-transparent"

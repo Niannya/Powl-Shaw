@@ -202,9 +202,9 @@ export function BookListRow({
             {book.currentChapterTitle ? ` · ${book.currentChapterTitle}` : ""}
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <div className="h-[2px] flex-1 overflow-hidden rounded-full bg-[var(--bg-whisper)]">
+            <div className="h-[2px] flex-1 overflow-hidden rounded-none bg-[var(--bg-whisper)]">
               <div
-                className="h-full rounded-full bg-[var(--accent-vermilion)]"
+                className="h-full rounded-none bg-[var(--accent-vermilion)]"
                 style={{ width: `${Math.min(100, Math.max(0, book.progressPercent))}%` }}
               />
             </div>

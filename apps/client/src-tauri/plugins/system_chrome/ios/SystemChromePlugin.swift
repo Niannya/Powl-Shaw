@@ -17,8 +17,40 @@ private struct VaultRequest: Decodable {
 private struct OpenUrlRequest: Decodable {
     let key: String
 }
+private struct PngRequest: Decodable {
+    let filename: String
+    let base64Png: String
+}
 private struct BackupRequest: Decodable {
     let path: String
+}
+
+// The sheet retains this reply through its completion handler, never the other way around.
+private final class PngShareReply: NSObject, UIAdaptivePresentationControllerDelegate {
+    private var pending: Invoke?
+
+    init(_ invoke: Invoke) { pending = invoke }
+
+    func finish(_ done: Bool, error: Error? = nil) {
+        guard let invoke = pending else { return }
+        pending = nil
+        if error != nil {
+            invoke.reject("Could not share PNG")
+            return
+        }
+        invoke.resolve(["shared": done, "cancelled": !done])
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finish(false)
+    }
+
+    deinit {
+        // Programmatic dismissal can drop the handler without either UIKit callback.
+        if let invoke = pending {
+            DispatchQueue.main.async { invoke.resolve(["shared": false, "cancelled": true]) }
+        }
+    }
 }
 
 final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
@@ -98,7 +130,8 @@ final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
         let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
             .union(CharacterSet(charactersIn: "\"'<>"))
         guard raw.hasPrefix("https://powlshaw.com/") ||
-                raw.hasPrefix("https://github.com/Tzimtzum414/PowlShaw/"),
+                raw.hasPrefix("https://github.com/Tzimtzum414/PowlShaw/") ||
+                raw.hasPrefix("https://accounts.google.com/o/oauth2/"),
               raw.rangeOfCharacter(from: forbidden) == nil,
               let url = URL(string: raw), url.scheme == "https" else {
             invoke.reject("Unsupported update URL")
@@ -118,6 +151,52 @@ final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
                     invoke.reject("Could not open update URL")
                 }
             }
+        }
+    }
+
+    private func readPng(_ invoke: Invoke) throws -> UIImage? {
+        let request = try invoke.parseArgs(PngRequest.self)
+        guard request.filename.hasSuffix(".png"), request.base64Png.utf8.count <= 22_369_624,
+              let data = Data(base64Encoded: request.base64Png), data.count <= 16_777_216,
+              data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+              let image = UIImage(data: data) else {
+            invoke.reject("Invalid PNG")
+            return nil
+        }
+        return image
+    }
+
+    @objc func copyPng(_ invoke: Invoke) throws {
+        guard let image = try readPng(invoke) else { return }
+        DispatchQueue.main.async {
+            UIPasteboard.general.image = image
+            invoke.resolve(["copied": true])
+        }
+    }
+
+    @objc func sharePng(_ invoke: Invoke) throws {
+        guard let image = try readPng(invoke) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard UIApplication.shared.applicationState == .active,
+                  let presenter = self?.web?.window?.rootViewController,
+                  !presenter.isBeingDismissed, presenter.presentedViewController == nil,
+                  let source = presenter.viewIfLoaded, source.window != nil else {
+                invoke.reject("Share sheet unavailable")
+                return
+            }
+            let sheet = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = source
+                popover.sourceRect = CGRect(x: source.bounds.midX, y: source.bounds.midY, width: 1, height: 1)
+                popover.permittedArrowDirections = []
+            }
+            let reply = PngShareReply(invoke)
+            sheet.presentationController?.delegate = reply
+            sheet.completionWithItemsHandler = { _, done, _, error in
+                // Serialize activity completion with the presentation delegate's dismissal.
+                DispatchQueue.main.async { reply.finish(done, error: error) }
+            }
+            presenter.present(sheet, animated: true)
         }
     }
 

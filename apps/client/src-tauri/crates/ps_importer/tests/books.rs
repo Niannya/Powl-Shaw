@@ -44,6 +44,35 @@ fn assert_cover(p: &Partition, id: &str, width: u32, height: u32) -> Result<()> 
 }
 
 #[test]
+fn image_limits_apply_to_first_and_later_pages() -> Result<()> {
+    use ps_reader_host::{MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, image_pixels};
+    assert_eq!(image_pixels(5000, 5000)?, MAX_IMAGE_PIXELS);
+    assert!(image_pixels(5000, 5001).is_err());
+    assert!(image_pixels(0, 1).is_err());
+    assert!(image_pixels(1, MAX_IMAGE_DIMENSION + 1).is_err());
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("limits.cbz");
+    let mut too_large = Cursor::new(Vec::new());
+    image::DynamicImage::new_luma8(5000, 5001).write_to(&mut too_large, image::ImageFormat::Png)?;
+    let too_large = too_large.into_inner();
+    fs::write(&path, pack(&[("page.png", &too_large)])?)?;
+    assert!(import(&mut p, &path, Mode::Link).is_err());
+    let wide = picture(16_384, 1, image::ImageFormat::Png)?;
+    fs::write(
+        &path,
+        pack(&[("1.png", &wide), ("2.png", &too_large), ("3.png", &png()?)])?,
+    )?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    let rows = chapters(&p, &id)?;
+    assert_eq!(
+        rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["1.png", "3.png"]
+    );
+    Ok(())
+}
+
+#[test]
 fn unusual_image_headers_and_orientation() -> Result<()> {
     let t = tempfile::tempdir()?;
     let mut p = Partition::open(&t.path().join("personal"), "device")?;
@@ -240,6 +269,36 @@ fn comic_pages_ignore_resource_forks_before_natural_sort() -> Result<()> {
     Ok(())
 }
 #[test]
+fn comic_directory_aliases_skip_broken_front_page_but_reject_symlinks() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("comic.cbz");
+    for symlink in [false, true] {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default();
+        zip.add_directory("./Pages/", opts)?;
+        zip.add_directory("Pages/", opts)?;
+        zip.start_file("Pages/1.png", opts)?;
+        zip.write_all(b"broken")?;
+        zip.start_file("./Pages/2.png", opts)?;
+        zip.write_all(&png()?)?;
+        if symlink {
+            zip.add_symlink("./Pages/3.png", "2.png", opts)?;
+        }
+        fs::write(&path, zip.finish()?.into_inner())?;
+        let result = import(&mut p, &path, Mode::Link);
+        if symlink {
+            assert!(result.unwrap_err().to_string().contains("unsafe zip entry"));
+        } else {
+            let rows = chapters(&p, &result?)?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].0, "./Pages/2.png");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn illustrated_books() -> Result<()> {
     let root = tempfile::tempdir()?;
     let d = root.path();
@@ -331,7 +390,15 @@ fn illustrated_books() -> Result<()> {
         let id = import(&mut p, &path, Mode::Link)?;
         assert!(p.dir.join(format!("covers/{id}-240.png")).exists());
     }
-    for bad in ["../out", "a/../../b", "C:/drive", "a\\..\\b"] {
+    for bad in [
+        "../out",
+        "a/../../b",
+        "C:/drive",
+        "a\\..\\b",
+        "./../out",
+        ".//abs",
+        "./C:/drive",
+    ] {
         let path = d.join("evil.cbz");
         fs::write(&path, pack(&[(bad, b"x"), ("1.png", &image)])?)?;
         assert!(import(&mut p, &path, Mode::Link).is_err());
@@ -376,6 +443,536 @@ fn chapters(p: &Partition, id: &str) -> Result<Vec<(String, Vec<String>)>> {
         result.push((r.get(0)?, serde_json::from_str(&r.get::<_, String>(1)?)?));
     }
     Ok(result)
+}
+
+#[test]
+fn epub_uses_remaining_rootfiles_then_top_level_opf() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("renamed.zip");
+    let package = b"<package><manifest><item id='c' href='page.xhtml'/></manifest>
+        <spine><itemref idref='c'/></spine></package>";
+    let container = b"<container><rootfiles><rootfile full-path='missing.opf'/>
+        <rootfile full-path='bad.opf'/><rootfile full-path='blank.opf'/>
+        <rootfile full-path='O/real.opf'/></rootfiles></container>";
+    fs::write(
+        &path,
+        pack(&[
+            ("META-INF/container.xml", container),
+            ("bad.opf", b"<broken"),
+            ("blank.opf", b"<package/>"),
+            ("book.opf", package),
+            ("page.xhtml", b"<body>Fallback</body>"),
+            ("O/real.opf", package),
+            ("O/page.xhtml", b"<body>Selected</body>"),
+        ])?,
+    )?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    assert_eq!(chapters(&p, &id)?[0].1, ["Selected"]);
+    for broken in [
+        None,
+        Some("<container"),
+        Some("<container><rootfile full-path='gone.opf'/></container>"),
+    ] {
+        let mut files: Vec<(&str, &[u8])> = vec![
+            ("./Book.OPF", package),
+            ("page.xhtml", b"<body>Fallback</body>"),
+            ("unused.png", b"invalid"),
+        ];
+        if let Some(xml) = broken {
+            files.push(("META-INF/container.xml", xml.as_bytes()));
+        }
+        fs::write(&path, pack(&files)?)?;
+        let id = import(&mut p, &path, Mode::Link)?;
+        assert_eq!(
+            p.books()?.into_iter().find(|b| b.id == id).unwrap().format,
+            "EPUB"
+        );
+        assert_eq!(chapters(&p, &id)?[0].1, ["Fallback"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn extensionless_epub_rasters_require_a_matching_manifest_signature() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("pictures.epub");
+    let opf = b"<package><manifest>
+        <item id='wrong' href='wrong' properties='cover-image' media-type='image/jpeg'/>
+        <item id='cover' href='front' properties='cover-image' media-type='image/webp'/>
+        <item id='photo' href='photo' media-type='image/jpeg'/>
+        <item id='icon' href='icon' media-type='image/png'/>
+        <item id='strip' href='strip' media-type='image/gif'/>
+        <item id='a' href='a.xhtml'/><item id='b' href='b.svg' media-type='image/svg+xml'/>
+        <item id='unlisted' href='unlisted.xhtml'/>
+        </manifest><spine><itemref idref='photo'/><itemref idref='a'/>
+        <itemref idref='b'/><itemref idref='wrong'/><itemref idref='unlisted'/></spine></package>";
+    let body = b"<body>Before<img src='icon'/><img src='unknown'/><img src='wrong'/>After</body>";
+    fs::write(&path, pack(&[
+        ("META-INF/container.xml", b"<container><rootfile full-path='empty.opf'/></container>"),
+        ("empty.opf", b"<package/>"),
+        ("book.opf", opf),
+        ("front", &picture(37, 13, image::ImageFormat::WebP)?),
+        ("photo", &picture(16, 16, image::ImageFormat::Jpeg)?),
+        ("icon", &png()?),
+        ("strip", &picture(6, 8, image::ImageFormat::Gif)?),
+        ("wrong", &png()?),
+        ("unknown", &png()?),
+        ("a.xhtml", body),
+        ("b.svg", b"<svg xmlns:xlink='http://www.w3.org/1999/xlink'><image xlink:href='strip'/></svg>"),
+        ("unlisted.xhtml", b"<body><img src='unknown'/></body>"),
+    ])?)?;
+    let id = import(&mut p, &path, Mode::Copy)?;
+    assert_cover(&p, &id, 37, 13)?;
+    let rows = chapters(&p, &id)?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].0, "photo");
+    assert!(rows[0].1.is_empty());
+    assert_eq!(rows[1].1, ["Before", "", "After"]);
+    assert_eq!(rows[2].1, [""]);
+    // Simulate an older cache with a lost illustration binding.
+    p.db.execute("DELETE FROM spine_images WHERE href='icon'", [])?;
+    p.db.execute(
+        "UPDATE spine_items SET html='Before<img>After',content_digest=? WHERE book_id=? AND ordinal=1",
+        rusqlite::params![format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(body)), id],
+    )?;
+    ps_importer::repair_epub_images(&p, &id, &mut fs::File::open(&path)?)?;
+    let refs =
+        p.db.prepare(
+            "SELECT i.href FROM spine_images i JOIN spine_items s ON i.spine_id=s.id
+         WHERE s.book_id=? ORDER BY s.ordinal,i.ordinal",
+        )?
+        .query_map([&id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(refs, ["icon", "strip"]);
+    Ok(())
+}
+
+#[test]
+fn epub_non_linear_footnotes_resolve_without_becoming_chapters() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("notes.epub");
+    fs::write(
+        &path,
+        pack(&[
+            (
+                "book.opf",
+                b"<package><manifest>
+            <item id='notes' href='notes.xhtml'/><item id='main' href='main.xhtml'/>
+            </manifest><spine><itemref idref='notes' linear='no'/>
+            <itemref idref='main' linear='yes'/></spine></package>",
+            ),
+            (
+                "main.xhtml",
+                b"<body><p>Main<a role='doc-noteref' href='notes.xhtml#n1'>1</a></p></body>",
+            ),
+            (
+                "notes.xhtml",
+                b"<body><aside><a id='n1'></a><p>Note body</p></aside></body>",
+            ),
+        ])?,
+    )?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    for rebuild in [false, true] {
+        if rebuild {
+            p.db.execute("DELETE FROM epub_notes WHERE book_id=?", [&id])?;
+            assert_eq!(import(&mut p, &path, Mode::Link)?, id);
+        }
+        let rows = chapters(&p, &id)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1, ["Main1"]);
+        let note: (usize, usize, String, String) = p.db.query_row(
+            "SELECT chapter_index,paragraph_index,label,body_text FROM epub_notes WHERE book_id=?",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(note, (0, 0, "1".into(), "Note body".into()));
+    }
+    Ok(())
+}
+
+#[test]
+fn epub_non_linear_fallback_requires_no_readable_primary_chapter() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("fallback.epub");
+    for primary in ["", "<itemref idref='bad'/><itemref idref='empty'/>"] {
+        let opf = format!(
+            "<package><manifest>
+            <item id='a' href='a.xhtml'/><item id='b' href='b.xhtml'/>
+            <item id='bad' href='bad.png'/><item id='empty' href='empty.xhtml'/>
+            </manifest><spine><itemref idref='a' linear='no'/>{primary}
+            <itemref idref='b' linear=' NO '/><itemref idref='a' linear='no'/></spine></package>"
+        );
+        fs::write(
+            &path,
+            pack(&[
+                ("book.opf", opf.as_bytes()),
+                ("a.xhtml", b"<body>First</body>"),
+                ("bad.png", b"broken"),
+                ("empty.xhtml", b"<body><img src='bad.png'/></body>"),
+                ("b.xhtml", b"<body>Second</body>"),
+            ])?,
+        )?;
+        let id = import(&mut p, &path, Mode::Copy)?;
+        let rows = chapters(&p, &id)?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1, ["First"]);
+        assert_eq!(rows[1].1, ["Second"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn later_broken_epub_images_never_make_blank_chapters() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("broken.epub");
+    let mut broken = png()?;
+    broken.truncate(45);
+    fs::write(
+        &path,
+        pack(&[
+            (
+                "book.opf",
+                b"<package><manifest>
+            <item id='a' href='a.xhtml'/><item id='i' href='broken.png'/>
+            <item id='b' href='b.xhtml'/><item id='c' href='c.xhtml'/>
+            </manifest><spine><itemref idref='a'/><itemref idref='i'/>
+            <itemref idref='b'/><itemref idref='c'/></spine></package>",
+            ),
+            ("a.xhtml", b"<body>First</body>"),
+            ("broken.png", &broken),
+            (
+                "b.xhtml",
+                b"<body><img src='broken.png'/><svg><image href='broken.png'/></svg></body>",
+            ),
+            (
+                "c.xhtml",
+                b"<body><img src='broken.png'/><p>Last</p></body>",
+            ),
+        ])?,
+    )?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    let rows = chapters(&p, &id)?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].1, ["First"]);
+    assert_eq!(rows[1].1, ["", "Last"]);
+    assert_eq!(
+        p.db.query_row("SELECT count(*) FROM spine_images", [], |r| r
+            .get::<_, usize>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn zipped_epub_recovers_html_entities_inline_runs_and_svg() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("renamed.zip");
+    let page = concat!(
+        "\u{feff}<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"xhtml11.dtd\">",
+        "<html><head><title>第一章</title><meta charset='utf-8'></head>",
+        "<body epub:type='chapter'><p>你好<em>世界</em>！</p>",
+        "<p>A&nbsp;B &mdash; &ldquo;C&rdquo;<br>Next &copy;</p>",
+        "<script>bad()</script><img src='https://example.invalid/x.png'>",
+        "<svg><image xlink:href='../art.png'/></svg><img src='../art.png'>",
+        "</body></html>"
+    );
+    fs::write(&path, pack(&[
+        ("./META-INF/container.xml", b"\xef\xbb\xbf<container><rootfile full-path='O/book.opf'/></container>"),
+        ("./O/book.opf", b"\xef\xbb\xbf<package><manifest><item id='c' href='text/ch:1.xhtml'/><item id='a' href='art.png'/></manifest><spine><itemref idref='c'/></spine></package>"),
+        ("./O/text/ch:1.xhtml", page.as_bytes()),
+        ("./O/art.png", &png()?),
+    ])?)?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    assert_eq!(p.books()?[0].format, "EPUB");
+    let rows = chapters(&p, &id)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "第一章");
+    assert_eq!(
+        rows[0].1,
+        ["你好世界！", "A\u{a0}B — “C”", "Next ©", "", ""]
+    );
+    let (html, href): (String, String) = p.db.query_row(
+        "SELECT s.html,i.href FROM spine_items s JOIN spine_images i ON i.spine_id=s.id WHERE s.book_id=?",
+        [&id], |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert_eq!(href, "./O/art.png");
+    assert_eq!(html.matches("psimg:0").count(), 2);
+    assert!(!html.contains("bad()") && !html.contains("example.invalid"));
+    Ok(())
+}
+
+#[test]
+fn epub_skips_empty_missing_and_repeated_spine_entries() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("book.epub");
+    let opf = "\u{feff}<package><metadata><title>中文</title></metadata><manifest>
+        <item id='blank' href='blank.xhtml'/><item id='one' href='one.xhtml'/>
+        <item id='one' href='other.xhtml'/></manifest>
+        <spine><itemref idref='blank'/><itemref idref='missing'/>
+        <itemref idref='one'/><itemref idref='one'/></spine></package>";
+    let opf: Vec<u8> = opf.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let page = encoding_rs::GB18030
+        .encode("<html><body><p>第一章<em>你好</em>世界。</p><p>这是中文。</p></body></html>")
+        .0;
+    fs::write(
+        &path,
+        pack(&[
+            (
+                "META-INF/container.xml",
+                b"<container><rootfile full-path='book.opf'/></container>",
+            ),
+            ("book.opf", &opf),
+            (
+                "blank.xhtml",
+                b"<html><head><title>Spacer</title></head><body><br/><p> </p></body></html>",
+            ),
+            ("one.xhtml", &page),
+            ("other.xhtml", b"<html><body>Wrong</body></html>"),
+        ])?,
+    )?;
+    let id = import(&mut p, &path, Mode::Copy)?;
+    assert_eq!(p.books()?[0].title, "中文");
+    let rows = chapters(&p, &id)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1, ["第一章你好世界。", "这是中文。"]);
+    assert_eq!(p.search(Some(&id), "你好")?[0].chapter_index, 0);
+    Ok(())
+}
+
+#[test]
+fn epub_without_a_readable_spine_rolls_back() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("empty.epub");
+    fs::write(&path, pack(&[
+        ("META-INF/container.xml", b"<container><rootfile full-path='book.opf'/></container>"),
+        ("book.opf", b"<package><manifest><item id='s' href='s.xhtml'/></manifest><spine><itemref idref='s'/><itemref idref='absent'/></spine></package>"),
+        ("s.xhtml", b"<body><p>&nbsp;</p><script>bad()</script></body>"),
+    ])?)?;
+    assert!(import(&mut p, &path, Mode::Link).is_err());
+    assert!(p.books()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn sparse_xml_and_image_only_front_page_keep_their_spine_positions() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("sparse.epub");
+    let page = format!("<body>{}<p>Readable</p></body>", " ".repeat(2 << 20));
+    fs::write(&path, pack(&[
+        ("META-INF/container.xml", b"<container><rootfile full-path='book.opf'/></container>"),
+        ("book.opf", b"<package><manifest><item id='i' href='i.png'/><item id='j' href='j.png'/><item id='bad' href='bad.png'/><item id='a' href='a.xhtml'/><item id='b' href='b.xhtml'/></manifest><spine><itemref idref='bad'/><itemref idref='a'/><itemref idref='b'/></spine></package>"),
+        ("bad.png", b"broken"),
+        ("a.xhtml", b"<html><body><svg xmlns:xlink='http://www.w3.org/1999/xlink'><image href='i.png'/><image xlink:href='j.png'/></svg></body></html>"),
+        ("i.png", &png()?),
+        ("j.png", &png()?),
+        ("b.xhtml", page.as_bytes()),
+    ])?)?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    let rows = chapters(&p, &id)?;
+    assert_eq!(rows[0].1, ["", ""]);
+    assert_eq!(rows[1].1, ["Readable"]);
+    let html: String = p.db.query_row(
+        "SELECT html FROM spine_items WHERE book_id=? AND ordinal=0",
+        [&id],
+        |r| r.get(0),
+    )?;
+    assert!(html.contains("psimg:0"));
+    assert!(html.contains("psimg:1"));
+    Ok(())
+}
+
+#[test]
+fn renamed_utf16_without_bom_detects_text_and_keeps_lines() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("book.azw3");
+    let bytes: Vec<_> = "Chapter 1\nHello 世界"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(&path, bytes)?;
+    let book = import(&mut p, &path, Mode::Link)?;
+    assert_eq!(p.books()?[0].format, "TXT");
+    assert_eq!(chapters(&p, &book)?[0].1, ["Chapter 1", "Hello 世界"]);
+    Ok(())
+}
+
+#[test]
+fn bomless_utf16_cjk_import_and_reload_preserve_both_byte_orders() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("novel.txt");
+    for (label, order) in [
+        ("utf-16le", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ("utf-16be", u16::to_be_bytes),
+    ] {
+        for text in [
+            "中文测试",
+            "简体中文",
+            "春风吹过山岗明月照亮故乡",
+            "這裡是繁體中文的故事。夜裡，月光照進窗戶。",
+            "こんにちは世界",
+            "今日はいい天気ですね。明日も晴れるでしょう。",
+        ] {
+            let bytes: Vec<_> = text.encode_utf16().flat_map(order).collect();
+            assert!(!bytes.contains(&0));
+            fs::write(&path, bytes)?;
+            let id = import(&mut p, &path, Mode::Copy)?;
+            assert_eq!(chapters(&p, &id)?[0].1, [text], "{label}");
+            ps_importer::reload_txt_encoding(&p, &id, label, |_| unreachable!(), || Ok(()))?;
+            assert_eq!(chapters(&p, &id)?[0].1, [text], "{label}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_bomless_utf16_is_not_sniffed_as_text() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("novel.bin");
+    // A sparse NUL rules out the legacy decoders for this renamed file.
+    let prefix: Vec<_> = "第一章\n这是中文的故事。"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for suffix in [
+        &[0x41][..],
+        &0xd800_u16.to_le_bytes(),
+        &0xdc00_u16.to_le_bytes(),
+        &0x001b_u16.to_le_bytes(),
+        &0xfffd_u16.to_le_bytes(),
+        &0xe123_u16.to_le_bytes(),
+    ] {
+        fs::write(&path, [prefix.as_slice(), suffix].concat())?;
+        let error = import(&mut p, &path, Mode::Copy).unwrap_err();
+        assert_eq!(error.to_string(), "import_unsupported_format");
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_utf16_reload_leaves_the_original_text_intact() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("novel.txt");
+    // Valid UTF-8, but respectively truncated, an unpaired surrogate, and
+    // a private-use character when interpreted in the requested byte order.
+    for (text, label) in [("abc", "utf-16le"), ("ا", "utf-16be"), ("A中", "utf-16le")] {
+        fs::write(&path, text)?;
+        let id = import(&mut p, &path, Mode::Copy)?;
+        let before = chapters(&p, &id)?;
+        let result =
+            ps_importer::reload_txt_encoding(&p, &id, label, |_| unreachable!(), || Ok(()));
+        assert_eq!(result.unwrap_err().to_string(), "invalid TXT encoding");
+        assert_eq!(chapters(&p, &id)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn utf16_probe_keeps_ascii_and_legacy_text_when_byte_pairs_look_like_han() -> Result<()> {
+    use encoding_rs::{BIG5, GB18030, SHIFT_JIS, UTF_8};
+
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("novel.txt");
+    for (enc, text) in [
+        (UTF_8, "B0B0B0"),
+        (UTF_8, "B0漢字"),
+        (UTF_8, "hello world hello world hello world"),
+        (GB18030, "the quick brown fox jumps over the lazy dog\n中文"),
+        (GB18030, "hello world hello world hello world 春风"),
+        (GB18030, "亐亐亐亐"),
+        (GB18030, "ｶﾅ"),
+        (GB18030, "[01] 𠮷A"),
+        (BIG5, "B0漢字"),
+        (BIG5, "A0B0C0山川"),
+        (SHIFT_JIS, "[01] 時間A"),
+        (SHIFT_JIS, "ABC ﾃｽﾄ test"),
+    ] {
+        let (bytes, _, errors) = enc.encode(text);
+        assert!(!errors);
+        fs::write(&path, bytes)?;
+        let id = import(&mut p, &path, Mode::Copy)?;
+        assert_eq!(chapters(&p, &id)?[0].1.join("\n"), text, "{}", enc.name());
+    }
+    Ok(())
+}
+
+#[test]
+fn utf16_probe_allows_a_surrogate_pair_split_by_the_sample_boundary() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("novel.txt");
+    let text = format!("{}𠮷文", "語".repeat(32767));
+    let bytes: Vec<_> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    fs::write(&path, bytes)?;
+    let id = import(&mut p, &path, Mode::Copy)?;
+    assert!(chapters(&p, &id)?[0].1[0] == text);
+    Ok(())
+}
+
+#[test]
+fn ultra_long_txt_chunks_survive_reload_and_restore_without_false_headings() -> Result<()> {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("long.txt");
+    // The first boundary cuts a four-byte character. The second lies
+    // between internal whitespace and text that looks like a heading.
+    let line = format!(
+        "{} \t𠮷{}  Chapter 99 continued",
+        "x".repeat(LIMIT - 3),
+        "y".repeat(LIMIT - 6)
+    );
+    fs::write(&path, format!("Chapter 1\r\n{line}\r\nChapter 2\r\nend"))?;
+    let id = import(&mut p, &path, Mode::Copy)?;
+    let check = |p: &Partition| -> Result<()> {
+        let rows = chapters(p, &id)?;
+        assert_eq!(rows.len(), 4);
+        assert!(rows[..3].iter().all(|row| row.0 == "Chapter 1"));
+        let chunks: Vec<_> = rows[..3].iter().flat_map(|r| r.1.iter()).skip(1).collect();
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks.iter().all(|s| s.len() <= LIMIT));
+        assert!(chunks[1].starts_with('𠮷'));
+        assert_eq!(chunks[2], "Chapter 99 continued");
+        assert!(chunks.into_iter().map(String::as_str).collect::<String>() == line);
+        assert_eq!(rows[3].1, ["Chapter 2", "end"]);
+        Ok(())
+    };
+    check(&p)?;
+    ps_importer::reload_txt_encoding(&p, &id, "utf-8", |_| unreachable!(), || Ok(()))?;
+    check(&p)?;
+    p.db.execute(
+        "UPDATE local_books SET availability='missing' WHERE id=?",
+        [&id],
+    )?;
+    assert_eq!(import(&mut p, &path, Mode::Copy)?, id);
+    check(&p)
+}
+
+#[test]
+fn renamed_long_text_uses_the_same_lines_on_reload() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("text.epub");
+    let line = "文".repeat(360_000);
+    fs::write(&path, &line)?;
+    let id = import(&mut p, &path, Mode::Copy)?;
+    assert_eq!(p.books()?[0].format, "TXT");
+    ps_importer::reload_txt_encoding(&p, &id, "utf-8", |_| unreachable!(), || Ok(()))?;
+    assert_eq!(chapters(&p, &id)?[0].1, [line]);
+    Ok(())
 }
 
 #[test]
@@ -436,6 +1033,7 @@ fn east_asian_text_and_boms_preserve_exact_characters() -> Result<()> {
         Ok(())
     };
     for (enc, text) in [
+        (encoding_rs::UTF_8, "第一章\n你好世界\n第二章\n再见"),
         (
             encoding_rs::BIG5,
             "第一章\n這裡是繁體中文的故事。\n第二章\n再見",
@@ -451,6 +1049,12 @@ fn east_asian_text_and_boms_preserve_exact_characters() -> Result<()> {
         check(&bytes, text)?;
     }
     let text = "第一章\n早安\n第二章\n晚安";
+    for order in [u16::to_le_bytes, u16::to_be_bytes] {
+        check(
+            &text.encode_utf16().flat_map(order).collect::<Vec<_>>(),
+            text,
+        )?;
+    }
     let bom = format!("\u{feff}{text}");
     check(bom.as_bytes(), text)?;
     for order in [u16::to_le_bytes, u16::to_be_bytes] {

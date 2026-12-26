@@ -19,6 +19,50 @@ pub trait GoogleDrive: Cloud {
 pub trait OneDrive: Cloud {
     fn app_folder(&self) -> &str;
 }
+
+/// The native sync engine uses the same journal and book paths for all providers.
+pub enum CloudBackend {
+    WebDavOrS3(Remote),
+    GoogleDrive(GoogleDriveRemote),
+}
+
+impl CloudBackend {
+    fn cloud(&self) -> &dyn Cloud {
+        match self {
+            Self::WebDavOrS3(remote) => remote,
+            Self::GoogleDrive(remote) => remote,
+        }
+    }
+
+    pub fn collection(&self, path: &str) -> Result<()> {
+        match self {
+            Self::WebDavOrS3(remote) => remote.collection(path),
+            Self::GoogleDrive(remote) => remote.collection(path),
+        }
+    }
+
+    pub fn test_connection(&self) -> Result<()> {
+        match self {
+            Self::WebDavOrS3(remote) => remote.test_connection(),
+            Self::GoogleDrive(remote) => remote.test_connection().map(|_| ()),
+        }
+    }
+}
+
+impl Cloud for CloudBackend {
+    fn list(&self, prefix: &str) -> Result<Vec<String>> {
+        self.cloud().list(prefix)
+    }
+
+    fn put_new(&self, key: &str, body: &[u8]) -> Result<()> {
+        self.cloud().put_new(key, body)
+    }
+
+    fn get(&self, key: &str) -> Result<Vec<u8>> {
+        self.cloud().get(key)
+    }
+}
+
 pub enum Credentials {
     Basic(String, String),
     Bearer(String),
@@ -38,7 +82,8 @@ fn hmac(key: &[u8], s: &str) -> Vec<u8> {
     h.update(s.as_bytes());
     h.finalize().into_bytes().to_vec()
 }
-fn safe(path: &str) -> bool {
+/// Relative ASCII cloud path, including the empty root and collection prefixes.
+pub fn safe_cloud_path(path: &str) -> bool {
     !path.starts_with('/')
         && path.split('/').all(|s| {
             s != "."
@@ -47,11 +92,13 @@ fn safe(path: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
         })
 }
-fn read(resp: Response, limit: usize) -> Result<Vec<u8>> {
+/// Require a successful status and enforce the limit even for chunked responses.
+pub fn read_cloud_response(resp: Response, limit: usize) -> Result<Vec<u8>> {
     ensure!(resp.status().is_success(), "cloud HTTP {}", resp.status());
     let mut b = Vec::new();
-    resp.take((limit + 1) as u64).read_to_end(&mut b)?;
-    ensure!(b.len() <= limit);
+    resp.take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut b)?;
+    ensure!(b.len() <= limit, "cloud response too large");
     Ok(b)
 }
 fn encode(s: &str) -> String {
@@ -66,7 +113,7 @@ impl Remote {
     /// WebDAV servers generally require explicit parents. S3 prefixes are implicit.
     pub fn collection(&self, path: &str) -> Result<()> {
         if matches!(self.credentials, Credentials::Basic(..)) {
-            ensure!(path.ends_with('/') && safe(path));
+            ensure!(path.ends_with('/') && safe_cloud_path(path));
             let status = self
                 .request(
                     Method::from_bytes(b"MKCOL")?,
@@ -117,7 +164,7 @@ impl Remote {
         body: &[u8],
         now: OffsetDateTime,
     ) -> Result<RequestBuilder> {
-        ensure!(safe(key));
+        ensure!(safe_cloud_path(key));
         let mut url = self.base.clone();
         if !key.is_empty() {
             url = self.base.join(key)?;
@@ -241,14 +288,14 @@ impl Cloud for Remote {
         Ok(())
     }
     fn get(&self, key: &str) -> Result<Vec<u8>> {
-        read(
+        read_cloud_response(
             self.request(Method::GET, key, "", &[], OffsetDateTime::now_utc())?
                 .send()?,
             MAX_SEGMENT,
         )
     }
     fn list(&self, prefix: &str) -> Result<Vec<String>> {
-        ensure!(safe(prefix));
+        ensure!(safe_cloud_path(prefix));
         let s3 = matches!(self.credentials, Credentials::S3 { .. });
         let mut token = String::new();
         let mut seen = HashSet::new();
@@ -269,7 +316,7 @@ impl Cloud for Remote {
                 .header("Content-Type", "application/xml")
                 .body("<d:propfind xmlns:d='DAV:'><d:prop><d:getetag/></d:prop></d:propfind>")
             };
-            let raw = String::from_utf8(read(req.send()?, 4 << 20)?)?;
+            let raw = String::from_utf8(read_cloud_response(req.send()?, 4 << 20)?)?;
             let doc =
                 roxmltree::Document::parse(&raw).context("incomplete listing: invalid XML")?;
             for node in doc
@@ -288,7 +335,7 @@ impl Cloud for Remote {
                     .decode_utf8()?
                     .into_owned()
                 };
-                if key != prefix && key.starts_with(prefix) && safe(&key) {
+                if key != prefix && key.starts_with(prefix) && safe_cloud_path(&key) {
                     keys.push(key);
                 }
             }

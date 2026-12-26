@@ -3,11 +3,13 @@ import React, {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { Icon, OfflineBanner, SlidingSegmentedControl } from "@/components/primitives";
+import type { InterfacePaper } from "@/lib/v3-tokens";
 import type {
   CustomReadingFont,
   LibraryEventEdition,
@@ -39,6 +41,7 @@ export interface PowlshawSpaceViewProps {
   readonly isLoggedIn: boolean;
   readonly isOffline: boolean;
   readonly isDark: boolean;
+  readonly interfacePaper?: InterfacePaper;
   readonly readerPrefs: ReaderTypographyPrefs;
   readonly bulletins: readonly PowlshawBulletinItem[];
   readonly salonByKind: Partial<Record<SalonKind, readonly SalonPostItem[]>>;
@@ -61,7 +64,10 @@ export interface PowlshawSpaceViewProps {
     parentReplyId?: string,
   ) => Promise<void>;
   readonly onToggleSalonLike?: (postId: string) => Promise<void>;
-  readonly onSelectLibraryEdition: (editionSlug?: string, query?: string) => void;
+  /** App owns the selected slug and corresponding works. An empty slug selects all works. */
+  readonly edition?: string;
+  readonly onSelectEdition?: (slug: string) => void | Promise<void>;
+  readonly onSelectLibraryEdition?: (editionSlug?: string, query?: string) => void | Promise<void>;
   readonly onLoadLibraryWork: (
     workSlug: string,
     chapterSlug?: string,
@@ -74,6 +80,15 @@ export interface PowlshawSpaceViewProps {
     hideStatusBar: boolean,
   ) => void;
   readonly onSavePng?: (filename: string, base64Png: string) => Promise<boolean | PngSaveResult>;
+  readonly onSharePng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly shared: boolean }>;
+  readonly onCopyPng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly copied: boolean }>;
+  readonly onSelectionMenuSuppressed?: (suppressed: boolean) => void;
   readonly isDeniedWork?: (slug: string) => boolean;
   readonly customFonts?: readonly CustomReadingFont[];
   readonly onImportCustomFont?: () => Promise<void>;
@@ -84,9 +99,19 @@ export interface PowlshawSpaceViewProps {
   readonly onClearInitialNoteDraft?: () => void;
 }
 
+// Older callers return filtered rows without a selected slug. Recover the scope
+// from those rows on remount, without keeping a second copy of App's selection.
+function catalogEdition({ edition, libraryWorks, libraryEditions }: PowlshawSpaceViewProps) {
+  if (edition !== undefined) return edition;
+  const slug = libraryWorks[0]?.editionSlug;
+  if (!libraryEditions.some((item) => item.slug !== slug && item.workCount > 0)) return "";
+  // An empty filtered response has no slug. Leave the all-works action available.
+  if (!libraryWorks.length) return undefined;
+  return slug && libraryWorks.every((work) => work.editionSlug === slug) ? slug : "";
+}
+
 export function PowlshawSpaceView(view: PowlshawSpaceViewProps) {
   const [channel, setChannel] = useState<Channel>("salon");
-  const [edition, setEdition] = useState("");
   const [target, openWork] = useState<WorkTarget | null>(null);
   const [recent, setRecent] = useState(readRecent);
   // The wishlist reader is a sibling. Its dismissal can reveal an already active catalog.
@@ -144,7 +169,7 @@ export function PowlshawSpaceView(view: PowlshawSpaceViewProps) {
         ]);
         if (result.status === "rejected") throw result.reason;
       },
-      "刷新失败，已保留原有内容 · 重试",
+      "刷新失败，点击重试",
       () => setRefreshed(true),
     );
   function selectKind(next: SalonPostItem["kind"]) {
@@ -152,6 +177,18 @@ export function PowlshawSpaceView(view: PowlshawSpaceViewProps) {
     if (!view.salonLoadingByKind?.[next])
       void requests[next].run(() => view.onSelectSalonKind(next), "展厅内容加载失败，请重试。");
   }
+  const handledDraft = useRef<string | null>(null);
+  const acceptNoteDraft = useEffectEvent(() => {
+    openWork(null);
+    setDetail(null);
+    selectKind("note");
+  });
+  useEffect(() => {
+    const draft = view.initialNoteDraft ?? null;
+    if (draft === handledDraft.current) return;
+    handledDraft.current = draft;
+    if (draft) acceptNoteDraft();
+  }, [view.initialNoteDraft]);
   function follow(post: SalonTarget) {
     openWork(null);
     selectKind(post.kind);
@@ -159,43 +196,47 @@ export function PowlshawSpaceView(view: PowlshawSpaceViewProps) {
   }
   return (
     <div className="mx-auto w-full min-w-0 max-w-[980px] px-4 pt-3 pb-8 sm:px-7">
-      <header className="mb-4 grid min-h-[54px] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center [container-type:inline-size]">
-        <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="ps-display-title m-0 shrink-0 text-[24px] whitespace-nowrap">破晓</h1>
-          <span className="ps-latin-eyebrow hidden truncate text-[var(--ink-muted)] sm:inline">
-            始于 2017 年
-          </span>
-        </div>
-        <div className="w-[clamp(100px,calc(100cqi-176px),160px)]">
-          <SlidingSegmentedControl
-            ariaLabel="破晓分区"
-            value={channel}
-            onChange={changeSection}
-            options={[
-              { value: "salon", label: "展厅" },
-              { value: "library", label: "文库" },
-            ]}
-          />
-        </div>
-        <div className="relative justify-self-end">
-          <button
-            type="button"
-            aria-label={refresh.pending ? "正在刷新破晓内容" : "刷新破晓内容"}
-            aria-busy={busy}
-            disabled={busy}
-            onClick={reload}
-            className={control}
-          >
-            <Icon name="refresh" size={18} className={refresh.pending ? "ps-spin-smooth" : ""} />
-          </button>
-          <span
-            role="status"
-            className="ps-ui-label absolute top-full right-0 text-[12px] whitespace-nowrap text-[var(--ink-secondary)]"
-          >
-            {refreshed && "刷新完成"}
-          </span>
-        </div>
-      </header>
+      <div className="@container mb-4 bg-[var(--bg-page)]">
+        <header className="grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-[var(--border-hair)] @max-[352px]:grid-cols-[minmax(0,1fr)_auto] @max-[352px]:grid-rows-[44px_auto] @max-[352px]:gap-y-1 @max-[352px]:pb-2">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h1 className="ps-display-title m-0 shrink-0 text-[22px] leading-none whitespace-nowrap">
+              破晓
+            </h1>
+            <span className="ps-latin-eyebrow hidden truncate text-[var(--ink-muted)] sm:inline">
+              EST. 2017
+            </span>
+          </div>
+          <div className="w-[152px] shrink-0 sm:w-[176px] @max-[352px]:col-span-full @max-[352px]:row-start-2 @max-[352px]:w-full">
+            <SlidingSegmentedControl
+              ariaLabel="破晓分区"
+              value={channel}
+              onChange={changeSection}
+              options={[
+                { value: "salon", label: "展厅" },
+                { value: "library", label: "文库" },
+              ]}
+            />
+          </div>
+          <div className="relative flex shrink-0 items-center justify-end @max-[352px]:col-start-2 @max-[352px]:row-start-1">
+            <button
+              type="button"
+              aria-label={refresh.pending ? "正在刷新破晓内容" : "刷新破晓内容"}
+              aria-busy={busy}
+              disabled={busy}
+              onClick={reload}
+              className={control}
+            >
+              <Icon name="refresh" size={18} className={refresh.pending ? "ps-spin-smooth" : ""} />
+            </button>
+            <span
+              role="status"
+              className="ps-ui-label absolute top-full right-0 text-[12px] whitespace-nowrap text-[var(--ink-secondary)] @max-[352px]:static @max-[352px]:order-first"
+            >
+              {refreshed && "刷新完成"}
+            </span>
+          </div>
+        </header>
+      </div>
       <BulletinsSheet items={view.bulletins} />
       {view.isOffline && (
         <div className="mb-4">
@@ -230,8 +271,10 @@ export function PowlshawSpaceView(view: PowlshawSpaceViewProps) {
         recent={recent}
         onRead={openWork}
         view={view}
-        edition={edition}
-        onEdition={setEdition}
+        edition={catalogEdition(view)}
+        onSelectEdition={
+          view.onSelectEdition ?? ((slug) => view.onSelectLibraryEdition?.(slug || undefined))
+        }
         loading={busy}
         refresh={reload}
       />

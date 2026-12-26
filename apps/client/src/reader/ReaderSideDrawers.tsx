@@ -11,6 +11,7 @@ import {
   type SetStateAction,
 } from "react";
 import { editableMark } from "./ReaderSelection";
+import { BUBBLE_BODY_MAX_LENGTH, PERSONAL_NOTE_MAX_LENGTH } from "./NoteQuickEditor";
 import { resolveNoteJumpTarget } from "./readerAnchor";
 import {
   buildContentsIndex,
@@ -19,6 +20,7 @@ import {
   initialChapterWindow,
 } from "./contentsIndex";
 import { WarmDialog, WarmDrawer } from "@/components/primitives";
+import { useBackHandler } from "@/ports/client-port";
 import type { ReaderChapter, ReaderHighlightMark, SearchHit } from "@/ports/types";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { PinnedReaderPane, type ReaderPaneMode } from "./PinnedReaderPane";
@@ -32,10 +34,30 @@ type Props = {
   close: () => void;
   jump: (location: NonNullable<UnifiedReaderViewProps["initialLocation"]>) => void;
   paneMode?: ReaderPaneMode;
+  noteEdits?: NoteEdits;
   openMemo: () => void;
+  openExcerpt: (mark: ReaderHighlightMark) => void;
 };
 type Subject = Pick<Props, "reader" | "chapter" | "jump">;
 type Bubble = UnifiedReaderViewProps["coReadingBubbles"][number];
+
+// Several notes may be open at once. Track unsaved edits without lifting
+// their text into the reader or losing it when a pane is pinned.
+export function createNoteEdits() {
+  const dirty = new Set<symbol>();
+  return {
+    register() {
+      const id = Symbol();
+      dirty.add(id);
+      return () => {
+        dirty.delete(id);
+      };
+    },
+    confirmClose: () => !dirty.size || window.confirm("笔记尚未保存，确定要放弃修改吗？"),
+  };
+}
+type NoteEdits = ReturnType<typeof createNoteEdits>;
+const NoteEditsContext = createContext<NoteEdits | undefined>(undefined);
 
 export type BubbleDraft = { readonly text: string };
 type DraftMap = ReadonlyMap<string, BubbleDraft>;
@@ -282,7 +304,11 @@ function Contents({ reader, chapter, jump }: Subject) {
           {!markers.bookmarks.length && <p>还没有书签</p>}
           {markers.bookmarks.map((b) => (
             <div className="reader-row flex items-center" key={b.id}>
-              <button type="button" className="reader-entry" onClick={() => jump(b)}>
+              <button
+                type="button"
+                className="reader-entry"
+                onClick={() => jump({ ...b, startUtf16: b.offsetUtf16 ?? 0 })}
+              >
                 <strong>{b.chapterTitle}</strong>
                 <span>{b.excerpt}</span>
               </button>
@@ -291,9 +317,14 @@ function Contents({ reader, chapter, jump }: Subject) {
                 label={`删除书签 · ${b.chapterTitle}`}
                 run={() =>
                   reader.onToggleBookmark({
+                    bookmarkId: b.bookmarkId ?? b.id,
                     chapterIndex: b.chapterIndex,
                     chapterKey: b.chapterKey,
                     chapterTitle: b.chapterTitle,
+                    ...(b.paragraphIndex !== undefined && {
+                      paragraphIndex: b.paragraphIndex,
+                      offsetUtf16: b.offsetUtf16 ?? 0,
+                    }),
                     excerpt: b.excerpt,
                   })
                 }
@@ -495,7 +526,8 @@ function BookSearch({
 }
 
 function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
-  const [draft, setDraft] = useState(reader.book.bookMemo ?? "");
+  const [initial] = useState(reader.book.bookMemo ?? "");
+  const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const submitted = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -505,9 +537,11 @@ function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
   }, []);
 
   function dismiss() {
-    submitted.current = null;
+    if (submitted.current !== null) return;
+    if (draft !== initial && !window.confirm("全书备忘尚未保存，确定要放弃修改吗？")) return;
     close();
   }
+  useBackHandler(true, dismiss);
 
   async function save() {
     if (submitted.current !== null) return;
@@ -524,7 +558,7 @@ function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
     }
     if (submitted.current !== draft) return;
     reader.onNotify("全书备忘已保存", "success");
-    dismiss();
+    close();
   }
 
   return (
@@ -541,7 +575,7 @@ function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
         placeholder="记录人物关系、线索或阅读随想…"
       />
       <div className="mt-3 flex justify-end gap-3">
-        <button type="button" className="reader-action" onClick={dismiss}>
+        <button type="button" className="reader-action" onClick={dismiss} disabled={saving}>
           取消
         </button>
         <button type="button" className="reader-action" onClick={save} disabled={saving}>
@@ -556,12 +590,24 @@ function PersonalMark({
   reader,
   mark,
   jump,
-}: {
-  reader: UnifiedReaderViewProps;
+  openExcerpt,
+}: Pick<Props, "reader" | "jump" | "openExcerpt"> & {
   mark: ReaderHighlightMark;
-  jump: Props["jump"];
 }) {
-  const [draft, setDraft] = useState<{ text: string } | null>(null);
+  const edits = useContext(NoteEditsContext);
+  const [draft, setDraft] = useState<{ text: string; initial: string } | null>(null);
+  const dirty = draft !== null && draft.text !== draft.initial;
+  useLayoutEffect(() => {
+    if (dirty) return edits?.register();
+  }, [dirty, edits]);
+  const coReading = reader.book.origin === "coreading";
+  const published = coReading && mark.visibility === "public";
+  const limit = coReading ? BUBBLE_BODY_MAX_LENGTH : PERSONAL_NOTE_MAX_LENGTH;
+  const tooLong = (draft?.text.length ?? 0) > limit;
+  const cancel = () => {
+    if (dirty && !window.confirm("笔记尚未保存，确定要放弃修改吗？")) return;
+    setDraft(null);
+  };
   return (
     <article className="reader-row">
       <button
@@ -591,36 +637,51 @@ function PersonalMark({
       </button>
       {draft !== null ? (
         <>
+          {published && <p className="ps-ui-label">这里只修改本机笔记，已发布的批注保持原样。</p>}
           <textarea
             autoFocus
             className="reader-field"
             aria-label="编辑笔记内容"
+            aria-invalid={tooLong}
             value={draft.text}
-            onChange={(e) => setDraft({ text: e.target.value })}
+            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
           />
+          {tooLong && <p role="alert">内容超过 {limit} 个字符，请缩短后再保存。</p>}
           <div className="flex justify-end gap-2">
-            <button type="button" className="reader-action" onClick={() => setDraft(null)}>
+            <button type="button" className="reader-action" onClick={cancel}>
               取消
             </button>
             <Submit
               reader={reader}
+              disabled={tooLong}
               run={async () => {
+                if (tooLong) return;
                 // Preserve the original anchor, even while a different chapter is on screen.
                 const source = editableMark(mark);
                 await reader.onUpsertMark({ ...source, note: draft.text.trim() });
-                setDraft((current) => (current === draft ? null : current));
+                setDraft((current) =>
+                  !current || current === draft ? null : { ...current, initial: draft.text.trim() },
+                );
+                if (published) reader.onNotify("已保存本机笔记，已发布的批注未修改。");
               }}
             >
-              保存笔记
+              {published ? "保存本机笔记" : "保存笔记"}
             </Submit>
           </div>
         </>
       ) : mark.anchorState !== "detached" ? (
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          {mark.anchorState === "attached" &&
+            mark.bookId === reader.book.id &&
+            mark.exact.trim() && (
+              <button type="button" className="reader-action" onClick={() => openExcerpt(mark)}>
+                书摘图
+              </button>
+            )}
           <button
             type="button"
             className="reader-action"
-            onClick={() => setDraft({ text: mark.note })}
+            onClick={() => setDraft({ text: mark.note, initial: mark.note })}
           >
             编辑笔记
           </button>
@@ -633,7 +694,11 @@ function PersonalMark({
   );
 }
 
-function PersonalNotes({ reader, jump }: Pick<Props, "reader" | "jump">) {
+function PersonalNotes({
+  reader,
+  jump,
+  openExcerpt,
+}: Pick<Props, "reader" | "jump" | "openExcerpt">) {
   const groups = useMemo(() => {
     const byChapter = new Map<number, ReaderHighlightMark[]>();
     for (const mark of reader.marks) {
@@ -652,14 +717,13 @@ function PersonalNotes({ reader, jump }: Pick<Props, "reader" | "jump">) {
           key={(mark.partition ?? "legacy") + ":" + mark.id}
           reader={reader}
           jump={jump}
+          openExcerpt={openExcerpt}
           mark={mark}
         />
       ))}
     </section>
   ));
 }
-
-const maxBubbleBodyLength = 2000;
 
 function Composer({
   reader,
@@ -681,7 +745,7 @@ function Composer({
   const quoteText = text.slice(0, 180).replace(/[\uD800-\uDBFF]$/, "");
   const label = whole ? "写整章批注" : `写第 ${paragraphIndex + 1} 段批注`;
   const body = draft?.text.trim() ?? "";
-  const tooLong = body.length > maxBubbleBodyLength;
+  const tooLong = (draft?.text.length ?? 0) > BUBBLE_BODY_MAX_LENGTH;
   return (
     <div className="my-3">
       <textarea
@@ -693,7 +757,9 @@ function Composer({
         value={draft?.text ?? ""}
         onChange={(e) => write(e.target.value)}
       />
-      {tooLong && <p role="alert">批注不能超过 2000 个字符，请缩短后再发送。</p>}
+      {tooLong && (
+        <p role="alert">批注不能超过 {BUBBLE_BODY_MAX_LENGTH} 个字符，请缩短后再发送。</p>
+      )}
       <div className="flex justify-end">
         <Submit
           reader={reader}
@@ -852,9 +918,10 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
     bubble.id,
   );
   const [collapsed, setCollapsed] = useState(false);
-  const replyOpen = !!draft && !collapsed && bubble.visibility === "public";
+  const withdrawn = bubble.isWithdrawnPlaceholder || bubble.revision === 2;
+  const replyOpen = !withdrawn && !!draft && !collapsed && bubble.visibility === "public";
   const body = draft?.text.trim() ?? "";
-  const tooLong = body.length > maxBubbleBodyLength;
+  const tooLong = (draft?.text.length ?? 0) > BUBBLE_BODY_MAX_LENGTH;
   function jumpToLocation() {
     const { paragraphIndex, quoteText } = bubble;
     const whole = paragraphIndex === -1;
@@ -895,15 +962,17 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
           {r.authorName} · {r.body}
         </p>
       ))}
-      <ThreadActions
-        reader={reader}
-        bubble={bubble}
-        replyOpen={replyOpen}
-        toggleReply={() => {
-          if (!draft) write("");
-          setCollapsed(replyOpen);
-        }}
-      />
+      {!withdrawn && (
+        <ThreadActions
+          reader={reader}
+          bubble={bubble}
+          replyOpen={replyOpen}
+          toggleReply={() => {
+            if (!draft) write("");
+            setCollapsed(replyOpen);
+          }}
+        />
+      )}
       {replyOpen && (
         <div className="mt-2 flex items-center gap-2">
           <input
@@ -927,7 +996,9 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
           </Submit>
         </div>
       )}
-      {replyOpen && tooLong && <p role="alert">回复不能超过 2000 个字符，请缩短后再发送。</p>}
+      {replyOpen && tooLong && (
+        <p role="alert">回复不能超过 {BUBBLE_BODY_MAX_LENGTH} 个字符，请缩短后再发送。</p>
+      )}
     </article>
   );
 }
@@ -994,8 +1065,15 @@ function Discussion({
   );
 }
 
-function Notes({ reader, chapter, jump, openMemo }: Subject & Pick<Props, "openMemo">) {
+function Notes({
+  reader,
+  chapter,
+  jump,
+  openMemo,
+  openExcerpt,
+}: Subject & Pick<Props, "openMemo" | "openExcerpt">) {
   const [shared, setShared] = useState(false);
+  const edits = useContext(NoteEditsContext);
   return (
     <>
       <details className="mb-3 border-b border-[var(--border-hair)]">
@@ -1006,12 +1084,18 @@ function Notes({ reader, chapter, jump, openMemo }: Subject & Pick<Props, "openM
         </button>
       </details>
       {reader.book.origin === "coreading" && (
-        <Tabs labels={["我的笔记", "共读批注"]} second={shared} select={setShared} />
+        <Tabs
+          labels={["我的笔记", "共读批注"]}
+          second={shared}
+          select={(next) => {
+            if (next !== shared && edits?.confirmClose() !== false) setShared(next);
+          }}
+        />
       )}
       {shared ? (
         <Discussion key={chapter.key} reader={reader} chapter={chapter} jump={jump} />
       ) : (
-        <PersonalNotes reader={reader} jump={jump} />
+        <PersonalNotes reader={reader} jump={jump} openExcerpt={openExcerpt} />
       )}
     </>
   );
@@ -1102,7 +1186,9 @@ export function ReaderSideDrawers(props: Props) {
       {panel === "toc" ? (
         <Contents key={reader.book.id} {...props} />
       ) : panel === "notes" ? (
-        <Notes {...props} />
+        <NoteEditsContext value={props.noteEdits}>
+          <Notes {...props} />
+        </NoteEditsContext>
       ) : panel === "search" ? (
         <BookSearch reader={reader} jump={jump} />
       ) : "term" in panel ? (

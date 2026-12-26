@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,7 +8,7 @@ import {
 } from "react";
 import { Icon, WarmDialog } from "@/components/primitives";
 import { isTauriRuntime, useBackHandler } from "@/ports/client-port";
-import type { PngSaveResult } from "@/ports/types";
+import type { PngSaveResult, ReaderHighlightMark } from "@/ports/types";
 
 type ExcerptThemeKey = "washi" | "vermilion" | "inkstone" | "celadon";
 
@@ -72,18 +73,36 @@ export interface ExcerptSourceAccess {
   readonly revoked?: boolean;
   readonly heimuLocked?: boolean;
   readonly canShareNote?: boolean;
+  /** Saved highlights must still identify the book and the exact quoted text. */
+  readonly mark?: Pick<ReaderHighlightMark, "exact" | "bookId" | "anchorState">;
 }
 
 const MAX_QUOTE_LENGTH = 520;
 const MAX_CARD_HEIGHT = 4096;
 const CARD_FIXED_HEIGHT = 388;
 const QUOTE_LINE_HEIGHT = 58;
+const TITLE_FONT = '500 24px "Noto Serif SC", serif';
+const BYLINE_FONT = "400 20px sans-serif";
+const TITLE_LINE_HEIGHT = 36;
+const BYLINE_LINE_HEIGHT = 30;
+const excerptUnavailable = "这段引文暂时无法制作书摘图";
 const HIDDEN_TEXT = /\[\/?黑幕\]|data-heimu|ps-block-heimu/iu;
 
 /** A null result means the full quote can be shown. Never shorten it for export. */
 export function validateExcerptSource(
   source: ExcerptSourceAccess & { readonly quote: string },
 ): string | null {
+  const { mark } = source;
+  if (
+    "mark" in source &&
+    !(
+      mark?.exact?.trim() &&
+      mark.exact === source.quote &&
+      mark.bookId?.trim() &&
+      mark.anchorState !== "detached"
+    )
+  )
+    return excerptUnavailable;
   if (
     source.available !== true ||
     source.revoked ||
@@ -91,7 +110,7 @@ export function validateExcerptSource(
     source.heimuLocked ||
     HIDDEN_TEXT.test(source.quote)
   ) {
-    return "这段引文暂时无法制作书摘图";
+    return excerptUnavailable;
   }
   if (!source.quote.trim()) return "请选择引文";
   if (
@@ -154,7 +173,7 @@ export function wrapKinsokuLines(
       if (measure(carry) <= safeWidth) {
         parts = [carry];
       } else {
-        if (!before) lines.push(previous);
+        lines.push(previous);
         parts = [char];
       }
     } else {
@@ -166,14 +185,47 @@ export function wrapKinsokuLines(
   return lines.length > 0 ? lines : [""];
 }
 
-async function canvasPng(canvas: HTMLCanvasElement): Promise<string> {
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return canvas.toDataURL("image/png").split(",")[1] ?? "";
-  const data = await blob.arrayBuffer();
-  let binary = "";
-  const bytes = new Uint8Array(data);
-  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!);
-  return btoa(binary);
+type CardKind = "excerpt" | "finis";
+type CardAction = "share" | "copy" | "save";
+type DrawCard = (canvas: HTMLCanvasElement) => string | null;
+
+interface CardPng {
+  readonly filename: string;
+  readonly base64: string;
+  readonly blob: Blob;
+}
+
+async function renderCardPng(
+  kind: CardKind,
+  draw: DrawCard,
+  signal: AbortSignal,
+): Promise<CardPng | string> {
+  await document.fonts?.ready;
+  signal.throwIfAborted();
+  const canvas = document.createElement("canvas");
+  try {
+    const error = draw(canvas);
+    if (error) return error;
+    const filename = `powlshaw-${kind}-${Date.now()}.png`;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    signal.throwIfAborted();
+    if (!blob) {
+      const base64 = canvas.toDataURL("image/png").split(",")[1];
+      if (!base64) throw new Error("PNG encoding failed");
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      return { filename, base64, blob: new Blob([bytes], { type: "image/png" }) };
+    }
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+      reader.onerror = reader.onabort = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    if (!base64) throw new Error("PNG encoding failed");
+    return { filename, base64, blob };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 function downloadBase64(filename: string, base64: string) {
@@ -217,26 +269,213 @@ async function saveCardPng(
   }
 }
 
-export interface ExcerptCardModalProps {
+interface CardPngProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly bookTitle: string;
+  readonly onSavePng?: SavePng;
+  readonly onSharePng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<
+    | { readonly shared: boolean; readonly cancelled?: boolean }
+    | { readonly cancelled: true; readonly shared?: false }
+  >;
+  readonly onCopyPng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly copied: boolean }>;
+}
+
+const shareUnsupported = "当前设备不支持直接分享，可复制或保存图片";
+const copyUnsupported = "当前设备不支持复制图片，请保存或分享";
+
+function isShareCancelled(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (("name" in error && error.name === "AbortError") ||
+      ("cancelled" in error && error.cancelled === true))
+  );
+}
+
+function isUnsupportedAction(error: unknown) {
+  const details =
+    typeof error === "object" && error !== null
+      ? [
+          "name" in error && error.name,
+          "code" in error && error.code,
+          "message" in error && error.message,
+        ]
+      : [error];
+  return details.some(
+    (value) =>
+      typeof value === "string" &&
+      /(?:^|[\s_-])(?:unsupported|not[ _-]?supported(?:error)?|unimplemented|not[ _-]?implemented)(?:$|[\s_:-])/iu.test(
+        value,
+      ),
+  );
+}
+
+async function exportCardPng(
+  action: CardAction,
+  { filename, base64, blob }: CardPng,
+  { onSharePng, onCopyPng, onSavePng, bookTitle: title }: CardPngProps,
+  canExport: () => boolean,
+) {
+  if (!canExport()) return "图片已失效，请重新打开";
+  if (action === "save") return saveCardPng(filename, base64, onSavePng, canExport);
+
+  if (action === "share") {
+    if (onSharePng) {
+      try {
+        const result = await onSharePng(filename, base64);
+        if (result.cancelled) return "已取消分享";
+        if (result.shared) return "图片已分享";
+      } catch (error) {
+        if (isShareCancelled(error)) return "已取消分享";
+        if (!isUnsupportedAction(error)) throw error;
+      }
+    }
+    if (!canExport()) return "图片已失效，请重新打开";
+    if (typeof File === "undefined" || !navigator.share) return shareUnsupported;
+    const files = [new File([blob], filename, { type: "image/png" })];
+    if (!navigator.canShare?.({ files })) return shareUnsupported;
+    await navigator.share({ files, title });
+    return "图片已分享";
+  }
+
+  if (onCopyPng) {
+    try {
+      if ((await onCopyPng(filename, base64)).copied) return "图片已复制";
+    } catch (error) {
+      if (!isUnsupportedAction(error)) throw error;
+    }
+  }
+  if (!canExport()) return "图片已失效，请重新打开";
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return copyUnsupported;
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  return "图片已复制";
+}
+
+const pngButton =
+  "ps-ui-label min-h-[44px] min-w-[44px] cursor-pointer rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 py-2 text-[13px] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)] disabled:cursor-wait disabled:opacity-60";
+
+function useCardPng(kind: CardKind, props: CardPngProps, draw: DrawCard, allowed?: () => boolean) {
+  const [png, setPng] = useState<CardPng | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const current = useRef<AbortController | null>(null);
+
+  // Encode before the tap so browser share and clipboard calls keep user activation.
+  useLayoutEffect(() => {
+    setPng(null);
+    setMessage("");
+    setBusy(false);
+    if (!props.open) return;
+    const job = new AbortController();
+    current.current = job;
+    void renderCardPng(kind, draw, job.signal)
+      .then((result) => {
+        if (job.signal.aborted) return;
+        if (typeof result === "string") setMessage(result);
+        else setPng(result);
+      })
+      .catch(() => {
+        if (!job.signal.aborted) setMessage("图片生成失败，请重试");
+      });
+    return () => job.abort();
+  }, [kind, draw, props.open]);
+
+  const close = () => {
+    current.current?.abort();
+    props.onClose();
+  };
+
+  const run = async (action: CardAction) => {
+    const job = current.current;
+    if (!png || busy || !job || job.signal.aborted) return;
+    const canExport = () => !job.signal.aborted && (!allowed || allowed());
+    setBusy(true);
+    setMessage("");
+    try {
+      const status = await exportCardPng(action, png, props, canExport);
+      if (!job.signal.aborted) setMessage(status);
+    } catch (error) {
+      if (job.signal.aborted) return;
+      if (action === "share" && isShareCancelled(error)) {
+        setMessage("已取消分享");
+      } else if (action === "share") {
+        setMessage(isUnsupportedAction(error) ? shareUnsupported : "图片分享失败，请重试");
+      } else if (action === "copy") {
+        setMessage(isUnsupportedAction(error) ? copyUnsupported : "图片复制失败，请重试");
+      } else setMessage("图片保存失败，请重试");
+    } finally {
+      if (!job.signal.aborted) setBusy(false);
+    }
+  };
+
+  const disabled = busy || !png;
+  const actions = (
+    <>
+      <div role="status" className="ps-ui-label min-h-5 text-[13px] text-[var(--ink-secondary)]">
+        {message || (!png ? "正在生成图片…" : "")}
+      </div>
+      <div className={`grid gap-2 ${kind === "excerpt" ? "grid-cols-3" : "grid-cols-2"}`}>
+        <button
+          type="button"
+          className={pngButton}
+          disabled={disabled}
+          onClick={() => void run("share")}
+        >
+          分享图片
+        </button>
+        {kind === "excerpt" && (
+          <button
+            type="button"
+            className={pngButton}
+            disabled={disabled}
+            onClick={() => void run("copy")}
+          >
+            复制图片
+          </button>
+        )}
+        <button
+          type="button"
+          className={pngButton}
+          disabled={disabled}
+          onClick={() => void run("save")}
+        >
+          保存图片
+        </button>
+      </div>
+    </>
+  );
+  return { actions, busy, close };
+}
+
+export interface ExcerptCardModalProps extends CardPngProps {
   readonly quote: string;
   readonly source?: ExcerptSourceAccess;
   readonly note?: string;
-  readonly bookTitle: string;
   readonly author?: string;
   readonly chapterTitle?: string;
-  readonly onSavePng?: SavePng;
 }
 
 export function ExcerptCardModal(props: ExcerptCardModalProps) {
   if (!props.open) return null;
-  // Existing reader and notes callers already supply a permitted selection.
-  const source = props.source ?? { visibility: "public", available: true, canShareNote: true };
-  const error = validateExcerptSource({ ...source, quote: props.quote });
-  if (error) {
+  const { source } = props;
+  const error = source
+    ? validateExcerptSource({ ...source, quote: props.quote })
+    : excerptUnavailable;
+  if (!source || error !== null) {
     return (
-      <WarmDialog open onClose={props.onClose} title="书摘图">
+      <WarmDialog
+        open
+        onClose={props.onClose}
+        title="书摘图"
+        widthClass="w-[min(460px,calc(100vw-24px))] rounded-[2px]! [&_.ps-touch-btn]:rounded-[2px]!"
+      >
         <p role="alert" className="ps-ui-label text-[14px] text-[var(--ink-secondary)]">
           {error}
         </p>
@@ -244,7 +483,9 @@ export function ExcerptCardModal(props: ExcerptCardModalProps) {
     );
   }
   const note =
-    source.canShareNote && props.note && !HIDDEN_TEXT.test(props.note) ? props.note.trim() : "";
+    source.canShareNote === true && props.note && !HIDDEN_TEXT.test(props.note)
+      ? props.note.trim()
+      : "";
   return (
     <ExcerptPreview
       key={JSON.stringify([props.quote, props.bookTitle, props.author, props.chapterTitle, note])}
@@ -255,62 +496,45 @@ export function ExcerptCardModal(props: ExcerptCardModalProps) {
   );
 }
 
-function ExcerptPreview({
-  onClose,
-  quote,
-  source,
-  note: permittedNote,
-  bookTitle,
-  author,
-  chapterTitle,
-  onSavePng,
-}: ExcerptCardModalProps & { source: ExcerptSourceAccess }) {
+function ExcerptPreview(props: ExcerptCardModalProps & { source: ExcerptSourceAccess }) {
+  const { quote, source, note: permittedNote, bookTitle, author, chapterTitle } = props;
   const [themeKey, setThemeKey] = useState<ExcerptThemeKey>("washi");
   const [includeNote, setIncludeNote] = useState(false);
   const note = includeNote ? permittedNote : "";
   const { title, byline } = formatExcerptAttribution(bookTitle, author, chapterTitle);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
-  const pending = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => pending.current?.abort(), []);
   const theme = EXCERPT_THEMES.find((item) => item.key === themeKey) ?? EXCERPT_THEMES[0]!;
 
-  const exportPng = async () => {
-    if (pending.current) return;
-    const job = new AbortController();
-    pending.current = job;
-    const canExport = () => !job.signal.aborted && !validateExcerptSource({ ...source, quote });
-    setMessage("");
-    setSaving(true);
-    const canvas = document.createElement("canvas");
-    try {
-      if (document.fonts?.ready) await document.fonts.ready;
-      if (!canExport()) return;
+  const draw = useCallback(
+    (canvas: HTMLCanvasElement) => {
       const width = 1080;
       const margin = 96;
       const quoteWidth = width - margin * 2;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error();
+      const measure = (text: string) => ctx.measureText(text).width;
       ctx.font = '400 34px "Noto Serif SC", "Zhuque Fangsong", serif';
-      const lines = wrapKinsokuLines(quote, (value) => ctx.measureText(value).width, quoteWidth);
+      const lines = wrapKinsokuLines(quote, measure, quoteWidth);
       ctx.font = '400 24px "Zhuque Fangsong", "Noto Serif SC", serif';
       const noteLines = note?.trim()
-        ? wrapKinsokuLines(
-            `批注：${note.trim()}`,
-            (value) => ctx.measureText(value).width,
-            quoteWidth,
-          )
+        ? wrapKinsokuLines(`批注：${note.trim()}`, measure, quoteWidth)
         : [];
+      ctx.font = TITLE_FONT;
+      const titleLines = title ? wrapKinsokuLines(title, measure, quoteWidth) : [];
+      ctx.font = BYLINE_FONT;
+      const bylineLines = byline ? wrapKinsokuLines(byline, measure, quoteWidth) : [];
+      const footerHeight =
+        titleLines.length * TITLE_LINE_HEIGHT + bylineLines.length * BYLINE_LINE_HEIGHT;
       const noteHeight = noteLines.length > 0 ? noteLines.length * 38 + 30 : 0;
+      // The fixed height already reserves one row each for the title and byline.
+      const extraHeight = Math.max(0, footerHeight - TITLE_LINE_HEIGHT - BYLINE_LINE_HEIGHT);
       const height = Math.max(
         720,
-        CARD_FIXED_HEIGHT + lines.length * QUOTE_LINE_HEIGHT + noteHeight,
+        CARD_FIXED_HEIGHT + lines.length * QUOTE_LINE_HEIGHT + noteHeight + extraHeight,
       );
       if (height > MAX_CARD_HEIGHT) {
-        setMessage(
-          noteHeight && height - noteHeight <= MAX_CARD_HEIGHT ? "请取消附上批注" : "请缩短引文",
-        );
-        return;
+        return noteHeight && height - noteHeight <= MAX_CARD_HEIGHT
+          ? "请取消附上批注"
+          : "请缩短引文";
       }
       canvas.width = width;
       canvas.height = height;
@@ -345,44 +569,46 @@ function ExcerptPreview({
           y += 38;
         }
       }
-      if (title || byline) {
+      if (footerHeight) {
+        let footerY = height - 80 - footerHeight;
         ctx.strokeStyle = theme.border;
         ctx.beginPath();
-        ctx.moveTo(margin, height - 126);
-        ctx.lineTo(width - margin, height - 126);
+        ctx.moveTo(margin, footerY);
+        ctx.lineTo(width - margin, footerY);
         ctx.stroke();
+        ctx.textAlign = "left";
         ctx.fillStyle = theme.fg;
-        ctx.font = '500 24px "Noto Serif SC", serif';
-        ctx.fillText(title, margin, height - 88, quoteWidth);
+        ctx.font = TITLE_FONT;
+        for (const line of titleLines) {
+          footerY += TITLE_LINE_HEIGHT;
+          ctx.fillText(line, margin, footerY);
+        }
         ctx.fillStyle = theme.muted;
-        ctx.font = "400 20px sans-serif";
-        ctx.fillText(byline, margin, height - 58, quoteWidth);
+        ctx.font = BYLINE_FONT;
+        for (const line of bylineLines) {
+          footerY += BYLINE_LINE_HEIGHT;
+          ctx.fillText(line, margin, footerY);
+        }
       }
-      const filename = `powlshaw-excerpt-${Date.now()}.png`;
-      const base64 = await canvasPng(canvas);
-      if (!canExport()) return;
-      const status = await saveCardPng(filename, base64, onSavePng, canExport);
-      if (!job.signal.aborted) setMessage(status);
-    } catch {
-      if (!job.signal.aborted) setMessage("图片保存失败，请重试");
-    } finally {
-      canvas.width = canvas.height = 0;
-      pending.current = null;
-      if (!job.signal.aborted) setSaving(false);
-    }
-  };
+      return null;
+    },
+    [quote, note, theme, title, byline],
+  );
+  const { actions, busy, close } = useCardPng("excerpt", props, draw, () => {
+    const access = { ...source, quote };
+    return validateExcerptSource(access) === null && (!note || access.canShareNote === true);
+  });
 
   return (
     <WarmDialog
       open
-      onClose={onClose}
-      title="生成破晓书摘图"
-      subtitle="选择纸色，保存高清书摘图"
-      widthClass="w-[min(560px,calc(100vw-24px))]"
+      onClose={close}
+      title="书摘图"
+      widthClass="w-[min(560px,calc(100vw-24px))] rounded-[2px]! [&_.ps-touch-btn]:rounded-[2px]!"
     >
       <div className="flex flex-col gap-4">
         <div
-          className="rounded-[14px] p-6"
+          className="rounded-[2px] p-6"
           style={{
             backgroundColor: theme.bg,
             color: theme.fg,
@@ -390,7 +616,7 @@ function ExcerptPreview({
           }}
         >
           <div className="mb-4 flex items-center gap-2.5">
-            <span className="h-4 w-[3px] rounded-full" style={{ backgroundColor: theme.accent }} />
+            <span className="h-4 w-[3px] rounded-[2px]" style={{ backgroundColor: theme.accent }} />
             <span className="ps-latin-eyebrow" style={{ color: theme.muted }}>
               POWLSHAW · EXCERPT
             </span>
@@ -408,7 +634,7 @@ function ExcerptPreview({
           ) : null}
           {(title || byline) && (
             <div
-              className="mt-5 flex flex-wrap items-baseline justify-between gap-2 border-t pt-3 text-[12.5px] [overflow-wrap:anywhere]"
+              className="mt-5 flex flex-col gap-1 border-t pt-3 text-left text-[12.5px] whitespace-pre-wrap [line-break:strict] [overflow-wrap:anywhere]"
               style={{ borderColor: theme.border }}
             >
               {title && <span className="ps-display-title">{title}</span>}
@@ -417,15 +643,12 @@ function ExcerptPreview({
           )}
         </div>
         {permittedNote && (
-          <label className="ps-ui-label flex min-h-11 cursor-pointer items-center gap-2 text-[14px]">
+          <label className="ps-ui-label flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-2 text-[14px]">
             <input
               type="checkbox"
               checked={includeNote}
-              disabled={saving}
-              onChange={(event) => {
-                setIncludeNote(event.currentTarget.checked);
-                setMessage("");
-              }}
+              disabled={busy}
+              onChange={(event) => setIncludeNote(event.currentTarget.checked)}
             />
             附上批注
           </label>
@@ -436,81 +659,33 @@ function ExcerptPreview({
               key={item.key}
               type="button"
               aria-pressed={item.key === themeKey}
-              disabled={saving}
-              onClick={() => {
-                setThemeKey(item.key);
-                setMessage("");
-              }}
-              className={`ps-ui-label flex min-h-11 flex-col items-center gap-1.5 rounded-[11px] border p-2 text-[12px] cursor-pointer ${item.key === themeKey ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]" : "border-[var(--ps-border-card)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)]"}`}
+              disabled={busy}
+              onClick={() => setThemeKey(item.key)}
+              className={`ps-ui-label flex min-h-[44px] min-w-[44px] flex-col items-center gap-1.5 rounded-[2px] border p-2 text-[12px] cursor-pointer ${item.key === themeKey ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]" : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)]"}`}
             >
               <span
-                className="h-5 w-full rounded-[6px] border"
+                className="h-5 w-full rounded-[2px] border"
                 style={{ backgroundColor: item.bg, borderColor: item.border }}
               />
               {item.label}
             </button>
           ))}
         </div>
-        {message && (
-          <span role="status" className="ps-ui-label text-[13px]">
-            {message}
-          </span>
-        )}
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="ps-ui-label min-h-11 rounded-[10px] border border-[var(--ps-border-card)] bg-transparent px-4 py-2 text-[13px] text-[var(--ink-secondary)] cursor-pointer"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void exportPng()}
-            className="ps-ui-label inline-flex min-h-11 items-center gap-1.5 rounded-[10px] border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-2 text-[13px] text-[var(--bg-sheet)] cursor-pointer disabled:cursor-wait"
-          >
-            <Icon name="download" size={15} />
-            {saving ? "生成中" : "保存高清书摘图"}
-          </button>
-        </div>
+        {actions}
       </div>
     </WarmDialog>
   );
 }
 
-export interface FinisBookplateModalProps {
-  readonly open: boolean;
-  readonly onClose: () => void;
-  readonly bookTitle: string;
+export interface FinisBookplateModalProps extends CardPngProps {
   readonly author: string;
   readonly durationSeconds?: number;
   readonly completedAt?: string;
   readonly reflection?: string;
-  readonly onSavePng?: SavePng;
 }
 
-export function FinisBookplateModal({
-  open,
-  onClose,
-  bookTitle,
-  author,
-  durationSeconds = 0,
-  completedAt,
-  reflection,
-  onSavePng,
-}: FinisBookplateModalProps) {
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
-  const pending = useRef<AbortController | null>(null);
-  useLayoutEffect(() => {
-    if (!open) {
-      pending.current?.abort();
-      pending.current = null;
-      setSaving(false);
-    }
-    return () => pending.current?.abort();
-  }, [open]);
+export function FinisBookplateModal(props: FinisBookplateModalProps) {
+  const { open, bookTitle, author, durationSeconds = 0, completedAt, reflection } = props;
   const date = completedAt
     ? new Date(completedAt).toLocaleDateString("zh-CN")
     : new Date().toLocaleDateString("zh-CN");
@@ -518,21 +693,11 @@ export function FinisBookplateModal({
     durationSeconds > 0
       ? `${Math.floor(durationSeconds / 3600)}小时${Math.floor((durationSeconds % 3600) / 60)}分`
       : "阅读完成";
-  const exportPng = async () => {
-    if (!open || pending.current) return;
-    const job = new AbortController();
-    pending.current = job;
-    setMessage("");
-    setSaving(true);
-    let canvas: HTMLCanvasElement | null = null;
-    try {
-      if (document.fonts?.ready) await document.fonts.ready;
-      if (job.signal.aborted) return;
-      const canvasElement = document.createElement("canvas");
-      canvas = canvasElement;
-      canvasElement.width = 1080;
-      canvasElement.height = 1440;
-      const ctx = canvasElement.getContext("2d");
+  const draw = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      canvas.width = 1080;
+      canvas.height = 1440;
+      const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("canvas-context");
       const paper = "#faf5ea";
       ctx.fillStyle = paper;
@@ -581,41 +746,22 @@ export function FinisBookplateModal({
           y += 38;
         }
       }
-      const filename = `powlshaw-finis-${Date.now()}.png`;
-      const base64 = await canvasPng(canvasElement);
-      if (job.signal.aborted) return;
-      const canExport = () => !job.signal.aborted;
-      const status = await saveCardPng(filename, base64, onSavePng, canExport);
-      if (!job.signal.aborted) setMessage(status);
-    } catch {
-      if (!job.signal.aborted) setMessage("图片保存失败，请重试");
-    } finally {
-      if (canvas) canvas.width = canvas.height = 0;
-      if (pending.current === job) pending.current = null;
-      if (!job.signal.aborted) setSaving(false);
-    }
-  };
-  const closeModal = () => {
-    pending.current?.abort();
-    pending.current = null;
-    setSaving(false);
-    onClose();
-  };
+      return null;
+    },
+    [bookTitle, author, duration, date, reflection],
+  );
+  const { actions, close } = useCardPng("finis", props, draw);
   return (
     <WarmDialog
       open={open}
-      onClose={closeModal}
-      title="生成 3:4 读完藏书票"
-      subtitle="竖版藏书票 · 1080 × 1440"
+      onClose={close}
+      title="读完藏书票"
+      subtitle="竖版 3:4 · 1080 × 1440"
+      widthClass="w-[min(460px,calc(100vw-24px))] rounded-[2px]! [&_.ps-touch-btn]:rounded-[2px]!"
     >
       <div className="flex flex-col gap-4">
-        {message && (
-          <span role="status" className="ps-ui-label text-[13px]">
-            {message}
-          </span>
-        )}
-        <div className="reader-bookplate mx-auto aspect-[3/4] w-full max-w-[260px] border border-[#b2342c] bg-[#faf5ea] p-3 text-[#221e17] shadow-sm">
-          <div className="flex h-full flex-col border border-[#b2342c] p-3">
+        <div className="reader-bookplate mx-auto aspect-[3/4] w-full max-w-[260px] rounded-[2px] border border-[#b2342c] bg-[#faf5ea] p-3 text-[#221e17] shadow-sm">
+          <div className="flex h-full flex-col rounded-[2px] border border-[#b2342c] p-3">
             <div className="ps-latin-eyebrow text-[#b2342c]">POWLSHAW</div>
             <div className="mt-3 text-[30px] leading-none font-medium tracking-[0.08em]">FINIS</div>
             <div className="mt-2 text-[11px] text-[#6a6052]">DAWN SUN-BIRD</div>
@@ -629,23 +775,7 @@ export function FinisBookplateModal({
             ) : null}
           </div>
         </div>
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={closeModal}
-            className="ps-ui-label min-h-11 rounded-[10px] border border-[var(--ps-border-card)] px-4 py-2 cursor-pointer"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void exportPng()}
-            className="ps-ui-label min-h-11 rounded-[10px] border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-2 text-[var(--bg-sheet)] cursor-pointer"
-          >
-            {saving ? "生成中" : "保存藏书票"}
-          </button>
-        </div>
+        {actions}
       </div>
     </WarmDialog>
   );
@@ -768,7 +898,7 @@ export function ImageLightbox({
             type="button"
             aria-label="缩小"
             onClick={() => updateScale(scale - 0.5)}
-            className="ps-touch-btn flex items-center justify-center rounded-full border-0 bg-white/10 text-white cursor-pointer"
+            className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-white/10 text-white cursor-pointer"
           >
             <Icon name="zoom-out" size={17} />
           </button>
@@ -776,7 +906,7 @@ export function ImageLightbox({
             type="button"
             aria-label="放大"
             onClick={() => updateScale(scale + 0.5)}
-            className="ps-touch-btn flex items-center justify-center rounded-full border-0 bg-white/10 text-white cursor-pointer"
+            className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-white/10 text-white cursor-pointer"
           >
             <Icon name="zoom-in" size={17} />
           </button>
@@ -784,7 +914,7 @@ export function ImageLightbox({
             href={src}
             download="powlshaw-illustration.png"
             aria-label="保存原图"
-            className="ps-touch-btn flex items-center justify-center rounded-full bg-white/10 text-white"
+            className="ps-touch-btn flex items-center justify-center rounded-[2px] bg-white/10 text-white"
           >
             <Icon name="download" size={17} />
           </a>
@@ -793,7 +923,7 @@ export function ImageLightbox({
             type="button"
             aria-label="关闭灯箱"
             onClick={onClose}
-            className="ps-touch-btn flex items-center justify-center rounded-full border-0 bg-white/15 text-white cursor-pointer"
+            className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-white/15 text-white cursor-pointer"
           >
             <Icon name="x" size={18} />
           </button>

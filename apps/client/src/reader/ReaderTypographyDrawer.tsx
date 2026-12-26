@@ -200,21 +200,21 @@ function LayoutOptions({
             />
             {!vertical && prefs.pageTurnMode !== "scroll" && (
               <WarmSwitch
-                label="宽屏双栏对开"
+                label="宽屏双栏"
                 checked={prefs.twoColumnDesktop}
                 onCheckedChange={(twoColumnDesktop) => update({ twoColumnDesktop })}
               />
             )}
             {reader.onUpdateBookTypography && <p className="ps-ui-label">所有书共用</p>}
             <WarmSwitch
-              label="显示页眉章名与页脚页码"
+              label="显示章名和页码"
               checked={prefs.showHeaderFooterMeta}
               onCheckedChange={(showHeaderFooterMeta) => update({ showHeaderFooterMeta })}
             />
           </>
         )}
         <WarmSwitch
-          label="单手模式（点两侧均翻到下一页）"
+          label="单手模式（点两侧都翻到下一页）"
           checked={prefs.oneHandNextOnly}
           onCheckedChange={(oneHandNextOnly) => update({ oneHandNextOnly })}
         />
@@ -307,7 +307,7 @@ function FontList({
         <div key={font.key} className="flex items-center gap-2">
           <button
             type="button"
-            className="reader-font min-h-[44px] min-w-[44px] flex-1"
+            className="reader-font min-h-[44px] min-w-[44px]! flex-1"
             aria-pressed={(comparing ? trialKey : current?.key) === font.key}
             onClick={() => (comparing ? setTrialKey(font.key) : applyFont(font))}
           >
@@ -364,7 +364,7 @@ export function ReaderTypographyDrawer(props: Props) {
       scrimLight
       desktopFloating
       autoHeightDesktop
-      maxHeightClass="max-h-[85dvh]"
+      maxHeightClass="max-h-[85dvh] rounded-[2px]! [&_button]:rounded-[2px]! [&_[role=switch]]:before:rounded-[2px]! [&_[role=switch]>span]:rounded-[2px]!"
       headerLeft={
         page !== "main" && (
           <button
@@ -409,7 +409,7 @@ export function ReaderTypographyDrawer(props: Props) {
                 {local && (
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="ps-ui-label">
-                      本书单独设置字体、字号、行距、边距和翻页布局；纸色、亮度与操作习惯与其他书共用
+                      字体、字号、行距、边距和翻页布局只对本书生效。纸色、亮度和操作习惯由所有书共用。
                     </span>
                     <button
                       type="button"
@@ -487,31 +487,43 @@ export function ReaderTypographyDrawer(props: Props) {
                 onCheckedChange={props.onReadingFocusChange}
               />
             )}
-            <div className="reader-choices">
+            <div className="reader-choices gap-[2px]!" role="group" aria-label="纸色">
+              {(isDark ? NIGHT_READING_PAPERS : DAY_READING_PAPERS).map((paper) => {
+                const selected = (isDark ? prefs.nightPaper : prefs.dayPaper) === paper.key;
+                return (
+                  <button
+                    type="button"
+                    key={paper.key}
+                    className="reader-paper"
+                    aria-pressed={selected}
+                    style={{
+                      backgroundColor: paper.sheet,
+                      color: paper.ink1,
+                      borderColor: selected ? paper.redDisplay : paper.borderControl,
+                      boxShadow: selected ? `inset 0 0 0 1px ${paper.redDisplay}` : undefined,
+                    }}
+                    onClick={() =>
+                      update(
+                        isDark
+                          ? { nightPaper: paper.key as ReaderTypographyPrefs["nightPaper"] }
+                          : { dayPaper: paper.key as ReaderTypographyPrefs["dayPaper"] },
+                      )
+                    }
+                  >
+                    {paper.label}
+                  </button>
+                );
+              })}
               <button
                 type="button"
-                aria-label={isDark ? "切至日间阅读" : "切至夜间阅读"}
-                onClick={onToggleDark}
+                aria-label={isDark ? "切换到日间模式" : "切换到夜间模式"}
+                onClick={() => {
+                  if (isDark && prefs.extraDim !== 0) update({ extraDim: 0 });
+                  onToggleDark();
+                }}
               >
                 <Icon name={isDark ? "sun" : "moon"} size={18} />
               </button>
-              {(isDark ? NIGHT_READING_PAPERS : DAY_READING_PAPERS).map((paper) => (
-                <button
-                  type="button"
-                  key={paper.key}
-                  aria-pressed={(isDark ? prefs.nightPaper : prefs.dayPaper) === paper.key}
-                  style={{ backgroundColor: paper.sheet, color: paper.ink1 }}
-                  onClick={() =>
-                    update(
-                      isDark
-                        ? { nightPaper: paper.key as ReaderTypographyPrefs["nightPaper"] }
-                        : { dayPaper: paper.key as ReaderTypographyPrefs["dayPaper"] },
-                    )
-                  }
-                >
-                  {paper.label}
-                </button>
-              ))}
             </div>
             {isDark && (
               <div className="reader-choices">

@@ -230,6 +230,201 @@ fn apply_segment(journal: &Journal<'_>, segment: &Segment) -> Result<()> {
     journal.apply_cloud()
 }
 
+#[derive(Clone, Copy)]
+enum ResolutionChoice {
+    Local,
+    Cloud,
+    Both,
+}
+
+fn branch(base: &Operation, id: &str, note: &str, writer: &str) -> Operation {
+    let mut operation = base.clone();
+    operation.operation_id = id.into();
+    operation.generation = base.generation + 1;
+    operation.row["note"] = json!(note);
+    operation.row["revision"] = json!(2);
+    operation.row["updated_at"] = json!(2);
+    operation.writer = writer.into();
+    operation.parents = vec![sha256_operation(base)];
+    operation
+}
+
+fn resolve_three_branches(choice: ResolutionChoice) -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = ps_db::Partition::open(&root.path().join("source"), "device")?;
+    let base = capture_note(&source, "A")?;
+    let receiver = ps_db::Partition::open(&root.path().join("receiver"), "device")?;
+    let journal = Journal::open(&receiver.db)?;
+    apply_segment(
+        &journal,
+        &Segment::new("base", 1, 1, None, std::slice::from_ref(&base))?,
+    )?;
+    let local_writer: String = receiver.db.query_row(
+        "SELECT writer FROM journal_writer WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    let local_branch = branch(&base, "branch-b", "B", &local_writer);
+    let third_branch = branch(&base, "branch-d", "D", &local_writer);
+    let cloud_branch = branch(&base, "branch-c", "C", "cloud-c");
+    apply_segment(
+        &journal,
+        &Segment::new(
+            "local-branches",
+            1,
+            1,
+            None,
+            &[local_branch.clone(), third_branch.clone()],
+        )?,
+    )?;
+    apply_segment(
+        &journal,
+        &Segment::new(
+            "cloud-branch",
+            1,
+            1,
+            None,
+            std::slice::from_ref(&cloud_branch),
+        )?,
+    )?;
+    let conflict = journal
+        .pending_conflicts()?
+        .into_iter()
+        .find(|item| item.id == cloud_branch.operation_id)
+        .expect("cloud branch conflict");
+    match choice {
+        ResolutionChoice::Local => journal.resolve_mark(&conflict.id, false)?,
+        ResolutionChoice::Cloud => journal.resolve_mark(&conflict.id, true)?,
+        ResolutionChoice::Both => journal.keep_both(&conflict.id)?,
+    }
+
+    let expected_note = match choice {
+        ResolutionChoice::Cloud => "C",
+        ResolutionChoice::Local | ResolutionChoice::Both => "B",
+    };
+    assert!(receiver.db.query_row(
+        "SELECT note=?1 FROM marks WHERE id='m'",
+        [expected_note],
+        |row| row.get::<_, bool>(0),
+    )?);
+    let mut expected_parents = [
+        sha256_operation(&local_branch),
+        sha256_operation(&cloud_branch),
+    ];
+    expected_parents.sort_unstable();
+    let live = journal.versions()?;
+    let resolution = live
+        .iter()
+        .find(|operation| operation.parents == expected_parents)
+        .expect("resolution with only selected parents");
+    assert_eq!(resolution.row["note"], expected_note);
+    assert!(
+        live.iter()
+            .any(|operation| operation.operation_id == third_branch.operation_id)
+    );
+    assert!(
+        journal
+            .pending_conflicts()?
+            .iter()
+            .any(|item| item.id == third_branch.operation_id)
+    );
+    let resolution_tombstones: i64 = receiver.db.query_row(
+        "SELECT count(*) FROM journal_ops
+         WHERE live=1
+           AND (json_extract(data,'$.op')='delete'
+                OR json_extract(data,'$.row.deleted_at') IS NOT NULL)
+           AND json_extract(data,'$.writer') LIKE 'resolution-%'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(resolution_tombstones, 0);
+    let orphaned_mark_tombstones: i64 = receiver.db.query_row(
+        "SELECT count(*) FROM mark_tombstones
+         WHERE id LIKE 'conflict_%' OR id LIKE 'resolution-%'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(orphaned_mark_tombstones, 0);
+    Ok(())
+}
+
+fn capture_progress(device: &ps_db::Partition, locator: &str) -> Result<Vec<Operation>> {
+    device.db.execute(
+        "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at)
+         VALUES('book','local','book','清晨阅读','TXT',1)",
+        [],
+    )?;
+    device.db.execute(
+        "INSERT INTO reading_progress(book_id,current_locator,updated_at)
+         VALUES('book',?,1)",
+        [locator],
+    )?;
+    let journal = Journal::open(&device.db)?;
+    journal.capture_local()?;
+    journal.versions()
+}
+
+#[test]
+fn keep_both_non_mark_summary_has_no_raw_json_or_sql_names() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let local = ps_db::Partition::open(&root.path().join("local"), "device")?;
+    let remote = ps_db::Partition::open(&root.path().join("remote"), "device")?;
+    capture_progress(&local, "{\"chapter\":1}")?;
+    let remote_versions = capture_progress(&remote, "{\"chapter\":2}")?;
+    let journal = Journal::open(&local.db)?;
+    let remote_segment = Segment::new("remote", 1, 1, None, &remote_versions)?;
+    let conflicts = journal.replay(&remote_segment.path, &remote_segment.bytes)?;
+    journal.apply_cloud()?;
+    let progress_id = remote_versions
+        .iter()
+        .find(|operation| operation.table == "reading_progress")
+        .map(|operation| operation.operation_id.clone())
+        .expect("remote progress operation");
+    assert!(conflicts.iter().any(|conflict| conflict.id == progress_id));
+    journal.keep_both(&progress_id)?;
+
+    let summary: String = local.db.query_row(
+        "SELECT note FROM marks WHERE id LIKE 'conflict_%' AND anchor_state='detached'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert!(summary.contains("同步冲突副本"));
+    for forbidden in [
+        "{",
+        "}",
+        "local_books",
+        "reading_progress",
+        "chapter_completions",
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+    ] {
+        assert!(!summary.contains(forbidden), "summary contains {forbidden}");
+    }
+    Ok(())
+}
+
+#[test]
+fn keep_local_materializes_displayed_branch_of_retired_base() -> Result<()> {
+    resolve_three_branches(ResolutionChoice::Local)
+}
+
+#[test]
+fn three_branch_keep_local_keeps_unselected_branch_live_and_reviewable() -> Result<()> {
+    resolve_three_branches(ResolutionChoice::Local)
+}
+
+#[test]
+fn three_branch_keep_cloud_keeps_unselected_branch_live_and_reviewable() -> Result<()> {
+    resolve_three_branches(ResolutionChoice::Cloud)
+}
+
+#[test]
+fn three_branch_keep_both_keeps_unselected_branch_live_and_reviewable() -> Result<()> {
+    resolve_three_branches(ResolutionChoice::Both)
+}
+
 #[test]
 fn unequal_offline_branches_keep_both_tips_in_either_replay_order() -> Result<()> {
     let root = tempfile::tempdir()?;

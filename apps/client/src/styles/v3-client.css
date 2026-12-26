@@ -2,15 +2,17 @@
 @import "@web-styles/tokens.css";
 @import "./v3-tokens.css";
 
-/* Restore V3 warm tactile radius scale in client app (without altering Web V6 0px print tokens) */
+/* Keep utility radii aligned with the client's paper and control edges. */
 @theme inline {
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --radius-2xl: 16px;
-  --radius-3xl: 20px;
+  --radius: 2px;
+  --radius-xs: 0px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 4px;
+  --radius-3xl: 6px;
+  --radius-4xl: initial;
   --radius-full: 9999px;
 }
 
@@ -80,6 +82,13 @@ button,
 /* --------------------------------------------------------------------------
  * Typography Helpers (strictly respecting V6 6-tier stack, zero weight 800)
  * -------------------------------------------------------------------------- */
+/* Include the four tab headings without styling the in-reader book masthead. */
+.ps-page-header,
+.ps-tab-content :where(header:has(h1.ps-display-title):not(.ps-work-masthead)) {
+  min-height: 56px;
+  border-bottom: 1px solid var(--border-hair);
+}
+
 .ps-display-title {
   font-family: var(--font-display-serif);
   font-weight: 500;
@@ -140,7 +149,7 @@ button,
 
 .ps-range::-webkit-slider-runnable-track {
   height: 3px;
-  border-radius: 999px;
+  border-radius: 0px;
   background: linear-gradient(
     to right,
     var(--accent-vermilion) 0 var(--range-pct, 0%),
@@ -150,13 +159,13 @@ button,
 
 .ps-range::-moz-range-track {
   height: 3px;
-  border-radius: 999px;
+  border-radius: 0px;
   background: var(--border-control);
 }
 
 .ps-range::-moz-range-progress {
   height: 3px;
-  border-radius: 999px;
+  border-radius: 0px;
   background: var(--accent-vermilion);
 }
 
@@ -167,7 +176,7 @@ button,
   height: 16px;
   margin-top: -6.5px;
   border: 3px solid var(--bg-sheet);
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--accent-vermilion);
   box-shadow: 0 1px 5px color-mix(in oklab, var(--ink-primary) 26%, transparent);
 }
@@ -176,7 +185,7 @@ button,
   width: 10px;
   height: 10px;
   border: 3px solid var(--bg-sheet);
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--accent-vermilion);
   box-shadow: 0 1px 5px color-mix(in oklab, var(--ink-primary) 26%, transparent);
 }
@@ -184,7 +193,7 @@ button,
 .ps-range:focus-visible {
   outline: 2px solid var(--border-control);
   outline-offset: 3px;
-  border-radius: 999px;
+  border-radius: 2px;
 }
 
 /* Keep scrollbars quiet in desktop shells and embedded WebViews. */
@@ -203,7 +212,7 @@ button,
 }
 
 *::-webkit-scrollbar-thumb {
-  border-radius: 999px;
+  border-radius: 2px;
   background: color-mix(in oklab, var(--ink-primary) 13%, transparent);
 }
 
@@ -214,7 +223,7 @@ button,
 .ps-focus-inset:focus-visible {
   outline: 2px solid var(--ink-primary);
   outline-offset: -3px;
-  border-radius: 10px;
+  border-radius: 2px;
 }
 
 @keyframes ps-shake {
@@ -231,9 +240,9 @@ button,
 }
 
 .ps-icon-stroke {
-  stroke-width: 1.5px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 1.35px;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
 }
 
 /* --------------------------------------------------------------------------
@@ -242,8 +251,37 @@ button,
 .ps-card {
   border-radius: var(--ps-radius-card);
   background-color: var(--bg-sheet);
-  border: 1px solid var(--ps-border-card);
+  border: 1px solid var(--border-hair);
   box-shadow: var(--ps-shadow-card);
+}
+
+button.ps-ui-label[aria-pressed],
+.reader-note :is(button, textarea) {
+  border-radius: var(--ps-radius-control);
+}
+
+.ps-visibility-group [aria-pressed="true"] {
+  border-bottom: 2px solid var(--accent-vermilion);
+  box-shadow: none;
+}
+
+/* Reader overlays also appear outside the shared dialog and drawer primitives. */
+:root :is(.ps-editorial-popover, .ps-passage, .ps-work-message, .inline-note-popover),
+:root :is(.reader-paragraph, .reader-bubble span, .ps-work-bottom),
+.ps-dialog canvas {
+  border-radius: var(--ps-radius-card);
+}
+
+.reader-note,
+.inline-note-popover.inline-note-popover--sheet {
+  border-radius: var(--ps-radius-drawer) var(--ps-radius-drawer) 0 0;
+}
+
+@media (min-width: 640px) {
+  .reader-note,
+  .inline-note-popover.inline-note-popover--sheet {
+    border-radius: var(--ps-radius-modal);
+  }
 }
 
 .ps-surface-mist {
@@ -343,7 +381,7 @@ dialog.ps-dialog:modal {
 /* Viewport-aware popover with @supports fallback per modern-web-guidance */
 [popover].ps-anchored-popover {
   border: 1px solid var(--ps-border-card-strong);
-  border-radius: 14px;
+  border-radius: 2px;
   background-color: var(--ps-surface-mist);
   color: var(--ink-primary);
   box-shadow: var(--ps-shadow-float);
@@ -370,6 +408,18 @@ dialog.ps-dialog:modal {
   }
 }
 
+/* The panel can shrink below its own height limit on inset screens. */
+.ps-drawer,
+.ps-drawer-scroll {
+  max-height: calc(92dvh - var(--ps-safe-top) - var(--ps-safe-bottom));
+}
+
+.ps-drawer::backdrop {
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 /* Single vertical scroll container inside drawers */
 .ps-drawer-scroll {
   min-block-size: 0;
@@ -385,11 +435,10 @@ dialog.ps-dialog:modal {
     margin-block: 24px;
     margin-inline-end: 20px;
     border: 1px solid var(--ps-border-card-strong);
-    border-radius: var(--ps-radius-drawer);
+    border-radius: 2px;
   }
 
   .ps-drawer-compact {
-    align-self: center;
     height: auto;
     max-height: min(680px, calc(100dvh - 48px));
   }
@@ -478,7 +527,7 @@ dialog.ps-dialog:modal {
   justify-self: center;
 }
 
-/* Asymmetric Hardcover Book Frame (2px left spine, 6px right fore-edge) */
+/* Hardcover with a straight spine and a 3px fore-edge. */
 .ps-book-cover {
   position: relative;
   aspect-ratio: 2 / 3;
@@ -547,51 +596,42 @@ dialog.ps-dialog:modal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 7px;
+  min-width: 44px;
   min-height: 44px;
-  padding: 10px 22px;
-  border: 1px solid var(--ink-primary);
-  border-radius: 4px;
+  padding: 8px 22px;
+  border: 0;
+  border-radius: 0px;
   background-color: var(--bg-sheet);
-  color: var(--ink-primary);
-  font-family: var(--font-ui);
+  color: var(--accent-vermilion-ink);
+  font-family: var(--font-body-serif);
   font-size: 0.875rem;
   font-weight: 500;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.16em;
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    border-color 140ms ease;
 }
 
+/* Two continuous rules intersect 6px inside their ends at all four corners. */
 .ps-arictia-btn::before,
 .ps-arictia-btn::after {
   content: "";
   position: absolute;
-  width: 6px;
-  height: 6px;
-  border-color: var(--accent-vermilion);
   pointer-events: none;
 }
 
 .ps-arictia-btn::before {
-  top: -3px;
-  left: -3px;
-  border-top: 1px solid var(--accent-vermilion);
-  border-left: 1px solid var(--accent-vermilion);
+  inset: 0 -6px;
+  border-block: 1px solid var(--accent-vermilion);
 }
 
 .ps-arictia-btn::after {
-  right: -3px;
-  bottom: -3px;
-  border-right: 1px solid var(--accent-vermilion);
-  border-bottom: 1px solid var(--accent-vermilion);
+  inset: -6px 0;
+  border-inline: 1px solid var(--accent-vermilion);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ps-arictia-btn:hover {
+  .ps-arictia-btn:hover:enabled {
     background-color: color-mix(in oklab, var(--accent-vermilion) 7%, var(--bg-sheet));
-    border-color: var(--accent-vermilion);
   }
 }
 
@@ -613,7 +653,7 @@ dialog.ps-dialog:modal {
 .ps-heimu {
   background-color: var(--heimu-bg);
   color: transparent;
-  border-radius: 3px;
+  border-radius: 2px;
   padding: 0 3px;
   cursor: pointer;
   transition:
@@ -659,10 +699,8 @@ dialog.ps-dialog:modal {
   grid-column: 1;
   transform: translate3d(calc(var(--ps-segment-index) * 100%), 0, 0);
   background: var(--bg-sheet);
-  border-radius: inherit;
-  box-shadow:
-    0 1px 3px color-mix(in oklab, var(--ink-primary) 10%, transparent),
-    inset 0 0 0 1px var(--ps-border-card);
+  border-radius: 1px;
+  border-bottom: 2px solid var(--accent-vermilion);
 }
 
 .ps-progress-thread {

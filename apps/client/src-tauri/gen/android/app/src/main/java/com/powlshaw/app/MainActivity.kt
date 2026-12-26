@@ -1,8 +1,10 @@
 package com.powlshaw.app
 
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -16,7 +18,28 @@ class MainActivity : TauriActivity() {
     private var volumeTurnView: WebView? = null
     private var volumeTurnEnabled = false
     private var volumeTurnBlocked = false
+    private var suppressWebSelectionMenu = false
+    private var webActionMode: ActionMode? = null
     private val capturedKeys = mutableMapOf<Int, Long>()
+
+    fun setSelectionMenuSuppressed(enabled: Boolean) {
+        suppressWebSelectionMenu = enabled
+    }
+
+    override fun onActionModeStarted(mode: ActionMode?) {
+        super.onActionModeStarted(mode)
+        webActionMode = mode
+        val web = currentFocus as? WebView ?: return
+        if (suppressWebSelectionMenu && hasWindowFocus() && imeIdle(web)) {
+            // Finishing the action mode would also remove the selection handles.
+            mode?.menu?.clear()
+        }
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        if (webActionMode === mode) webActionMode = null
+        super.onActionModeFinished(mode)
+    }
 
     fun setVolumeTurn(view: WebView?, enabled: Boolean? = null, blocked: Boolean? = null) {
         enabled?.let { volumeTurnEnabled = it }
@@ -31,14 +54,18 @@ class MainActivity : TauriActivity() {
         if (!hasFocus) capturedKeys.clear()
     }
 
+    private fun imeIdle(view: WebView): Boolean {
+        val insets = ViewCompat.getRootWindowInsets(view) ?: return false
+        val ime = WindowInsetsCompat.Type.ime()
+        return !insets.isVisible(ime) && insets.getInsets(ime).bottom == 0 &&
+            inputMethod?.isAcceptingText != true
+    }
+
     private fun canTurn(view: WebView): Boolean {
         if (!hasWindowFocus() || !view.hasWindowFocus() || !view.isAttachedToWindow || !view.isShown) {
             return false
         }
-        val insets = ViewCompat.getRootWindowInsets(view) ?: return false
-        val ime = WindowInsetsCompat.Type.ime()
-        if (insets.isVisible(ime) || insets.getInsets(ime).bottom > 0 ||
-            inputMethod?.isAcceptingText == true) return false
+        if (webActionMode != null || !imeIdle(view)) return false
 
         val audio = audioManager ?: return false
         return runCatching {
@@ -77,8 +104,16 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) SystemChromePlugin.captureOAuth(intent)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SystemChromePlugin.prepare(window)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        setIntent(intent)
+        // Store before Tauri forwards the intent, even if plugin registration is still pending.
+        SystemChromePlugin.captureOAuth(intent)
+        super.onNewIntent(intent)
     }
 }

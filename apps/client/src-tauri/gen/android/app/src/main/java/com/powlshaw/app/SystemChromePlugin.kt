@@ -2,21 +2,27 @@ package com.powlshaw.app
 
 import android.app.Activity
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.ContentValues
-import android.net.Uri
-import android.provider.MediaStore
-import android.util.Base64
+import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -26,13 +32,18 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
+import androidx.annotation.MainThread
+import androidx.core.content.FileProvider
 import androidx.core.view.*
+import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.*
 import app.tauri.plugin.*
 import java.io.File
 import java.lang.ref.WeakReference
+import java.net.URLDecoder
 import java.util.concurrent.Executors
 import org.json.JSONArray
+import org.json.JSONObject
 
 @InvokeArg
 class VaultArgs {
@@ -50,6 +61,11 @@ class BackInterceptArgs {
 class VolumeTurnArgs {
     var enabled = false
     var blocked: Boolean? = null
+}
+
+@InvokeArg
+class TakePendingOAuthArgs {
+    var nonce: String? = null
 }
 
 @InvokeArg
@@ -83,7 +99,6 @@ class BackupArgs {
 class SystemChromePlugin(host: Activity) : Plugin(host) {
     private val appContext = host.applicationContext
     private val store by lazy { LegacySecureStorageBridge(appContext) }
-    private val mainHandler = Handler(Looper.getMainLooper())
     private var hostRef = WeakReference(host)
     private var webRef = WeakReference<WebView>(null)
     private var webViewType: Class<out WebView>? = null
@@ -105,7 +120,61 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
 
     companion object {
         private const val FILE_LIMIT = 1000
+        private val mainHandler = Handler(Looper.getMainLooper())
         private val pickerExecutor = Executors.newSingleThreadExecutor()
+        private val pngExecutor = Executors.newSingleThreadExecutor()
+
+        // MainActivity, WebView binding and command consumption all use the main thread.
+        private const val OAUTH_LIMIT = 8
+        private const val OAUTH_TTL_MS = 5 * 60_000L
+        private val oauthNonce = Regex("[A-Za-z0-9_-]{16,128}")
+        private class PendingOAuth(val url: String, val expiresAt: Long) {
+            var eventPending = true
+        }
+        private val pendingOAuth = linkedMapOf<String, PendingOAuth>()
+        private val expireOAuth = Runnable { prunePendingOAuth() }
+
+        // Keep one timer for the oldest entry. Recheck elapsed time on access after device sleep.
+        private fun prunePendingOAuth() {
+            val now = SystemClock.elapsedRealtime()
+            pendingOAuth.values.removeAll { it.expiresAt <= now }
+            mainHandler.removeCallbacks(expireOAuth)
+            val next = pendingOAuth.values.firstOrNull() ?: return
+            mainHandler.postDelayed(expireOAuth, next.expiresAt - now)
+        }
+
+        @MainThread
+        fun captureOAuth(intent: Intent?) {
+            val uri = intent?.data ?: return
+            if (intent.action != Intent.ACTION_VIEW || uri.scheme != "com.powlshaw.app" ||
+                uri.host != "oauth" || uri.encodedAuthority != "oauth" ||
+                uri.encodedPath != "/gdrive" || !uri.fragment.isNullOrEmpty()) return
+
+            // Match Rust's form decoding. Split before decoding so escaped separators stay in the value.
+            val fields = uri.encodedQuery?.split('&', limit = 3) ?: return
+            if (fields.size != 2) return
+            val params = try {
+                fields.associate {
+                    URLDecoder.decode(it.substringBefore('='), "UTF-8") to
+                        URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
+                }
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+            val nonce = params["nonce"] ?: return
+            if (!oauthNonce.matches(nonce)) return
+            val result = params["code"] ?: params["error"] ?: return
+            if (result.isEmpty() || result.toByteArray().size > 2048 ||
+                result.any { it.isWhitespace() || it.isISOControl() || it == '\uFFFD' }) return
+
+            // Reinsert retries at the newest position without displacing a different attempt.
+            pendingOAuth.remove(nonce)
+            // Rust requires an absent fragment. Preserve the encoded query verbatim.
+            val url = uri.toString().removeSuffix("#")
+            pendingOAuth[nonce] = PendingOAuth(url, SystemClock.elapsedRealtime() + OAUTH_TTL_MS)
+            if (pendingOAuth.size > OAUTH_LIMIT) pendingOAuth.remove(pendingOAuth.keys.first())
+            prunePendingOAuth()
+        }
 
         @Suppress("DEPRECATION")
         fun prepare(window: Window) {
@@ -159,7 +228,9 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
             if (activity is MainActivity) owner.get()?.trackHost(activity)
         }
         override fun onActivityStarted(activity: Activity) {}
-        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {
+            (activity as? MainActivity)?.setSelectionMenuSuppressed(false)
+        }
         override fun onActivityStopped(activity: Activity) {}
         override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
     }
@@ -189,11 +260,20 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
         return null
     }
 
+    private val selectionLifecycle = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {}
+        override fun onViewDetachedFromWindow(v: View) {
+            if (webRef.get() === v) (hostRef.get() as? MainActivity)?.setSelectionMenuSuppressed(false)
+        }
+    }
+
     private fun detachView() {
+        (hostRef.get() as? MainActivity)?.setSelectionMenuSuppressed(false)
         hostRef.get()?.window?.peekDecorView()?.viewTreeObserver
             ?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(awaitWebView)
         backCallback.remove()
         webRef.get()?.let {
+            it.removeOnAttachStateChangeListener(selectionLifecycle)
             ViewCompat.setOnApplyWindowInsetsListener(it, null)
             ViewCompat.setWindowInsetsAnimationCallback(it, null)
         }
@@ -227,6 +307,7 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
             detachView()
             webViewType = webView.javaClass
             webRef = WeakReference(webView)
+            webView.addOnAttachStateChangeListener(selectionLifecycle)
             (activity as? ComponentActivity)?.let {
                 it.onBackPressedDispatcher.addCallback(it, backCallback)
             }
@@ -253,10 +334,53 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
             })
         }
         ViewCompat.requestApplyInsets(webView)
+        dispatchPendingOAuth()
     }
 
     override fun onWebViewHistoryChanged(webView: WebView) {
         webView.post { bindView(webView) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        // MainActivity has already staged the URL. A later bind handles an absent WebView.
+        val url = intent.dataString?.removeSuffix("#") ?: return
+        if (pendingOAuth.values.any { it.url == url }) dispatchPendingOAuth()
+    }
+
+    private fun dispatchPendingOAuth() {
+        if (pendingOAuth.isEmpty()) return
+        prunePendingOAuth()
+        if (pendingOAuth.values.none { it.eventPending }) return
+        val web = view ?: return
+        val page = web.url ?: return
+        // Only deliver the code to the app shell. Check again when the script runs.
+        val origin = when {
+            page.startsWith("http://tauri.localhost/") -> "http://tauri.localhost"
+            page.startsWith("https://tauri.localhost/") -> "https://tauri.localhost"
+            page.startsWith("http://127.0.0.1:1420/") &&
+                (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 -> "http://127.0.0.1:1420"
+            else -> return
+        }
+        for (callback in pendingOAuth.values) {
+            if (!callback.eventPending) continue
+            web.evaluateJavascript(
+                "if (location.origin === '$origin') {" +
+                    "window.dispatchEvent(new CustomEvent('ps-oauth-callback', { detail: { url: ${JSONObject.quote(callback.url)} } }));" +
+                    "}", null
+            )
+            callback.eventPending = false
+        }
+    }
+
+    @Command
+    fun takePendingOAuth(invoke: Invoke) {
+        val nonce = invoke.parseArgs(TakePendingOAuthArgs::class.java).nonce
+        mainHandler.post {
+            prunePendingOAuth()
+            val key = nonce ?: pendingOAuth.keys.lastOrNull()
+            val url = key?.let { pendingOAuth.remove(it)?.url }
+            invoke.resolve(JSObject().apply { put("url", url ?: JSONObject.NULL) })
+        }
     }
 
     private fun publish(i: WindowInsetsCompat) {
@@ -279,6 +403,19 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
     }
 
     @Command
+    fun selectionMenu(invoke: Invoke) {
+        val args = invoke.parseArgs(BackInterceptArgs::class.java)
+        mainHandler.post {
+            val activity = activeHost() as? MainActivity ?: return@post invoke.reject("Activity unavailable")
+            if (args.enabled && (view == null || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
+                return@post invoke.reject("Reader unavailable")
+            }
+            activity.setSelectionMenuSuppressed(args.enabled)
+            invoke.resolve()
+        }
+    }
+
+    @Command
     fun volumeTurn(invoke: Invoke) {
         val args = invoke.parseArgs(VolumeTurnArgs::class.java)
         mainHandler.post {
@@ -292,27 +429,92 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
 
     private var pendingPng: ByteArray? = null
 
+    private fun readPng(invoke: Invoke): Pair<String, ByteArray>? = try {
+        val args = invoke.parseArgs(SavePngArgs::class.java)
+        require(args.filename.matches(Regex("""[\p{L}\p{N} _().-]{1,72}\.png""")) &&
+            !args.filename.startsWith("."))
+        require(args.base64Png.length <= 22369624)
+        val bytes = Base64.decode(args.base64Png, Base64.NO_WRAP)
+        require(bytes.size in 8..16777216 && bytes.copyOfRange(0, 8).contentEquals(
+            byteArrayOf(0x89.toByte(), 80, 78, 71, 13, 10, 26, 10)))
+        args.filename to bytes
+    } catch (_: Exception) {
+        invoke.reject("Invalid PNG")
+        null
+    }
+
+    private fun cachePng(filename: String, bytes: ByteArray): Uri {
+        val directory = File(appContext.cacheDir, "share")
+        check(directory.isDirectory || directory.mkdirs())
+        val cutoff = System.currentTimeMillis() - 3_600_000L
+        checkNotNull(directory.listFiles()).forEach {
+            if (it.isFile && it.lastModified() < cutoff && !it.delete()) {
+                Log.w("SystemChrome", "Could not remove an expired shared PNG")
+            }
+        }
+        // Never reuse a granted path, even after expiry. Keep the requested display name.
+        val file = File.createTempFile("powlshaw-", ".png", directory)
+        try {
+            file.writeBytes(bytes)
+            return FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file, filename)
+        } catch (error: Exception) {
+            if (!file.delete()) Log.w("SystemChrome", "Could not remove an incomplete shared PNG")
+            throw error
+        }
+    }
+
+    private fun withCachedPng(invoke: Invoke, deliver: (Activity, Uri) -> Unit) {
+        pngExecutor.execute {
+            val (filename, bytes) = readPng(invoke) ?: return@execute
+            val uri = try {
+                cachePng(filename, bytes)
+            } catch (_: Exception) {
+                return@execute invoke.reject("PNG export failed")
+            }
+            mainHandler.post {
+                val activity = activeHost() ?: return@post invoke.reject("Activity unavailable")
+                try {
+                    deliver(activity, uri)
+                } catch (_: Exception) {
+                    invoke.reject("PNG delivery failed")
+                }
+            }
+        }
+    }
+
+    @Command
+    fun sharePng(invoke: Invoke) {
+        withCachedPng(invoke) { activity, uri ->
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("PowlShaw", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(send, "分享书摘图"))
+            invoke.resolve(JSObject().apply { put("shared", true) })
+        }
+    }
+
+    @Command
+    fun copyPng(invoke: Invoke) {
+        withCachedPng(invoke) { _, uri ->
+            val clipboard = checkNotNull(appContext.getSystemService(ClipboardManager::class.java))
+            clipboard.setPrimaryClip(ClipData.newUri(appContext.contentResolver, "PowlShaw", uri))
+            invoke.resolve(JSObject().apply { put("copied", true) })
+        }
+    }
+
     @Command
     fun savePng(invoke: Invoke) {
-        val args = invoke.parseArgs(SavePngArgs::class.java)
-        val bytes = try {
-            require(args.filename.matches(Regex("""[\p{L}\p{N} _().-]{1,72}\.png""")) &&
-                !args.filename.startsWith("."))
-            require(args.base64Png.length <= 22369624)
-            Base64.decode(args.base64Png, Base64.NO_WRAP).also {
-                require(it.size in 8..16777216 && it.copyOfRange(0, 8).contentEquals(
-                    byteArrayOf(0x89.toByte(), 80, 78, 71, 13, 10, 26, 10)))
-            }
-        } catch (_: IllegalArgumentException) {
-            return invoke.reject("Invalid PNG")
-        }
+        val (filename, bytes) = readPng(invoke) ?: return
         if (Build.VERSION.SDK_INT >= 29) {
             Thread {
                 val resolver = appContext.contentResolver
                 var pending: Uri? = null
                 try {
                     val values = ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, args.filename)
+                        put(MediaStore.Images.Media.DISPLAY_NAME, filename)
                         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                         put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PowlShaw")
                         put(MediaStore.Images.Media.IS_PENDING, 1)
@@ -335,7 +537,7 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "image/png"
-                putExtra(Intent.EXTRA_TITLE, args.filename)
+                putExtra(Intent.EXTRA_TITLE, filename)
             }
             try {
                 startActivityForResult(invoke, intent, "pngDocument")
@@ -534,11 +736,17 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
     fun openUrl(invoke: Invoke) {
         try {
             val url = invoke.parseArgs(VaultArgs::class.java).key
-            require(url.matches(Regex("https://[^\\s\\u0000-\\u001f\\\"'<>]+")))
-            require(url.startsWith("https://powlshaw.com/") || url.startsWith("https://github.com/Tzimtzum414/PowlShaw/"))
+            require(url.none { it.isWhitespace() || it.isISOControl() || it in "\"'<>" })
+            require(url.startsWith("https://powlshaw.com/") ||
+                url.startsWith("https://github.com/Tzimtzum414/PowlShaw/") ||
+                url.startsWith("https://accounts.google.com/o/oauth2/"))
+            val uri = Uri.parse(url)
+            // Keep browser path normalization inside the allowed prefix, including encoded dots.
+            val path = requireNotNull(uri.path)
+            require('\\' !in path && path.split('/').none { it == ".." })
             mainHandler.post {
                 try {
-                    checkNotNull(activeHost()).startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    checkNotNull(activeHost()).startActivity(Intent(Intent.ACTION_VIEW, uri))
                     invoke.resolve()
                 } catch (_: Exception) {
                     invoke.reject("链接地址不受支持")
@@ -561,14 +769,16 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
         else -> null
     }
 
+    private data class Selection(val response: JSObject, val truncated: Boolean, val skipped: Int)
+
     @ActivityCallback
     fun picked(invoke: Invoke, result: ActivityResult) {
         val args = picker ?: return invoke.reject("Missing request")
         picker = null
-        val intent = result.data
-        if (result.resultCode != Activity.RESULT_OK || intent == null) {
+        if (result.resultCode != Activity.RESULT_OK) {
             return invoke.resolve(JSObject().apply { put("files", JSONArray()) })
         }
+        val intent = result.data ?: return invoke.reject("Missing file selection")
         val signal = CancellationSignal()
         scan = signal
         // Destruction and completion both settle the invocation on the main thread.
@@ -583,24 +793,49 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
                 if (scan !== signal) return@post
                 scan = null
                 if (selection == null) return@post invoke.reject("File access failed")
-                invoke.resolve(selection.first)
-                if (selection.second && activeHost() != null) {
-                    Toast.makeText(appContext, "文件超过 $FILE_LIMIT 个，本次只读取前 $FILE_LIMIT 个。",
-                        Toast.LENGTH_LONG).show()
+                invoke.resolve(selection.response)
+                if ((selection.truncated || selection.skipped > 0) && activeHost() != null) {
+                    val notice = buildString {
+                        if (selection.truncated) append("文件超过 $FILE_LIMIT 个，本次只读取前 $FILE_LIMIT 个。")
+                        if (selection.skipped > 0) append("有 ${selection.skipped} 项无法读取，已跳过。")
+                    }
+                    Toast.makeText(appContext, notice, Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
-    private fun readSelection(intent: Intent, args: PickArgs, signal: CancellationSignal): Pair<JSObject, Boolean> {
+    private fun readSelection(intent: Intent, args: PickArgs, signal: CancellationSignal): Selection {
         val resolver = appContext.contentResolver
         val files = JSONArray()
         val response = JSObject()
-        val clip = intent.clipData
-        val items = if (clip != null) (0 until clip.itemCount).asSequence().mapNotNull { clip.getItemAt(it).uri }
-            else listOfNotNull(intent.data).asSequence()
-        val columns = if (args.folder) arrayOf("_display_name", "document_id") else arrayOf("_display_name")
+        val controls = Regex("""\p{Cc}""")
+        fun addFile(doc: Uri, displayName: String?, persisted: Boolean) {
+            signal.throwIfCanceled()
+            val name = (displayName?.takeIf { it.isNotBlank() } ?: doc.lastPathSegment.orEmpty())
+                .substringAfterLast('/').substringAfterLast('\\')
+                .replace(':', '_').replace(controls, "_").trim().ifBlank { "book" }
+            val withExtension = if (name.substringAfterLast('.', "").isNotBlank()) {
+                name
+            } else {
+                val mime = runCatching { resolver.getType(doc) }.getOrNull()
+                name + (extensionForMime(mime) ?: ".bin")
+            }
+            files.put(JSObject().apply {
+                put("uri", doc.toString())
+                put("name", withExtension)
+                put("persisted", persisted)
+            })
+        }
+
+        val items = intent.clipData?.let { clip ->
+            (0 until clip.itemCount).asSequence().mapNotNull { clip.getItemAt(it).uri }
+        }.orEmpty().ifEmpty { sequenceOf(requireNotNull(intent.data)) }
+        val columns = if (args.folder) {
+            arrayOf(OpenableColumns.DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        } else arrayOf(OpenableColumns.DISPLAY_NAME)
         var truncated = false
+        var skipped = 0
         for (uri in items) {
             signal.throwIfCanceled()
             if (files.length() >= FILE_LIMIT) {
@@ -613,44 +848,55 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     true
                 }.getOrDefault(false) else false
-                val query = if (args.folder) DocumentsContract.buildChildDocumentsUriUsingTree(
-                    uri, DocumentsContract.getTreeDocumentId(uri)) else uri
-                if (args.folder) response.put("root", uri.toString())
-                resolver.query(query, columns, null, null, null, signal)?.use { rows ->
+                if (!args.folder) {
+                    // Some providers offer a readable URI but no metadata cursor or row.
+                    val name = try {
+                        resolver.query(uri, columns, null, null, null, signal)?.use { rows ->
+                            val index = rows.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (index >= 0 && rows.moveToFirst()) rows.getString(index) else null
+                        }
+                    } catch (denied: SecurityException) {
+                        throw denied
+                    } catch (_: RuntimeException) {
+                        // Metadata is optional. The importer still opens the selected URI for reading.
+                        signal.throwIfCanceled()
+                        null
+                    }
+                    addFile(uri, name, persisted)
+                    continue
+                }
+                val query = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    uri, DocumentsContract.getTreeDocumentId(uri))
+                response.put("root", uri.toString())
+                checkNotNull(resolver.query(query, columns, null, null, null, signal)).use { rows ->
+                    val nameIndex = rows.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val idIndex = rows.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     while (!signal.isCanceled && rows.moveToNext()) {
                         signal.throwIfCanceled()
+                        require(idIndex >= 0)
                         if (files.length() >= FILE_LIMIT) {
                             truncated = true
                             break
                         }
                         try {
-                            val doc = if (args.folder) DocumentsContract.buildDocumentUriUsingTree(
-                                uri, rows.getString(1)) else uri
-                            val name = rows.getString(0).orEmpty().substringAfterLast('/')
-                                .substringAfterLast('\\').trim().ifBlank { "book" }
-                            val withExtension = if (name.substringAfterLast('.', "").isNotBlank()) {
-                                name
-                            } else {
-                                val mime = runCatching { resolver.getType(doc) }.getOrNull()
-                                name + (extensionForMime(mime) ?: ".bin")
-                            }
-                            files.put(JSObject().apply {
-                                put("uri", doc.toString())
-                                put("name", withExtension)
-                                put("persisted", persisted)
-                            })
+                            val id = requireNotNull(rows.getString(idIndex))
+                            val doc = DocumentsContract.buildDocumentUriUsingTree(uri, id)
+                            addFile(doc, if (nameIndex >= 0) rows.getString(nameIndex) else null, persisted)
                         } catch (_: Exception) {
-                            // A broken child must not cancel the remaining files.
+                            signal.throwIfCanceled()
+                            skipped++
                         }
                     }
                 }
             } catch (_: Exception) {
                 signal.throwIfCanceled()
-                // Providers may reject one URI. Continue with the other selections.
+                skipped++
             }
             if (truncated) break
         }
+        signal.throwIfCanceled()
+        check(skipped == 0 || files.length() > 0)
         response.put("files", files)
-        return response to truncated
+        return Selection(response, truncated, skipped)
     }
 }

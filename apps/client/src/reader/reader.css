@@ -84,6 +84,9 @@ html:has(.ps-reader-root) {
   margin-inline: auto;
   width: min(100%, clamp(30em, 39em, 680px));
 }
+.reader-frame[data-mode="scroll"] .reader-measure {
+  min-height: 100%;
+}
 .reader-frame[data-spread] .reader-measure {
   width: min(100%, calc(1360px + var(--reader-gap)));
 }
@@ -93,6 +96,7 @@ html:has(.ps-reader-root) {
 }
 .reader-frame[data-mode="paged"] .reader-measure {
   height: 100%;
+  min-width: 100%;
   overflow: clip;
 }
 .reader-track {
@@ -146,21 +150,9 @@ html:has(.ps-reader-root) {
 .reader-paragraph {
   --ps-mark-fill-alpha: 0.24;
   margin-block-end: 0.9em;
-  border-radius: 4px;
+  border-radius: 2px;
 }
-.reader-track[data-reading-focus="true"] .reader-paragraph {
-  padding-inline: 10px;
-  padding-block: 4px;
-}
-.reader-stage[data-jump-target]
-  .reader-track:not([data-reading-focus])
-  .reader-paragraph[data-focused] {
-  padding-inline: 10px;
-  padding-block: 4px;
-}
-.reader-stage[data-jump-target]
-  .reader-track:not([data-reading-focus])
-  .reader-paragraph[data-focused],
+.reader-paragraph[data-jump-focus],
 .reader-frame:not([data-mode="paged"])
   .reader-track[data-reading-focus]
   .reader-paragraph[data-focused],
@@ -175,11 +167,9 @@ html:has(.ps-reader-root) {
     outline-offset: -2px;
   }
 }
-.reader-frame[data-mode="vertical"] .reader-paragraph:is([data-focused], [data-page-focus]) {
+.reader-frame[data-mode="vertical"]
+  .reader-paragraph:is([data-jump-focus], [data-focused], [data-page-focus]) {
   box-shadow: inset 0 2px var(--accent-vermilion);
-}
-.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose {
-  color: var(--ink-primary);
 }
 .reader-paragraph p {
   white-space: pre-wrap;
@@ -214,7 +204,7 @@ html:has(.ps-reader-root) {
   font: 500 0.75rem var(--font-ui);
   margin-inline: 0.3em;
   padding: 0.15em 0.5em;
-  border-radius: 1em;
+  border-radius: 2px;
   text-indent: 0;
   vertical-align: super;
   border: 1px solid var(--border-control);
@@ -225,6 +215,7 @@ html:has(.ps-reader-root) {
 .reader-paragraph .inline-note-popover {
   inset: auto;
   margin: 0;
+  border-radius: 2px;
   overscroll-behavior: contain;
   writing-mode: horizontal-tb;
   text-indent: 0;
@@ -300,7 +291,7 @@ html:has(.ps-reader-root) {
   color: var(--accent-vermilion-ink);
   background: var(--reader-wash);
   border: 1px solid var(--border-control);
-  border-radius: 14px 14px 14px 4px;
+  border-radius: 2px;
   font: 500 12px/1 var(--font-ui);
 }
 .ps-reader-root [data-dragging] .reader-track {
@@ -350,7 +341,6 @@ html:has(.ps-reader-root) {
   z-index: 40;
   color: var(--ink-primary);
   background: var(--bg-sheet);
-  box-shadow: var(--ps-shadow-card);
   padding-inline: calc(var(--reader-left) + 8px) calc(var(--reader-right) + 8px);
 }
 .reader-top {
@@ -358,7 +348,7 @@ html:has(.ps-reader-root) {
   height: var(--reader-top);
   align-items: center;
   padding-top: var(--ps-safe-top, 0px);
-  box-shadow: none;
+  border-bottom: 1px solid var(--reader-rule);
   top: 0;
 }
 .reader-bottom {
@@ -387,7 +377,7 @@ html:has(.ps-reader-root) {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border-radius: 10px;
+  border-radius: 2px;
 }
 .reader-hud nav button {
   flex-direction: column;
@@ -407,7 +397,7 @@ html:has(.ps-reader-root) {
 }
 .reader-float,
 .reader-hud .reader-float {
-  border-radius: 14px;
+  border-radius: 2px;
   border: 1px solid var(--reader-rule);
   background: var(--bg-sheet);
   color: var(--ink-primary);
@@ -446,7 +436,7 @@ html:has(.ps-reader-root) {
   background: var(--bg-sheet);
   color: inherit;
   border: 1px solid var(--border-control);
-  border-radius: 10px;
+  border-radius: 2px;
   font: inherit;
 }
 .reader-rest-banner {
@@ -513,7 +503,7 @@ html:has(.ps-reader-root) {
 }
 .reader-hud .reader-back {
   left: 0;
-  border-radius: 24px;
+  border-radius: 2px;
 }
 .reader-hud:has(.reader-menu) {
   z-index: 41;
@@ -535,7 +525,7 @@ html:has(.ps-reader-root) {
 }
 .reader-choices button,
 .reader-font {
-  border-radius: 10px;
+  border-radius: 2px;
   border: 1px solid var(--reader-rule);
   flex: 1 1 0;
   background: var(--bg-sheet);
@@ -551,10 +541,13 @@ html:has(.ps-reader-root) {
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
 }
+.reader-type :is(button, input, select, textarea, [role="switch"]):focus-visible {
+  outline: 2px solid var(--accent-vermilion);
+  outline-offset: 2px;
+}
 .reader-font {
   text-align: start;
   padding: 8px 12px;
-  min-width: 0;
 }
 .reader-field {
   min-width: 0;
@@ -564,7 +557,7 @@ html:has(.ps-reader-root) {
   color: var(--ink-primary);
   padding: 9px 12px;
   border: 1px solid var(--border-control);
-  border-radius: 10px;
+  border-radius: 2px;
   background: var(--bg-sheet);
 }
 .reader-side {
@@ -609,6 +602,13 @@ html:has(.ps-reader-root) {
   background: transparent;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .reader-type .reader-paper {
+    transition:
+      color 160ms ease,
+      background-color 160ms ease,
+      border-color 160ms ease,
+      box-shadow 160ms ease;
+  }
   .reader-running {
     transition:
       opacity 170ms ease,
@@ -630,7 +630,11 @@ html:has(.ps-reader-root) {
   }
 }
 @media (pointer: coarse) {
-  .reader-chip {
+  .reader-chip,
+  .reader-figure,
+  .reader-finis button,
+  .reader-field,
+  .reader-rest-setting select {
     min-width: 44px;
     min-height: 44px;
   }

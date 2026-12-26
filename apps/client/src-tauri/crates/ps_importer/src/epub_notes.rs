@@ -202,10 +202,8 @@ impl<'z> Notes<'z> {
                 continue;
             };
             let mut repaired = String::new();
-            let Ok(raw) = std::str::from_utf8(&bytes) else {
-                continue;
-            };
-            let Ok(doc) = archive::parse_page(raw, &mut repaired) else {
+            let raw = archive::decode_markup(&bytes);
+            let Ok(doc) = archive::parse_page(&raw, &mut repaired) else {
                 continue;
             };
             for node in doc.descendants().filter(|n| n.is_element()) {
@@ -309,7 +307,7 @@ fn align(body: Node, links: &mut [Reference], lines: &[String]) -> bool {
                     bytes: byte..byte,
                     start_utf16,
                 });
-                // Plain chapters may split nested markup into separate paragraphs.
+                // Older books can have separate paragraphs for nested markup.
                 // A trigger must never extend outside its original paragraph.
                 if span.paragraph == paragraph {
                     span.bytes.end = byte + c.len_utf8();
@@ -455,15 +453,25 @@ mod tests {
         assert_eq!(import(&mut p, &file, Mode::Link)?, book);
         let line: String = p.db.query_row(
             "SELECT paragraphs_json FROM spine_items JOIN epub_notes ON spine_items.id=spine_id
-             WHERE title='kept' AND paragraph_index=1 AND start_utf16=0 AND end_utf16=2
+             WHERE title='kept' AND paragraph_index=0 AND start_utf16=2 AND end_utf16=4
                AND label='𠮷' AND body_text='尾注'",
             [],
             |r| r.get(0),
         )?;
-        assert_eq!(
-            serde_json::from_str::<Vec<String>>(&line)?,
-            ["甲", "𠮷", "乙"]
-        );
+        assert_eq!(serde_json::from_str::<Vec<String>>(&line)?, ["甲 𠮷 乙"]);
+        // A pre-upgrade book keeps the original split layout and offsets.
+        p.db.execute("DELETE FROM epub_notes", [])?;
+        p.db.execute(
+            "UPDATE spine_items SET paragraphs_json=? WHERE book_id=?",
+            params![serde_json::to_string(&["甲", "𠮷", "乙"])?, book],
+        )?;
+        assert_eq!(import(&mut p, &file, Mode::Link)?, book);
+        let span: (usize, usize, usize) = p.db.query_row(
+            "SELECT paragraph_index,start_utf16,end_utf16 FROM epub_notes WHERE book_id=?",
+            [&book],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(span, (1, 0, 2));
         p.db.execute("DELETE FROM spine_items WHERE book_id=?", [&book])?;
         assert_eq!(
             p.db.query_row("SELECT count(*) FROM epub_notes", [], |r| r
@@ -517,7 +525,7 @@ mod tests {
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        assert_eq!(counts, (128, 4096, 131));
+        assert_eq!(counts, (128, 4096, 2));
         Ok(())
     }
 }

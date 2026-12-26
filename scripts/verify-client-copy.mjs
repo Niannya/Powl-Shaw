@@ -13,6 +13,7 @@ const copyPatterns = [
   /\b(?:PKCE|BYOS|Outbox|policy_mask|FOLIOS|THREADS|IPC|API|SDK|DTO|JWT|OAuth2?)\b/gi,
   /\b(?:DevTools|debug|TODO|FIXME|WIP|mock|stub|demo)\b/gi,
   /零网页|零演示|100%\s*原生|实色净纸/g,
+  /官方精选|让第一本书/g,
   /调试|联调|开发(?:模式|专用|中)|占位(?:符|文案|页面)|(?:模拟|演示)数据|假数据|待接入/g,
 ];
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -63,13 +64,14 @@ function isCopy(node) {
   const argument = ts.isTemplateHead(node) ? parent : node;
   const call = argument.parent;
   if (
-    ts.isCallExpression(call) &&
-    call.arguments[0] === argument &&
-    /^(?:import|require|fetch|tauriInvoke|lsGet|lsSet|console\.\w+|localStorage\.\w+)$/.test(
+    (ts.isCallExpression(call) || ts.isNewExpression(call)) &&
+    call.arguments?.[0] === argument &&
+    /^(?:import|require|fetch|tauriInvoke|lsGet|lsSet|console\.\w+|localStorage\.\w+|listen|(?:window|document)\.(?:addEventListener|removeEventListener)|CustomEvent)$/.test(
       call.expression.getText(),
     )
   )
     return false;
+  if (/^(?:https?:\/\/|\/[a-z0-9/_-]+$)/i.test(node.text)) return false;
   return true;
 }
 

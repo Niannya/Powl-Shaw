@@ -1,6 +1,8 @@
+mod gdrive;
 mod library;
 mod transport;
 use anyhow::{Context, Result, ensure};
+pub use gdrive::{DriveAccountInfo, GoogleDriveRemote};
 pub use library::{RestoreReport, restore_library, restore_library_report};
 use ps_migration::{Candidate, Decision, LegacyDemoFilter};
 use rusqlite::{Connection, OptionalExtension, params};

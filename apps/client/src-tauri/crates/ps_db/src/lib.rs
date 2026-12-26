@@ -93,6 +93,18 @@ impl Library {
 const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 3000";
 const SQLITE_BUSY_SNAPSHOT: i32 = 517;
 
+/// Cleanup committed, but the WAL still needs a truncating checkpoint.
+#[derive(Debug)]
+pub struct WalCheckpointBusy;
+
+impl std::fmt::Display for WalCheckpointBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WAL checkpoint busy; cleanup must be retried")
+    }
+}
+
+impl std::error::Error for WalCheckpointBusy {}
+
 fn is_busy_snapshot(error: &anyhow::Error) -> bool {
     error.downcast_ref::<SqliteError>().is_some_and(|error| {
         matches!(
@@ -177,6 +189,24 @@ pub fn initialize(db: &Connection, scope: &str) -> Result<()> {
     }
     normalize_legacy_reading_refs(&tx)?;
     tx.execute_batch(include_str!("v3.sql"))?;
+    // FTS5 assigns a rowid per paragraph. Its content table stores book_id
+    // and ordinal in c0 and c1. Upgrade the index and trigger together.
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_chapter_fts_book_ordinal')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS idx_chapter_fts_book;
+             CREATE INDEX idx_chapter_fts_book_ordinal ON chapter_fts_content(c0,c1);
+             DROP TRIGGER drop_book_index;
+             CREATE TRIGGER drop_book_index AFTER DELETE ON local_books
+             BEGIN
+               DELETE FROM chapter_fts WHERE rowid IN
+                 (SELECT id FROM chapter_fts_content WHERE c0=OLD.id);
+             END;",
+        )?;
+    }
     ensure!(
         tx.query_row(
             "SELECT v FROM chapter_fts_config WHERE k='secure-delete'",
@@ -190,7 +220,8 @@ pub fn initialize(db: &Connection, scope: &str) -> Result<()> {
 
 pub fn index_chapter(db: &Connection, id: &str, ordinal: usize, text: &[String]) -> Result<()> {
     db.execute(
-        "DELETE FROM chapter_fts WHERE book_id=? AND ordinal=?",
+        "DELETE FROM chapter_fts WHERE rowid IN
+           (SELECT id FROM chapter_fts_content WHERE c0=?1 AND c1=?2)",
         params![id, ordinal],
     )?;
     let mut st = db.prepare_cached("INSERT INTO chapter_fts VALUES(?,?,?,?)")?;
@@ -213,6 +244,48 @@ pub struct SearchHit {
 
 pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
     db.execute("INSERT OR IGNORE INTO pending_unlinks SELECT book_id,relative_path FROM assets WHERE book_id=?1 UNION SELECT book_id,relative_path FROM cover_variants WHERE book_id=?1",[id])?;
+    if db.table_exists(None, "client_settings")? {
+        let key = format!("memo:{id}");
+        // A corrupt setting must not block a takedown, even for invalid UTF-8.
+        let raw: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT CAST(value AS BLOB) FROM client_settings WHERE key=? AND value IS NOT NULL",
+                [&key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = raw
+            && let Ok(memo) = serde_json::from_slice::<String>(&raw)
+            && !memo.trim().is_empty()
+        {
+            // The indexed ':'..';' range covers collision ids (':' + 32 hex
+            // digits). Only a later import can save a new memo after deletion.
+            db.execute(
+                "WITH retired AS (
+                   SELECT max(deleted_at) AS last_delete FROM mark_tombstones
+                   WHERE id=?2 OR (id>=?2||':' AND id<?2||';' AND length(id)=length(?2)+33)
+                 )
+                 INSERT INTO marks(id,kind,note,anchor_state,visibility,origin_label,detached_at,updated_at)
+                 SELECT CASE WHEN last_delete IS NOT NULL OR EXISTS(SELECT 1 FROM marks WHERE id=?2)
+                             THEN ?2||':'||hex(randomblob(16)) ELSE ?2 END,
+                        'book_note',?3,'detached','private_self',b.title,unixepoch()*1000,unixepoch()*1000
+                 FROM retired LEFT JOIN local_books b ON b.id=?1
+                 WHERE (last_delete IS NULL OR b.created_at>last_delete)
+                   AND NOT EXISTS(
+                     SELECT 1 FROM marks
+                     WHERE (book_id=?1 OR id=?2 OR
+                            (id>=?2||':' AND id<?2||';' AND length(id)=length(?2)+33))
+                       AND coalesce(book_id,?1)=?1 AND owned=1 AND kind='book_note' AND note=?3
+                   )",
+                params![id, key, memo],
+            )?;
+        }
+        db.execute(
+            "DELETE FROM client_settings WHERE key IN
+             ('cover:'||?1,'hide:'||?1,'finished:'||?1,'memo:'||?1)",
+            [id],
+        )?;
+    }
     db.execute(
         "DELETE FROM marks WHERE book_id=? AND (owned=0 OR trim(coalesce(note,''))='')",
         [id],
@@ -250,6 +323,29 @@ pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM quarantine WHERE book_id=?", [id])?;
     db.execute("DELETE FROM local_books WHERE id=?", [id])?;
     Ok(())
+}
+
+// Restore explicitly on both commit and rollback. Drop is a fallback for
+// unwinding or a failed first attempt. FTS5 secure-delete stays on throughout.
+struct RestoreSecureDelete<'a>(Option<&'a Connection>);
+
+impl RestoreSecureDelete<'_> {
+    fn restore(&mut self) -> Result<()> {
+        if let Some(db) = self.0 {
+            let mode: i64 = db.query_row("PRAGMA main.secure_delete=ON", [], |r| r.get(0))?;
+            ensure!(mode == 1, "failed to restore secure_delete");
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RestoreSecureDelete<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.restore() {
+            eprintln!("Failed to restore SQLite secure_delete: {error}");
+        }
+    }
 }
 
 impl Partition {
@@ -332,10 +428,35 @@ impl Partition {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn delete_book(&mut self, id: &str) -> Result<()> {
-        let tx = self.db.transaction()?;
-        detach_and_delete(&tx, id)?;
-        tx.commit()?;
-        self.finish_cleanup()
+        let personal = self.scope == "device";
+        let tx = self.db.unchecked_transaction()?;
+        let mut restore = RestoreSecureDelete(personal.then_some(&self.db));
+        let deletion = (|| -> Result<()> {
+            if personal {
+                tx.execute_batch("PRAGMA main.secure_delete=OFF")?;
+            }
+            detach_and_delete(&tx, id)?;
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(error) = restore.restore() {
+            if let Err(deletion_error) = deletion {
+                return Err(
+                    deletion_error.context(format!("secure_delete restoration failed: {error}"))
+                );
+            }
+            return Err(error);
+        }
+        deletion?;
+        if !personal {
+            return self.finish_cleanup();
+        }
+        self.unlink_pending(Some(id))?;
+        // A reader may still hold a snapshot. Leave any remaining WAL frames
+        // for a later checkpoint instead of waiting for that reader.
+        self.db
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+        Ok(())
     }
     pub fn denial_writer(&self) -> Result<DenialWriter> {
         ensure!(self.scope != "device");
@@ -448,10 +569,26 @@ impl Partition {
             }
         }
         ensure!(committed, "cleanup transaction did not commit");
+        self.unlink_pending(None)?;
+        let busy: i64 = self
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        ensure!(busy == 0, WalCheckpointBusy);
+        Ok(())
+    }
+
+    fn unlink_pending(&self, book_id: Option<&str>) -> Result<()> {
+        let sql = if book_id.is_some() {
+            "SELECT relative_path FROM pending_unlinks WHERE book_id=?"
+        } else {
+            "SELECT DISTINCT relative_path FROM pending_unlinks"
+        };
         let paths = self
             .db
-            .prepare("SELECT DISTINCT relative_path FROM pending_unlinks")?
-            .query_map([], |r| r.get::<_, String>(0))?
+            .prepare(sql)?
+            .query_map(rusqlite::params_from_iter(book_id), |r| {
+                r.get::<_, String>(0)
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for rel in paths {
             let relative = Path::new(&rel);
@@ -471,15 +608,26 @@ impl Partition {
                         && !dest.starts_with(self.dir.join("migration"))
                         && !path.is_dir()
                 );
-                if !self.db.query_row("SELECT EXISTS(SELECT 1 FROM assets WHERE relative_path=?1 UNION SELECT 1 FROM cover_variants WHERE relative_path=?1)",[&rel],|r|r.get::<_,bool>(0))?{fs::remove_file(path)?;}
+                let in_use: bool = self.db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM assets WHERE relative_path=?1)
+                     OR EXISTS(SELECT 1 FROM cover_variants WHERE relative_path=?1)",
+                    [&rel],
+                    |r| r.get(0),
+                )?;
+                if !in_use {
+                    fs::remove_file(path)?;
+                }
             }
-            self.db
-                .execute("DELETE FROM pending_unlinks WHERE relative_path=?", [rel])?;
+            if let Some(id) = book_id {
+                self.db.execute(
+                    "DELETE FROM pending_unlinks WHERE book_id=? AND relative_path=?",
+                    [id, &rel],
+                )?;
+            } else {
+                self.db
+                    .execute("DELETE FROM pending_unlinks WHERE relative_path=?", [rel])?;
+            }
         }
-        let busy: i64 = self
-            .db
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        ensure!(busy == 0, "WAL checkpoint busy; cleanup must be retried");
         Ok(())
     }
 }

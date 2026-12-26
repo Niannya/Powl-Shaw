@@ -233,7 +233,7 @@ export function AppShell({
               type="button"
               aria-label={sidebarExpanded ? "收起侧栏" : "展开侧栏"}
               onClick={() => setSidebarExpanded((prev) => !prev)}
-              className="ps-touch-btn hidden shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] lg:flex"
+              className="ps-touch-btn hidden shrink-0 items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] lg:flex"
             >
               <Icon name={sidebarExpanded ? "panel-left-close" : "panel-left-open"} size={16} />
             </button>
@@ -250,7 +250,7 @@ export function AppShell({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSelectTab(tab.key)}
-                  className={`group relative flex min-h-[46px] items-center border-y-0 border-r-0 border-l-2 transition-colors cursor-pointer ${
+                  className={`group relative flex min-h-[46px] min-w-[44px] items-center rounded-[2px] border-y-0 border-r-0 border-l-2 transition-colors cursor-pointer ${
                     sidebarExpanded
                       ? "flex-col justify-center gap-0.5 px-1.5 lg:flex-row lg:justify-start lg:gap-3 lg:px-3"
                       : "flex-col justify-center gap-0.5 px-1.5"
@@ -291,7 +291,7 @@ export function AppShell({
           <button
             type="button"
             onClick={onGlobalSearch}
-            className={`ps-touch-btn flex items-center justify-center gap-2 border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
+            className={`ps-touch-btn flex items-center justify-center gap-2 rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
               sidebarExpanded ? "px-2 lg:hidden" : "px-2"
             }`}
             aria-label="搜索与快捷操作"
@@ -302,7 +302,7 @@ export function AppShell({
             {sidebarExpanded ? (
               <span className="ps-ui-label hidden items-center gap-2 text-[13px] lg:flex">
                 搜索
-                <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                <kbd className="ps-tabular rounded-[2px] border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
                   Ctrl K
                 </kbd>
               </span>
@@ -312,7 +312,7 @@ export function AppShell({
             type="button"
             onClick={onToggleDark}
             aria-label={themeAction}
-            className={`ps-touch-btn flex items-center justify-center gap-2 border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
+            className={`ps-touch-btn flex items-center justify-center gap-2 rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
               sidebarExpanded ? "px-2 lg:justify-start lg:px-3" : "px-2"
             }`}
           >
@@ -348,12 +348,12 @@ export function AppShell({
               type="button"
               onClick={onGlobalSearch}
               aria-keyshortcuts="Control+k Meta+k"
-              className="ps-touch-btn group flex items-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
+              className="ps-touch-btn group flex items-center rounded-[2px] border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
             >
               <span className="ps-ui-label flex h-7 items-center gap-2 border-b border-[var(--border-hair)] px-2.5 group-hover:border-[var(--accent-vermilion)]">
                 <Icon name="search" size={13} />
                 搜索与快捷操作
-                <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                <kbd className="ps-tabular rounded-[2px] border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
                   Ctrl K
                 </kbd>
               </span>
@@ -364,7 +364,7 @@ export function AppShell({
               {onQuickImport && (
                 <button
                   type="button"
-                  className="ps-touch-btn ps-ui-label mr-3 cursor-pointer border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  className="ps-touch-btn ps-ui-label mr-3 cursor-pointer rounded-[2px] border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   onClick={onQuickImport}
                 >
                   导入书籍
@@ -374,7 +374,7 @@ export function AppShell({
                 type="button"
                 aria-label="最小化"
                 onClick={onWindowMinimize}
-                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+                className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
               >
                 <Icon name="minus" size={14} />
               </button>
@@ -382,7 +382,7 @@ export function AppShell({
                 type="button"
                 aria-label="最大化"
                 onClick={onWindowMaximize}
-                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+                className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
               >
                 <Icon name="square" size={12} />
               </button>
@@ -390,7 +390,7 @@ export function AppShell({
                 type="button"
                 aria-label="关闭窗口"
                 onClick={onWindowClose}
-                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--accent-vermilion)] hover:text-white"
+                className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
               >
                 <Icon name="x" size={14} />
               </button>
@@ -399,7 +399,7 @@ export function AppShell({
         </header>
 
         {/* Main Scrollable Viewport */}
-        <main className="min-w-0 flex-1 pt-[var(--ps-safe-top)] pr-[var(--ps-safe-right)] pb-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+18px)] pl-[var(--ps-safe-left)] sm:pb-8 sm:pl-0 lg:pt-0">
+        <main className="ps-tab-content min-w-0 flex-1 pt-[var(--ps-safe-top)] pr-[var(--ps-safe-right)] pb-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+18px)] pl-[var(--ps-safe-left)] sm:pb-8 sm:pl-0 lg:pt-0">
           {children}
         </main>
       </div>
@@ -424,7 +424,7 @@ export function AppShell({
               type="button"
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectTab(tab.key)}
-              className="ps-focus-inset ps-pressable relative flex min-h-[48px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-1 cursor-pointer"
+              className="ps-focus-inset ps-pressable relative flex min-h-[48px] min-w-[44px] flex-col items-center justify-center gap-0.5 border-0 bg-transparent px-1 cursor-pointer"
             >
               {active ? (
                 <span

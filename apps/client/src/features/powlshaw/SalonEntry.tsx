@@ -1,40 +1,10 @@
 import { useContext, type ReactNode } from "react";
-import { Icon, MoonWindowAvatar, Stamp } from "@/components/primitives";
+import { Icon, MoonWindowAvatar } from "@/components/primitives";
 import type { SalonPostItem } from "@/ports/types";
+import type { PowlshawSpaceViewProps } from "./PowlshawSpaceView";
 import { RichEditorialHtml, type EditorialMedia } from "./RichEditorialHtml";
 import type { WorkTarget } from "./libraryHistory";
 import { SalonWishAction, SalonWorkGuard } from "./SalonQuoteActions";
-function Byline({ post }: { post: SalonPostItem }) {
-  return (
-    <span className="ps-ui-label flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
-      <MoonWindowAvatar name={post.authorName} src={post.authorAvatarUrl} size={30} />
-      <span className="max-w-[50%] truncate">{post.authorName}</span>
-      <time className="ps-tabular text-[12px] text-[var(--ink-muted)]">
-        {post.createdAt.slice(0, 10)}
-      </time>
-      {post.pendingSync && (
-        <Stamp tone="celadon" className="text-[12px]">
-          仅保存在本机
-        </Stamp>
-      )}
-      {post.pinned && (
-        <Stamp tone="celadon" className="text-[12px]">
-          置顶
-        </Stamp>
-      )}
-      {post.prefixTag && (
-        <Stamp tone="celadon" className="text-[12px]">
-          {post.prefixTag}
-        </Stamp>
-      )}
-      {post.categoryLabel && post.categoryLabel !== post.prefixTag && (
-        <Stamp tone="celadon" className="text-[12px]">
-          {post.categoryLabel}
-        </Stamp>
-      )}
-    </span>
-  );
-}
 
 export type LikeState = { liked: boolean; count: number; busy?: boolean; failed?: boolean };
 export type SalonActions = {
@@ -43,14 +13,21 @@ export type SalonActions = {
   onLike?: ((post: SalonPostItem) => void) | undefined;
   like?: LikeState | undefined;
 };
-export function folioType(post: SalonPostItem) {
-  return post.folioType ?? (post.workSlug ? "official_work" : "personal_collection");
+export function isOfficialWork(post: Pick<SalonPostItem, "kind" | "folioType" | "id">) {
+  return (
+    post.kind === "folio" && (post.folioType === "official_work" || post.id.startsWith("work:"))
+  );
 }
+
+export function folioType(post: SalonPostItem) {
+  return isOfficialWork(post) ? "official_work" : "personal_collection";
+}
+
 export function SalonEntry({
   post,
+  view,
   quoteAction,
   onOpen,
-  featured,
   updated,
   like,
   onLike,
@@ -58,58 +35,100 @@ export function SalonEntry({
   onMedia,
 }: SalonActions & {
   post: SalonPostItem;
+  view: Pick<PowlshawSpaceViewProps, "isLoggedIn" | "onRequireLogin">;
   quoteAction?: ReactNode;
   onOpen?: () => void;
-  featured?: boolean;
   updated?: string;
 }) {
-  const collection = post.kind === "folio" && folioType(post) === "personal_collection";
-  const official = post.kind === "folio" && !!post.workSlug;
+  const folio = post.kind === "folio" ? folioType(post) : undefined;
+  const collection = folio === "personal_collection";
+  const official = folio === "official_work";
+  // The public Library endpoint cannot serve members-only works, even after login.
+  const membersOnly = official && post.visibility === "members_only";
+  const loginRequired = membersOnly && !view.isLoggedIn;
+  const workSlug =
+    official && !membersOnly
+      ? post.workSlug?.trim() || (post.id.startsWith("work:") ? post.id.slice(5).trim() : "")
+      : "";
   const thread = post.kind === "thread";
+  const tags = folio
+    ? []
+    : [
+        ...new Set([thread ? "讨论" : "随笔", post.prefixTag?.trim(), post.categoryLabel?.trim()]),
+      ].filter(Boolean);
+  const action = loginRequired
+    ? "登录后阅读"
+    : thread
+      ? "参与讨论"
+      : collection
+        ? "查看合集"
+        : "阅读全文";
+  const openDetail = loginRequired ? view.onRequireLogin : onOpen;
+  const lastUpdate = thread && updated && updated > post.createdAt ? updated : null;
   const isDeniedWork = useContext(SalonWorkGuard);
   const source = post.sourceWork;
   const deniedSource = source && (!source.slug?.trim() || isDeniedWork?.(source.slug.trim()));
+  // The cited chapter may be restricted even when the work itself is public.
+  const memberSource = source && "visibility" in source && source.visibility === "members_only";
   const works = (post.linkedWorks ?? []).filter(
     (work) => work.slug?.trim() && !isDeniedWork?.(work.slug.trim()),
   );
+  const inclusions = onOpen ? works.slice(0, 3) : works;
   const liked = like?.liked ?? post.viewerLiked;
   const body = onOpen ? post.summary || post.body : post.body || post.summary;
   return (
     <article
       className="ps-salon-entry"
-      data-featured={featured || undefined}
       data-kind={post.kind}
+      data-folio={folio}
       data-preview={!!onOpen || undefined}
     >
-      {post.kind === "folio" && (
-        <div className="ps-salon-kicker ps-ui-label">
-          {collection ? "个人合集" : "官方精选"}
-          {collection && (post.entryCount || works.length) > 0 && (
-            <span>收录 {post.entryCount || works.length} 篇</span>
-          )}
+      <div className="ps-salon-kicker ps-ui-label">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {folio && <span className="ps-salon-tag">{collection ? "个人合集" : "个人发布"}</span>}
+          {membersOnly && <span className="ps-salon-tag">仅限登录用户</span>}
+          {collection && <span>收录 {post.entryCount ?? works.length} 篇</span>}
+          {tags.map((tag) => (
+            <span key={tag} className="ps-salon-tag">
+              {tag}
+            </span>
+          ))}
+          {post.pinned && <span className="ps-salon-tag">置顶</span>}
+          {post.pendingSync && <span>仅保存在本机</span>}
         </div>
-      )}
-      <Byline post={post} />
-      {onOpen && post.title && (
+        <time className="ps-tabular" dateTime={lastUpdate || post.createdAt}>
+          {lastUpdate && "更新 "}
+          {(lastUpdate || post.createdAt).slice(0, 10)}
+        </time>
+      </div>
+      {post.title && (
         <h2 className="ps-display-title">
-          <button type="button" onClick={onOpen}>
-            {post.title}
-          </button>
+          {onOpen ? (
+            <button type="button" onClick={openDetail}>
+              <span className="line-clamp-2">{post.title}</span>
+            </button>
+          ) : (
+            post.title
+          )}
         </h2>
       )}
-      {post.quoteText && !deniedSource && (
+      <div className="ps-entry-meta ps-ui-label flex min-w-0 items-center gap-2 text-[var(--ink-secondary)]">
+        <MoonWindowAvatar name={post.authorName} src={post.authorAvatarUrl} size={26} />
+        <span className="ps-entry-author min-w-0 truncate">{post.authorName}</span>
+      </div>
+      {!loginRequired && post.quoteText && !deniedSource && (!memberSource || view.isLoggedIn) && (
         <>
           <blockquote className="ps-salon-quote ps-marginalia">
             {post.quoteText.includes("[黑幕]") ? (
               <RichEditorialHtml fallback={post.quoteText} onMedia={onMedia} onRead={onRead} />
             ) : (
-              post.quoteText
+              <span>{post.quoteText}</span>
             )}
           </blockquote>
           {quoteAction}
         </>
       )}
-      {(post.sanitizedHtml || body) && (
+      {!loginRequired && (post.sanitizedHtml || body) && (
         <div className="ps-salon-prose">
           <RichEditorialHtml
             html={post.sanitizedHtml}
@@ -119,7 +138,24 @@ export function SalonEntry({
           />
         </div>
       )}
-      {source && !deniedSource && (
+      {!loginRequired &&
+        source &&
+        !deniedSource &&
+        memberSource &&
+        (view.isLoggedIn ? (
+          <p className="ps-ui-label mt-3 mb-0 text-[var(--ink-secondary)]">
+            《{source.title}》 · 文库暂不支持阅读此原文
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="ps-salon-source ps-pressable"
+            onClick={view.onRequireLogin}
+          >
+            登录后查看引用
+          </button>
+        ))}
+      {!loginRequired && source && !deniedSource && !memberSource && (
         <button
           type="button"
           className="ps-salon-source ps-pressable"
@@ -131,10 +167,10 @@ export function SalonEntry({
           <Icon name="chevron-right" size={14} />
         </button>
       )}
-      {collection && works.length > 0 && (
+      {collection && inclusions.length > 0 && (
         <section className="ps-salon-inclusions">
           <h3 className="ps-ui-label">收录篇目</h3>
-          {works.map((item, index) => (
+          {inclusions.map((item, index) => (
             <div
               key={item.slug}
               className="flex flex-wrap items-center gap-x-3 border-t border-[var(--border-hair)]"
@@ -157,7 +193,12 @@ export function SalonEntry({
         </section>
       )}
       <footer className="ps-ui-label">
-        {collection && !post.pendingSync && <SalonWishAction collection={post} />}
+        {onOpen && !official && (
+          <button type="button" onClick={onOpen}>
+            <Icon name="message-circle" size={15} />
+            {post.replyCount} 条回应
+          </button>
+        )}
         {post.kind === "note" &&
           !post.pendingSync &&
           (onLike ? (
@@ -178,33 +219,22 @@ export function SalonEntry({
               {post.likeCount}
             </span>
           ))}
-        {onOpen && (
-          <button type="button" onClick={onOpen}>
-            <Icon name="message-circle" size={15} />
-            {post.replyCount} 条回应
-          </button>
-        )}
-        {thread && updated && <span>{updated.slice(0, 10)} 更新</span>}
-        {official && post.workSlug ? (
+        {collection && !post.pendingSync && <SalonWishAction collection={post} />}
+        {(workSlug || openDetail) && (
           <button
             type="button"
             className="ps-salon-open"
-            onClick={() => onRead({ slug: post.workSlug!, title: post.title })}
+            onClick={workSlug ? () => onRead({ slug: workSlug, title: post.title }) : openDetail}
           >
-            阅读全文 <Icon name="arrow-right" size={15} />
+            {action}
+            {post.title && <span className="sr-only">《{post.title}》</span>}
+            <Icon name="arrow-right" size={15} />
           </button>
-        ) : (
-          onOpen && (
-            <button type="button" className="ps-salon-open" onClick={onOpen}>
-              {thread ? "参与讨论" : collection ? "查看合集" : "阅读全文"}{" "}
-              <Icon name="arrow-right" size={15} />
-            </button>
-          )
         )}
       </footer>
       {like?.failed && (
-        <span role="alert" className="ps-ui-label text-[var(--accent-vermilion-ink)]">
-          点赞未更新，请重试。
+        <span role="alert" className="ps-ui-label text-[var(--zone-salon-ink)]">
+          点赞失败，请重试。
         </span>
       )}
     </article>

@@ -8,6 +8,7 @@ import type {
   AppearancePrefs,
   BookJourneySummary,
   BookTypographyOverride,
+  ByosGdriveAuthStart,
   ByosProviderKind,
   ByosStatus,
   ByosConnectionTestResult,
@@ -56,7 +57,7 @@ export const DEFAULT_TYPOGRAPHY_PREFS: ReaderTypographyPrefs = {
   marginPreset: "standard",
   fontKey: "default",
   usePublisherStyles: false,
-  dayPaper: "warm",
+  dayPaper: "default",
   nightPaper: "obsidian",
   extraDim: 0,
   pageTurnMode: "cover",
@@ -75,9 +76,83 @@ export function isTauriRuntime(): boolean {
   );
 }
 
+function errorNumber(value: unknown): number | undefined {
+  if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function authErrorRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function transportErrorCode(detail: string): string | undefined {
+  if (/offline|internet_disconnected|network is unreachable|enetunreach/i.test(detail))
+    return "offline";
+  if (/timeout|timed[ _-]?out/i.test(detail)) return "timeout";
+  if (/tls|ssl|certificate|handshake|cert_/i.test(detail)) return "tls_error";
+  if (
+    /dns|enotfound|eai_again|name_not_resolved|name resolution|unknown host|getaddrinfo/i.test(
+      detail,
+    )
+  )
+    return "dns_error";
+  if (/network|failed to fetch|econn/i.test(detail))
+    return globalThis.navigator?.onLine === false ? "offline" : "network_error";
+  return undefined;
+}
+
+// Rust sends public codes (including rate_limited:N and http_NNN). Other
+// bridges can reject with an error object or a nested API error instead.
+function normalizeAuthError(error: unknown, command: string): Error {
+  const outer = authErrorRecord(error);
+  const nested = authErrorRecord(outer.error);
+  const message = [nested.message, outer.message, error].find((v) => typeof v === "string");
+  const explicit = nested.code ?? outer.code;
+  const raw = (typeof explicit === "string" ? explicit : (message ?? "")).trim();
+  const http = /^(?:http[\s_:-]*)?([45]\d\d)\b/i.exec(raw);
+  const status = errorNumber(outer.status) ?? errorNumber(nested.status) ?? errorNumber(http?.[1]);
+  const limit = /^(?:rate_limited|too_many_requests|(?:http_)?429):\s*(\d+)$/i.exec(raw);
+  const retryAfterSec =
+    errorNumber(nested.retryAfterSec) ??
+    errorNumber(outer.retryAfterSec) ??
+    errorNumber(limit?.[1]);
+
+  // Keep the public API code alongside the status. Only expose a classified
+  // message to legacy callers, never a diagnostic containing request details.
+  const publicCode = /^[a-z][a-z0-9_]{0,63}$/i.test(raw) ? raw : undefined;
+  let code = publicCode;
+  if (status && status >= 500) code = `http_${status}`;
+  else if (status === 429 || limit || raw === "too_many_requests") code = "rate_limited";
+  else if (status === 408) code = "timeout";
+  else if (status === 401 && (!explicit || http))
+    code = command === "auth_login" ? "invalid_credentials" : "unauthorized";
+  else if (status && status >= 400 && !explicit) code = `http_${status}`;
+  else if (
+    !code ||
+    code === "network_error" ||
+    code === "request_failed" ||
+    code.startsWith("auth_")
+  )
+    code = transportErrorCode(message ?? raw) ?? code;
+
+  code ??= "request_failed";
+  const publicMessage =
+    code === "rate_limited" && retryAfterSec !== undefined ? `rate_limited:${retryAfterSec}` : code;
+  return Object.assign(new Error(publicMessage), {
+    code: explicit && publicCode && !http ? publicCode : code,
+    ...(status !== undefined && { status }),
+    ...(retryAfterSec !== undefined && { retryAfterSec }),
+  });
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (error) {
+    if (cmd.startsWith("auth_") || cmd === "profile_update") throw normalizeAuthError(error, cmd);
+    throw error;
+  }
 }
 
 export interface ImportedBookInput {
@@ -93,7 +168,10 @@ export interface ImportedBookInput {
 export interface ClientPort {
   // System chrome, predictive back & window
   applySystemChrome(state: SystemChromeState): Promise<void>;
+  setSelectionMenuSuppressed(enabled: boolean): Promise<void>;
   savePng(filename: string, base64Png: string): Promise<PngSaveResult>;
+  sharePng(filename: string, base64Png: string): Promise<{ readonly shared: boolean }>;
+  copyPng(filename: string, base64Png: string): Promise<{ readonly copied: boolean }>;
   listCustomFonts(): Promise<readonly CustomReadingFont[]>;
   importCustomFont(filename: string, base64Font: string): Promise<CustomReadingFont>;
   removeCustomFont(id: string): Promise<void>;
@@ -169,13 +247,7 @@ export interface ClientPort {
   ): Promise<ReaderHighlightMark>;
   deleteMark(markId: string, partition?: "personal" | "account"): Promise<void>;
   listBookmarks(bookId: string): Promise<readonly ReaderBookmark[]>;
-  toggleBookmark(input: {
-    bookId: string;
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    excerpt: string;
-  }): Promise<boolean>;
+  toggleBookmark(input: Omit<ReaderBookmark, "id" | "createdAt">): Promise<boolean>;
   openSystemDictionary(term: string): Promise<boolean>;
 
   // Auth, devices & profile (100% native API)
@@ -255,6 +327,16 @@ export interface ClientPort {
   markAllInboxRead(): Promise<void>;
   getReadingStats(): Promise<ReadingStatsSummary>;
   getByosStatus(): Promise<ByosStatus>;
+  byosGdriveStartAuth(): Promise<ByosGdriveAuthStart>;
+  startGoogleDriveAuth(): Promise<ByosGdriveAuthStart>;
+  byosGdriveCancelAuth(nonce: string): Promise<void>;
+  finishGoogleDriveAuth(input: {
+    code: string;
+    nonce: string;
+    syncBookFiles?: boolean;
+    autoSyncOnLaunch?: boolean;
+  }): Promise<ByosStatus>;
+  takePendingOAuthUrl(): Promise<string | null>;
   configureByos(input: {
     provider: ByosProviderKind;
     endpointUrl?: string;
@@ -330,7 +412,8 @@ function isAllowedExternalUrl(url: string): boolean {
   if (!/^https:\/\/[^\s\u0000-\u001f"'<>]+$/u.test(url)) return false;
   return (
     url.startsWith("https://powlshaw.com/") ||
-    url.startsWith("https://github.com/Tzimtzum414/PowlShaw/")
+    url.startsWith("https://github.com/Tzimtzum414/PowlShaw/") ||
+    url.startsWith("https://accounts.google.com/o/oauth2/")
   );
 }
 
@@ -573,6 +656,26 @@ function txtMark(
 function txtBookmark(mark: ReaderBookmark, chapters: readonly ReaderChapter[]): ReaderBookmark {
   const chapter = chapters[mark.chapterIndex];
   return chapter ? { ...mark, chapterKey: chapter.key, chapterTitle: chapter.title } : mark;
+}
+
+function previewBookmarks(bookId: string): ReaderBookmark[] {
+  return lsGet<ReaderBookmark[]>("bookmarks", [])
+    .filter((mark) => mark.bookId === bookId)
+    .sort((a, b) => a.chapterIndex - b.chapterIndex)
+    .map((mark) => {
+      const position = /^rb:(\d+):(\d+):.+$/u.exec(mark.id);
+      return {
+        ...mark,
+        bookmarkId: mark.id,
+        paragraphIndex: position ? Number(position[1]) : (mark.paragraphIndex ?? 0),
+        offsetUtf16: position ? Number(position[2]) : (mark.offsetUtf16 ?? 0),
+      };
+    });
+}
+
+function bookmarkCoordinate(value = 0): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("书签位置无效");
+  return value;
 }
 
 function splitPlainTextToChapters(title: string, text: string): readonly ReaderChapter[] {
@@ -870,6 +973,13 @@ function createZeroDemoWebAdapter(): ClientPort {
   return {
     async savePng() {
       return { saved: false };
+    },
+    async setSelectionMenuSuppressed() {},
+    async sharePng() {
+      return { shared: false };
+    },
+    async copyPng() {
+      return { copied: false };
     },
     async listCustomFonts() {
       return [];
@@ -1175,9 +1285,7 @@ function createZeroDemoWebAdapter(): ClientPort {
       const allMarks = lsGet<ReaderHighlightMark[]>("marks", []);
       const refreshed = allMarks.map((m) => (m.bookId === bookId ? txtMark(m, chapters) : m));
       const marks = refreshed.filter((m) => m.bookId === bookId);
-      const bookmarks = lsGet<ReaderBookmark[]>("bookmarks", [])
-        .filter((b) => b.bookId === bookId)
-        .map((b) => txtBookmark(b, chapters));
+      const bookmarks = previewBookmarks(bookId).map((b) => txtBookmark(b, chapters));
       const updated = {
         ...book,
         txtEncoding: encoding,
@@ -1313,7 +1421,7 @@ function createZeroDemoWebAdapter(): ClientPort {
       lsSetStrict("marks", remaining);
     },
     async listBookmarks(bookId) {
-      const bookmarks = lsGet<ReaderBookmark[]>("bookmarks", []).filter((b) => b.bookId === bookId);
+      const bookmarks = previewBookmarks(bookId);
       if (
         !bookmarks.length ||
         !lsGet<ShelfBook[]>("books", []).some((b) => b.id === bookId && b.txtEncoding)
@@ -1324,20 +1432,42 @@ function createZeroDemoWebAdapter(): ClientPort {
       return bookmarks.map((mark) => txtBookmark(mark, chapters));
     },
     async toggleBookmark(input) {
+      const { bookId, chapterIndex, chapterKey, bookmarkId } = input;
+      if (!Number.isSafeInteger(chapterIndex) || chapterIndex < 0) throw new Error("书签章节无效");
       const all = lsGet<ReaderBookmark[]>("bookmarks", []);
-      const existing = all.find(
-        (b) => b.bookId === input.bookId && b.chapterIndex === input.chapterIndex,
-      );
-      if (existing) {
-        lsSetStrict(
-          "bookmarks",
-          all.filter((b) => b.id !== existing.id),
-        );
+      const sameChapter = (b: ReaderBookmark) =>
+        b.bookId === bookId && b.chapterIndex === chapterIndex && b.chapterKey === chapterKey;
+      // An explicit delete never falls back to adding or toggling another bookmark.
+      if (bookmarkId !== undefined) {
+        if (!bookmarkId) return false;
+        const index = all.findIndex((b) => sameChapter(b) && b.id === bookmarkId);
+        if (index < 0) return false;
+        all.splice(index, 1);
+        lsSetStrict("bookmarks", all);
         return false;
       }
-      all.unshift({
-        id: uid("bm"),
+      const paragraphIndex = bookmarkCoordinate(input.paragraphIndex);
+      const offsetUtf16 = bookmarkCoordinate(input.offsetUtf16);
+      const existing = all.findIndex(
+        (b) =>
+          sameChapter(b) &&
+          (b.id.startsWith(`rb:${paragraphIndex}:`) ||
+            (!b.id.startsWith("rb:") && (b.paragraphIndex ?? 0) === paragraphIndex)),
+      );
+      if (existing >= 0) {
+        // A positioned add is idempotent even when the offset has changed.
+        if (input.paragraphIndex !== undefined || input.offsetUtf16 !== undefined) return true;
+        all.splice(existing, 1);
+        lsSetStrict("bookmarks", all);
+        return false;
+      }
+      const id = `rb:${paragraphIndex}:${offsetUtf16}:${uid("bm")}`;
+      all.push({
         ...input,
+        id,
+        bookmarkId: id,
+        paragraphIndex,
+        offsetUtf16,
         createdAt: new Date().toISOString(),
       });
       lsSetStrict("bookmarks", all);
@@ -1578,6 +1708,13 @@ function createZeroDemoWebAdapter(): ClientPort {
         conflicts: [],
       });
     },
+    byosGdriveStartAuth: nativeOnly,
+    startGoogleDriveAuth: nativeOnly,
+    async byosGdriveCancelAuth() {},
+    finishGoogleDriveAuth: nativeOnly,
+    async takePendingOAuthUrl() {
+      return null;
+    },
     async configureByos(input) {
       const next: ByosStatus = {
         connected: true,
@@ -1816,9 +1953,12 @@ async function importDroppedFiles(input: readonly File[]): Promise<readonly Shel
 
 function createTauriClientAdapter(): ClientPort {
   const fallback = createZeroDemoWebAdapter();
+  const byosGdriveStartAuth = (): Promise<ByosGdriveAuthStart> =>
+    tauriInvoke("byos_gdrive_start_auth");
   let account: string | null = null;
   let authRevision = 0;
   let sessionRequest: Promise<UserSession | null> | null = null;
+  let sessionMutation: Promise<void> = Promise.resolve();
   const retries = new Map<string, string>();
   const pendingWrites = new Map<string, Promise<unknown>>();
   const typographyWrites = new Map<string, Promise<BookTypographyOverride | null>>();
@@ -1841,28 +1981,61 @@ function createTauriClientAdapter(): ClientPort {
     }
   };
 
-  async function trackSession<T extends UserSession | null>(
-    command: string,
-    args?: Record<string, unknown>,
+  function rememberAccount(session: UserSession | null) {
+    account = session?.authenticated
+      ? JSON.stringify([session.accountScope, session.userId])
+      : null;
+  }
+
+  function queueSessionMutation<T extends UserSession | void>(
+    operation: () => Promise<T>,
   ): Promise<T> {
+    // Invalidate reads on enqueue, even if a previous mutation is still in flight.
     const revision = ++authRevision;
-    const request = tauriInvoke<T>(command, args);
-    sessionRequest = request;
+    sessionRequest = null;
+    account = null;
+    const pending = sessionMutation.then(operation);
+    sessionMutation = pending.then(
+      (session) => {
+        if (revision === authRevision && session) rememberAccount(session);
+      },
+      () => undefined,
+    );
+    return pending;
+  }
+
+  async function readCurrentSession(): Promise<UserSession | null> {
+    const revision = authRevision;
+    const checkCurrent = () => {
+      if (revision !== authRevision)
+        throw normalizeAuthError("session_superseded", "auth_get_session");
+    };
+    await sessionMutation;
+    checkCurrent();
+    let session: UserSession | null;
     try {
-      const session = await request;
-      if (revision === authRevision) {
-        account = session?.authenticated
-          ? JSON.stringify([session.accountScope, session.userId])
-          : null;
-      }
-      return session;
-    } finally {
-      if (revision === authRevision) sessionRequest = null;
+      session = await tauriInvoke("auth_get_session");
+    } catch (error) {
+      checkCurrent();
+      throw error;
     }
+    checkCurrent();
+    rememberAccount(session);
+    return session;
+  }
+
+  function readSession(): Promise<UserSession | null> {
+    if (sessionRequest) return sessionRequest;
+    // Every caller shares the revision check, including callers joining an active read.
+    const request = readCurrentSession().finally(() => {
+      if (sessionRequest === request) sessionRequest = null;
+    });
+    sessionRequest = request;
+    return request;
   }
 
   async function submit<T>(command: string, args: Record<string, unknown>): Promise<T> {
-    if (!account) await (sessionRequest ?? trackSession("auth_get_session"));
+    if (!account) await readSession();
     const owner = account;
     if (!owner) throw new Error("请先登录破晓账号");
     const payload = JSON.stringify([owner, command, args], (_, value: unknown) =>
@@ -1911,13 +2084,17 @@ function createTauriClientAdapter(): ClientPort {
 
   return {
     ...fallback,
+    setSelectionMenuSuppressed: (enabled) => tauriInvoke("selection_menu_set", { enabled }),
     savePng: (filename, base64Png) => tauriInvoke("media_save_png", { filename, base64Png }),
+    sharePng: (filename, base64Png) => tauriInvoke("media_share_png", { filename, base64Png }),
+    copyPng: (filename, base64Png) => tauriInvoke("media_copy_png", { filename, base64Png }),
     listCustomFonts: () => tauriInvoke("fonts_list_custom"),
     importCustomFont: (filename, base64Font) =>
       tauriInvoke("fonts_import_custom", { filename, base64Font }),
     removeCustomFont: (id) => tauriInvoke("fonts_remove_custom", { id }),
     setVolumeTurn: (enabled) => tauriInvoke("volume_turn_set", { enabled }),
-    resetPassword: (input) => trackSession<UserSession>("auth_reset_password", { input }),
+    resetPassword: (input) =>
+      queueSessionMutation(() => tauriInvoke("auth_reset_password", { input })),
     withdrawCoReadingBubble: (bubbleId) => tauriInvoke("reading_withdraw_bubble", { bubbleId }),
     getCoReadingEssayDetail: (essayId) => tauriInvoke("reading_get_essay_detail", { essayId }),
     importBrowserFiles: importDroppedFiles,
@@ -1968,16 +2145,12 @@ function createTauriClientAdapter(): ClientPort {
     listBookmarks: (bookId) => tauriInvoke("reader_list_bookmarks", { bookId }),
     toggleBookmark: (input) => tauriInvoke("reader_toggle_bookmark", { input }),
     openSystemDictionary: (term) => tauriInvoke("reader_system_lookup", { term }),
-    getSession: () => sessionRequest ?? trackSession<UserSession | null>("auth_get_session"),
-    loginNative: (input) => trackSession<UserSession>("auth_login", { input }),
-    registerNative: (input) => trackSession<UserSession>("auth_register", { input }),
-    changePassword: (input) => tauriInvoke("auth_change_password", { input }),
-    logout: () => {
-      authRevision++;
-      account = null;
-      sessionRequest = null;
-      return tauriInvoke("auth_logout");
-    },
+    getSession: readSession,
+    loginNative: (input) => queueSessionMutation(() => tauriInvoke("auth_login", { input })),
+    registerNative: (input) => queueSessionMutation(() => tauriInvoke("auth_register", { input })),
+    changePassword: (input) =>
+      queueSessionMutation(() => tauriInvoke("auth_change_password", { input })),
+    logout: () => queueSessionMutation(() => tauriInvoke("auth_logout")),
     listDevices: () => tauriInvoke("auth_list_devices"),
     revokeDevice: (sessionId) => tauriInvoke("auth_revoke_device", { sessionId }),
     updateProfile: (patch) => tauriInvoke("profile_update", { patch }),
@@ -2020,6 +2193,21 @@ function createTauriClientAdapter(): ClientPort {
     markAllInboxRead: () => tauriInvoke("inbox_mark_all_read"),
     getReadingStats: () => tauriInvoke("stats_get_summary"),
     getByosStatus: () => tauriInvoke("byos_get_status"),
+    byosGdriveStartAuth,
+    startGoogleDriveAuth: byosGdriveStartAuth,
+    byosGdriveCancelAuth: (nonce) => tauriInvoke("byos_gdrive_cancel_auth", { nonce }),
+    finishGoogleDriveAuth: (input) => {
+      const code = input.code;
+      const nonce = input.nonce;
+      const syncBookFiles = Boolean(input.syncBookFiles);
+      const autoSyncOnLaunch = input.autoSyncOnLaunch ?? true;
+      // prettier-ignore
+      return tauriInvoke("byos_gdrive_finish_auth", { code, nonce, syncBookFiles, autoSyncOnLaunch });
+    },
+    takePendingOAuthUrl: async () => {
+      const result: { url: string | null } = await tauriInvoke("byos_gdrive_take_pending_callback");
+      return result.url;
+    },
     configureByos: (input) => tauriInvoke("byos_configure", { input }),
     testByosConnection: (input) => tauriInvoke("byos_test_connection", { input }),
     triggerByosSync: () => tauriInvoke("byos_trigger_sync"),

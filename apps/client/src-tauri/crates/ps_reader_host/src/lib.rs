@@ -5,6 +5,162 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
+pub const MAX_IMAGE_PIXELS: u64 = 25_000_000;
+
+pub fn image_pixels(width: u32, height: u32) -> Result<u64> {
+    let count = u64::from(width) * u64::from(height);
+    ensure!(
+        (1..=MAX_IMAGE_PIXELS).contains(&count) && width.max(height) <= MAX_IMAGE_DIMENSION,
+        "image dimensions"
+    );
+    Ok(count)
+}
+
+fn jpeg_size(mut bytes: &[u8]) -> Result<()> {
+    while let Some((&0xff, rest)) = bytes.split_first() {
+        bytes = rest;
+        if bytes.first() == Some(&0xff) {
+            continue;
+        }
+        let &[marker, hi, lo, ..] = bytes else {
+            anyhow::bail!("jpeg segment")
+        };
+        ensure!(!matches!(marker, 0 | 0xd8..=0xda));
+        let len = usize::from(u16::from_be_bytes([hi, lo]));
+        ensure!(len >= 2 && len < bytes.len());
+        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
+            ensure!(len >= 8);
+            image_pixels(
+                u16::from_be_bytes(bytes[6..8].try_into()?).into(),
+                u16::from_be_bytes(bytes[4..6].try_into()?).into(),
+            )?;
+            return Ok(());
+        }
+        bytes = &bytes[1 + len..];
+    }
+    anyhow::bail!("missing jpeg frame")
+}
+
+fn gif_size(bytes: &[u8]) -> Result<()> {
+    let word = |s: &[u8]| u32::from(u16::from_le_bytes([s[0], s[1]]));
+    let palette = |flags: u8| {
+        if flags & 128 == 0 {
+            0
+        } else {
+            6usize << (flags & 7)
+        }
+    };
+    ensure!(bytes.len() >= 13);
+    let (width, height) = (word(&bytes[6..]), word(&bytes[8..]));
+    let area = image_pixels(width, height)?;
+    let mut rest = bytes
+        .get(13 + palette(bytes[10])..)
+        .context("gif palette")?;
+    let mut frames = 0;
+    loop {
+        match rest.first() {
+            Some(0x3b) if frames > 0 => return Ok(()),
+            Some(0x21) => rest = rest.get(2..).context("gif extension")?,
+            Some(0x2c) if rest.len() >= 10 => {
+                let (w, h) = (word(&rest[5..]), word(&rest[7..]));
+                frames += 1;
+                ensure!(
+                    w > 0
+                        && h > 0
+                        && word(&rest[1..]) + w <= width
+                        && word(&rest[3..]) + h <= height
+                );
+                ensure!(frames <= 256 && area * frames <= MAX_IMAGE_PIXELS);
+                rest = rest.get(11 + palette(rest[9])..).context("gif data")?;
+            }
+            _ => anyhow::bail!("gif block"),
+        }
+        while let Some((&size, data)) = rest.split_first() {
+            rest = data.get(usize::from(size)..).context("gif block size")?;
+            if size == 0 {
+                break;
+            }
+        }
+    }
+}
+
+fn webp_size(bytes: &[u8]) -> Result<()> {
+    let int = |s: &[u8]| u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+    let dim = |s: &[u8]| u32::from_le_bytes([s[0], s[1], s[2], 0]) + 1;
+    ensure!(int(&bytes[4..]) as usize == bytes.len() - 8);
+    let mut rest = &bytes[12..];
+    let mut canvas = None;
+    while rest.len() >= 8 {
+        let len = int(&rest[4..]) as usize;
+        ensure!(len <= rest.len() - 8);
+        let data = &rest[8..8 + len];
+        let size = match &rest[..4] {
+            b"VP8X" => {
+                ensure!(len == 10 && canvas.is_none() && data[0] & 2 == 0);
+                let (w, h) = (dim(&data[4..]), dim(&data[7..]));
+                image_pixels(w, h)?;
+                canvas = Some((w, h));
+                None
+            }
+            b"ANIM" | b"ANMF" => anyhow::bail!("animated webp"),
+            b"VP8L" => {
+                ensure!(len >= 5 && data[0] == 0x2f);
+                let bits = int(&data[1..]);
+                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            }
+            b"VP8 " => {
+                ensure!(len >= 10 && data[3..6] == [0x9d, 1, 0x2a]);
+                let bits = int(&data[6..]);
+                Some((bits & 0x3fff, (bits >> 16) & 0x3fff))
+            }
+            _ => None,
+        };
+        if let Some((w, h)) = size {
+            ensure!(canvas.is_none_or(|c| c == (w, h)));
+            image_pixels(w, h)?;
+            return Ok(());
+        }
+        rest = rest.get(8 + len + (len % 2)..).context("webp chunk")?;
+    }
+    anyhow::bail!("missing webp frame")
+}
+
+/// Check the original bytes before registering a page or serving it to the reader.
+/// This also bounds animated GIFs by their cumulative canvas area.
+pub fn image_mime(bytes: &[u8]) -> Result<&'static str> {
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") && bytes.len() >= 33 {
+        image_pixels(
+            u32::from_be_bytes(bytes[16..20].try_into()?),
+            u32::from_be_bytes(bytes[20..24].try_into()?),
+        )?;
+        let mut chunks = &bytes[33..];
+        loop {
+            ensure!(chunks.len() >= 12);
+            let len = u32::from_be_bytes(chunks[..4].try_into()?) as usize;
+            ensure!(len <= chunks.len() - 12);
+            ensure!(&chunks[4..8] != b"acTL", "animated png");
+            if &chunks[4..8] == b"IDAT" {
+                break;
+            }
+            chunks = &chunks[len + 12..];
+        }
+        "image/png"
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        jpeg_size(&bytes[2..])?;
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        gif_size(bytes)?;
+        "image/gif"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        webp_size(bytes)?;
+        "image/webp"
+    } else {
+        anyhow::bail!("unsupported image")
+    };
+    Ok(mime)
+}
+
 pub const CSP: &str = "default-src 'none'; script-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; sandbox allow-same-origin";
 fn parse_url(url: &str) -> Option<(&str, &str)> {
     [

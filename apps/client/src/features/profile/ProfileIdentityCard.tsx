@@ -21,8 +21,8 @@ export function ProfileIdentityCard({
   const unread = inbox.filter((item) => !item.read).length;
   return (
     <div>
-      <header className="mb-3 flex min-h-[52px] items-center gap-1">
-        <h1 className="ps-display-title mr-auto text-[24px]">我的</h1>
+      <header className="mb-4 grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1 border-b border-[var(--border-hair)]">
+        <h1 className="ps-display-title min-w-0 truncate text-[22px] leading-none">我的</h1>
         <button
           className="profile-icon"
           aria-label={isDark ? "切换到日间" : "切换到夜间"}
@@ -43,7 +43,7 @@ export function ProfileIdentityCard({
           )}
         </button>
       </header>
-      <PaperCard>
+      <PaperCard className="profile-identity-card">
         {session?.authenticated ? (
           <button
             className="profile-identity"
@@ -72,7 +72,7 @@ export function ProfileIdentityCard({
             <span className="min-w-0 flex-1">
               <span className="ps-display-title block text-[17px]">本机私人书架</span>
               <span className="profile-hint mt-1 block text-balance">
-                登录后开启共读、书友圈与展厅
+                登录后使用共读、书友圈与展厅
               </span>
             </span>
             <span className="profile-signin">登录 / 注册</span>

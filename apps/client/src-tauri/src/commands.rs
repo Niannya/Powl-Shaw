@@ -61,7 +61,7 @@ fn defaults(k: &str) -> V {
             json!({"themePreference":"system","interfacePaper":"washi","paperMist":true,"largeText":false})
         }
         "typography" => {
-            json!({"fontSizePx":18,"lineHeight":1.85,"marginPreset":"standard","fontKey":"default","usePublisherStyles":false,"dayPaper":"warm","nightPaper":"obsidian","extraDim":0,"pageTurnMode":"cover","writingDirection":"horizontal","twoColumnDesktop":true,"oneHandNextOnly":false,"showHeaderFooterMeta":true,"immersiveHideStatusBar":false,"volumeKeyTurn":false,"defaultHighlightStyle":"fill"})
+            json!({"fontSizePx":18,"lineHeight":1.85,"marginPreset":"standard","fontKey":"default","usePublisherStyles":false,"dayPaper":"default","nightPaper":"obsidian","extraDim":0,"pageTurnMode":"cover","writingDirection":"horizontal","twoColumnDesktop":true,"oneHandNextOnly":false,"showHeaderFooterMeta":true,"immersiveHideStatusBar":false,"volumeKeyTurn":false,"defaultHighlightStyle":"fill"})
         }
         _ => {
             json!({"enabled":false,"hasPin":false,"biometricEnabled":false,"biometricSupported":false,"idleLockSeconds":300,"privacyMaskOnBackground":false,"hideTitleInShortcuts":false})
@@ -105,7 +105,10 @@ impl Client {
         let legacy=c.personal.db.query_row("SELECT json_extract(value_json,'$.accountScope') FROM golden_kv WHERE key='state_v1' AND json_valid(value_json)",[],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
         if let Some(scope) = get(&c.personal, "scope", json!(legacy))?.as_str()
             && ps_db::safe_key(scope)
-            && c.vault.get(&format!("device_token_{scope}"))?.is_some()
+            && c.vault
+                .get(&format!("device_token_{scope}"))
+                .context("vault_error")?
+                .is_some()
         {
             c.activate(scope)?;
             c.foreground(app);
@@ -160,14 +163,14 @@ impl Client {
                 // Plain TXT has no image resources. Return the same paragraph DTO
                 // as reader_load_chapters without publishing a session pre-commit.
                 let mut st = self.personal.db.prepare(
-                    "SELECT ordinal,coalesce(stable_chapter_key,href),title,html,paragraphs_json
+                    "SELECT ordinal,coalesce(stable_chapter_key,href),title,paragraphs_json
                      FROM spine_items WHERE book_id=? ORDER BY ordinal",
                 )?;
                 let mut rows = st.query([book])?;
                 let mut chapters = Vec::new();
                 while let Some(row) = rows.next()? {
-                    let lines: Vec<String> = serde_json::from_str(row.get_ref(4)?.as_str()?)?;
-                    chapters.push(reader::chapter_dto(row, row.get(3)?, lines)?);
+                    let lines: Vec<String> = serde_json::from_str(row.get_ref(3)?.as_str()?)?;
+                    chapters.push(reader::chapter_dto(row, lines)?);
                 }
                 let mut view = json!({});
                 view["chapters"] = V::Array(chapters);
@@ -181,6 +184,24 @@ impl Client {
         }
         Ok(result)
     }
+    pub(super) fn remove_library_book(&mut self, b: &str) -> Result<()> {
+        let personal = self.part(b)?.scope == "device";
+        self.close_book(b);
+        let p = if personal {
+            &mut self.personal
+        } else {
+            self.account.as_mut().context("session")?
+        };
+        match p.delete_book(b) {
+            Err(error) if !personal && error.is::<ps_db::WalCheckpointBusy>() => {
+                // The account deletion committed. Retry only the cleanup.
+                remote::queue_cleanup_sweep(&self.reconciler);
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
     pub fn execute(&mut self, name: &str, a: &V, app: &AppHandle) -> Result<V> {
         let p = &self.personal;
         let book = a["bookId"].as_str().unwrap_or("");
@@ -195,6 +216,10 @@ impl Client {
         let null = V::Null;
         match name {
             "media_save_png" => native::save_png(app, text(a, "filename")?, text(a, "base64Png")?),
+            "media_share_png" => {
+                native::share_png(app, text(a, "filename")?, text(a, "base64Png")?)
+            }
+            "media_copy_png" => native::copy_png(app, text(a, "filename")?, text(a, "base64Png")?),
             "fonts_list_custom" | "fonts_import_custom" | "fonts_remove_custom" => {
                 crate::media::fonts(self, name, a)
             }
@@ -334,14 +359,7 @@ impl Client {
             }
             "library_remove_books" => {
                 for b in ids()? {
-                    let personal = self.part(b)?.scope == "device";
-                    self.close_book(b);
-                    let p = if personal {
-                        &mut self.personal
-                    } else {
-                        self.account.as_mut().context("session")?
-                    };
-                    p.delete_book(b)?;
+                    self.remove_library_book(b)?;
                 }
                 Ok(null)
             }

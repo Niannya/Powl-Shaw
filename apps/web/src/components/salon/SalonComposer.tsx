@@ -139,6 +139,8 @@ export function SalonComposer({
   const p6 = useExtraCopy("p6").salon;
   const publishLabel = channel === "notes" ? salon.publishNoteAction : p6.submitThreadAction;
 
+  const titleId = useId();
+  const bodyId = useId();
   const inlineListboxId = useId();
   const toolbarListboxId = useId();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -192,6 +194,7 @@ export function SalonComposer({
   const inlineLoading = inlineMatchesQuery && inlineFetch.loading;
   const inlineSearched = inlineMatchesQuery && inlineFetch.searched;
   const inlineResults = inlineMatchesQuery ? inlineFetch.hits : [];
+  const inlineOptionId = (index: number) => `${inlineListboxId}-option-${index}`;
 
   const trimmedToolbarQuery = toolbarQuery.trim();
   const toolbarMatchesQuery =
@@ -201,6 +204,7 @@ export function SalonComposer({
   const toolbarLoading = toolbarMatchesQuery && toolbarFetch.loading;
   const toolbarSearched = toolbarMatchesQuery && toolbarFetch.searched;
   const toolbarResults = toolbarMatchesQuery ? toolbarFetch.hits : [];
+  const toolbarOptionId = (index: number) => `${toolbarListboxId}-option-${index}`;
 
   useEffect(() => {
     if (!needsDraftLoad || !editPostId) {
@@ -599,10 +603,14 @@ export function SalonComposer({
 
       {channel === "threads" ? (
         <div className="mb-3.5">
-          <label className="mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+          <label
+            htmlFor={titleId}
+            className="mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+          >
             标题
           </label>
           <input
+            id={titleId}
             type="text"
             value={title}
             disabled={isFormDisabled}
@@ -619,11 +627,17 @@ export function SalonComposer({
       ) : null}
 
       <div className="relative">
-        {channel === "threads" ? (
-          <label className="mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-            正文
-          </label>
-        ) : null}
+        <label
+          id={`${bodyId}-label`}
+          htmlFor={bodyId}
+          className={
+            channel === "threads"
+              ? "mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+              : "sr-only"
+          }
+        >
+          正文
+        </label>
 
         {/* Editorial Toolbar: @ Work Mention, /heimu Blackout & Notes Soft Count */}
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -685,9 +699,16 @@ export function SalonComposer({
                 }}
                 onKeyDown={handleToolbarSearchKeyDown}
                 placeholder={p6.mentionSearchPlaceholder}
+                role="combobox"
                 aria-label="关联作品"
+                aria-expanded={toolbarResults.length > 0}
                 aria-autocomplete="list"
-                aria-controls={toolbarListboxId}
+                aria-controls={toolbarResults.length > 0 ? toolbarListboxId : undefined}
+                aria-activedescendant={
+                  toolbarResults[toolbarActiveIndex]
+                    ? toolbarOptionId(toolbarActiveIndex)
+                    : undefined
+                }
                 className="min-h-[34px] min-w-0 flex-1 border-0 border-b border-[var(--border-control)] bg-transparent px-1 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] max-sm:text-[16px] [@media(pointer:coarse)]:min-h-[44px]"
               />
               <button
@@ -720,9 +741,12 @@ export function SalonComposer({
                   return (
                     <button
                       key={`${work.href}:${idx}`}
+                      id={toolbarOptionId(idx)}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={active}
+                      onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setToolbarActiveIndex(idx)}
                       onClick={() => handleSelectToolbarWork(work)}
                       className={`flex min-h-[36px] w-full cursor-pointer items-baseline justify-between gap-3 border-0 px-2 py-1.5 text-left transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px] ${
@@ -747,55 +771,69 @@ export function SalonComposer({
           </div>
         ) : null}
 
-        <textarea
-          ref={textareaRef}
-          value={body}
-          disabled={isFormDisabled}
-          onChange={(e) => {
-            const nextVal = e.target.value;
-            const cursor = e.target.selectionStart;
-            lastSelectionRef.current = {
-              start: cursor ?? nextVal.length,
-              end: e.target.selectionEnd ?? cursor ?? nextVal.length,
-            };
-            setBody(nextVal);
-            setSuccessMessage(null);
-            syncTextareaMention(nextVal, cursor);
-          }}
-          onClick={(e) => {
-            const target = e.currentTarget;
-            lastSelectionRef.current = {
-              start: target.selectionStart ?? target.value.length,
-              end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
-            };
-            syncTextareaMention(target.value, target.selectionStart);
-          }}
-          onKeyUp={(e) => {
-            if (
-              e.key === "Escape" ||
-              (inlineOpen && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter"))
-            ) {
-              return;
+        {/* Keep the native multiline textbox role and focus on the textarea. */}
+        <div
+          role="combobox"
+          aria-labelledby={`${bodyId}-label`}
+          aria-expanded={inlineResults.length > 0}
+          aria-controls={inlineResults.length > 0 ? inlineListboxId : undefined}
+        >
+          <textarea
+            id={bodyId}
+            ref={textareaRef}
+            value={body}
+            disabled={isFormDisabled}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              const cursor = e.target.selectionStart;
+              lastSelectionRef.current = {
+                start: cursor ?? nextVal.length,
+                end: e.target.selectionEnd ?? cursor ?? nextVal.length,
+              };
+              setBody(nextVal);
+              setSuccessMessage(null);
+              syncTextareaMention(nextVal, cursor);
+            }}
+            onClick={(e) => {
+              const target = e.currentTarget;
+              lastSelectionRef.current = {
+                start: target.selectionStart ?? target.value.length,
+                end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
+              };
+              syncTextareaMention(target.value, target.selectionStart);
+            }}
+            onKeyUp={(e) => {
+              if (
+                e.key === "Escape" ||
+                (inlineOpen && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter"))
+              ) {
+                return;
+              }
+              const target = e.currentTarget;
+              lastSelectionRef.current = {
+                start: target.selectionStart ?? target.value.length,
+                end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
+              };
+              syncTextareaMention(target.value, target.selectionStart);
+            }}
+            onKeyDown={handleTextareaKeyDown}
+            rows={channel === "notes" ? 3 : 6}
+            maxLength={channel === "notes" ? 4000 : 20000}
+            required
+            aria-haspopup="listbox"
+            aria-autocomplete="list"
+            aria-controls={inlineResults.length > 0 ? inlineListboxId : undefined}
+            aria-activedescendant={
+              inlineResults[inlineActiveIndex] ? inlineOptionId(inlineActiveIndex) : undefined
             }
-            const target = e.currentTarget;
-            lastSelectionRef.current = {
-              start: target.selectionStart ?? target.value.length,
-              end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
-            };
-            syncTextareaMention(target.value, target.selectionStart);
-          }}
-          onKeyDown={handleTextareaKeyDown}
-          rows={channel === "notes" ? 3 : 6}
-          maxLength={channel === "notes" ? 4000 : 20000}
-          required
-          aria-controls={inlineOpen ? inlineListboxId : undefined}
-          placeholder={channel === "notes" ? salon.newNotePlaceholder : p6.threadBodyPlaceholder}
-          className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] ${
-            channel === "notes"
-              ? "font-[family-name:var(--font-marginalia)]"
-              : "font-[family-name:var(--font-body-serif)]"
-          }`}
-        />
+            placeholder={channel === "notes" ? salon.newNotePlaceholder : p6.threadBodyPlaceholder}
+            className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] ${
+              channel === "notes"
+                ? "font-[family-name:var(--font-marginalia)]"
+                : "font-[family-name:var(--font-body-serif)]"
+            }`}
+          />
+        </div>
 
         {/* Inline `@关键词` Autocomplete Dropdown */}
         {inlineOpen ? (
@@ -831,8 +869,10 @@ export function SalonComposer({
                   return (
                     <button
                       key={`${work.href}:${idx}`}
+                      id={inlineOptionId(idx)}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={active}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setInlineActiveIndex(idx)}

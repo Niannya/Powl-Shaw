@@ -328,7 +328,7 @@ mod tests {
         assert!(import_files(&mut p, &json!([file])).is_err());
         assert!(!p.dir.join(format!("drop-{}", transfer.simple())).exists());
         let mixed = json!([
-            {"filename":"bad.epub","base64":"YWJj"},
+            {"filename":"bad.epub","base64":"YmFkAGJpbg=="},
             {"filename":"book.txt","base64":"YWJjZGVm"}
         ]);
         assert_eq!(import_files(&mut p, &mixed)?.len(), 1);

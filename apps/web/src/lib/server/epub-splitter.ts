@@ -832,6 +832,100 @@ async function readArchiveEntries(bytes: Uint8Array): Promise<Map<string, Uint8A
   return entries;
 }
 
+const RASTER_IMAGE_PATH = /\.(?:avif|bmp|gif|jpe?g|png|tiff?|webp)(?:[?#].*)?$/iu;
+
+function rasterEntry(
+  entries: ReadonlyMap<string, Uint8Array>,
+  path: string,
+  mediaType = "",
+): { key: string; bytes: Uint8Array } | null {
+  if (mediaType.toLowerCase().includes("svg") || /\.svgz?(?:[?#].*)?$/iu.test(path)) return null;
+  if (!mediaType.toLowerCase().startsWith("image/") && !RASTER_IMAGE_PATH.test(path)) return null;
+  return findEntry(entries, path);
+}
+
+/**
+ * Finds the most authoritative raster cover declared by an EPUB package. This
+ * deliberately returns the original image bytes so the upload pipeline can
+ * apply the same orientation and WebP policy as an admin-uploaded cover.
+ */
+export async function extractEpubCoverImage(bytes: Uint8Array): Promise<Uint8Array | null> {
+  const entries = await readArchiveEntries(bytes);
+  const container = findEntry(entries, "META-INF/container.xml")?.bytes;
+  if (!container) return null;
+  const containerXml = new TextDecoder("utf-8").decode(container);
+  const rootfile = /<(?:[a-zA-Z_][\w.-]*:)?rootfile\b[^>]*>/iu.exec(containerXml)?.[0] ?? "";
+  const opfPath = attrValue(rootfile, "full-path");
+  if (!opfPath) return null;
+  const opfEntry = findEntry(entries, opfPath);
+  if (!opfEntry) return null;
+  const opf = new TextDecoder("utf-8").decode(opfEntry.bytes);
+  const opfDir = dirOf(opfEntry.key);
+  const manifest = new Map<string, ManifestItem>();
+  for (const item of opf.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?item\b[^>]*>/giu)) {
+    const id = attrValue(item[0], "id");
+    const href = attrValue(item[0], "href");
+    if (!id || !href) continue;
+    manifest.set(id, {
+      href: resolveHref(opfDir, href),
+      mediaType: attrValue(item[0], "media-type") ?? "",
+      properties: attrValue(item[0], "properties") ?? "",
+    });
+  }
+  const fromItem = (item: ManifestItem | undefined): Uint8Array | null => {
+    if (!item) return null;
+    return rasterEntry(entries, item.href, item.mediaType)?.bytes ?? null;
+  };
+
+  for (const item of manifest.values()) {
+    if (!item.properties.toLowerCase().split(/\s+/u).includes("cover-image")) continue;
+    const propertyBytes = fromItem(item);
+    if (propertyBytes) return propertyBytes;
+  }
+
+  for (const meta of opf.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?meta\b[^>]*>/giu)) {
+    if ((attrValue(meta[0], "name") ?? "").toLowerCase() !== "cover") continue;
+    const metaItem = manifest.get(attrValue(meta[0], "content") ?? "");
+    const metaBytes = fromItem(metaItem);
+    if (metaBytes) return metaBytes;
+  }
+
+  const mediaTypes = new Map<string, string>();
+  for (const item of manifest.values()) mediaTypes.set(item.href.toLowerCase(), item.mediaType);
+  const guideImage = (path: string) =>
+    rasterEntry(entries, path, mediaTypes.get(path.toLowerCase()));
+  for (const reference of opf.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?reference\b[^>]*>/giu)) {
+    if ((attrValue(reference[0], "type") ?? "").toLowerCase() !== "cover") continue;
+    const href = attrValue(reference[0], "href");
+    if (!href) continue;
+    const referencePath = resolveHref(opfDir, href);
+    const direct = guideImage(referencePath);
+    if (direct) return direct.bytes;
+    const referenceEntry = findEntry(entries, referencePath);
+    if (!referenceEntry) continue;
+    const markup = new TextDecoder("utf-8").decode(referenceEntry.bytes);
+    for (const image of markup.matchAll(/<(img|image)\b[^>]*>/giu)) {
+      const imageHref =
+        attrValue(image[0], "src") ??
+        attrValue(image[0], "xlink:href") ??
+        attrValue(image[0], "href");
+      if (!imageHref) continue;
+      const imagePath = resolveHref(dirOf(referenceEntry.key), imageHref);
+      const imageEntry = guideImage(imagePath);
+      if (imageEntry) return imageEntry.bytes;
+    }
+  }
+
+  // An ordinary chapter illustration must never become a publicly visible cover.
+  const coverName = /\bcover\b/iu;
+  for (const [id, item] of manifest) {
+    if (!coverName.test(id) && !coverName.test(item.href.split("/").at(-1) ?? "")) continue;
+    const namedBytes = fromItem(item);
+    if (namedBytes) return namedBytes;
+  }
+  return null;
+}
+
 export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
   const entries = await readArchiveEntries(bytes);
   const container = findEntry(entries, "META-INF/container.xml")?.bytes;

@@ -1,4 +1,5 @@
 import {
+  Component,
   lazy,
   Suspense,
   useCallback,
@@ -27,9 +28,15 @@ import type {
   ShelfBook,
   TxtEncoding,
 } from "@/ports/types";
-import { ReaderCanvas } from "./ReaderCanvas";
+import { hasReadableContent, ReaderCanvas, withDisplayParagraphs } from "./ReaderCanvas";
 import { ReaderComicView, useComicLayout, type ComicDirection } from "./ReaderComicView";
-import { excerptPrefix, ReaderHud, ReadingRestBanner, type ReaderDrawerKind } from "./ReaderHud";
+import {
+  bookmarkAtPosition,
+  excerptPrefix,
+  ReaderHud,
+  ReadingRestBanner,
+  type ReaderDrawerKind,
+} from "./ReaderHud";
 import { useReadingRestClock, type ReadingRestMinutes } from "./readingClock";
 import { retainReadingAnchor, resolveNoteJumpTarget } from "./readerAnchor";
 import { useCanPinReaderPane } from "./PinnedReaderPane";
@@ -41,6 +48,7 @@ import {
 } from "./ReaderTypographyDrawer";
 import {
   BubbleDraftContext,
+  createNoteEdits,
   ReaderSideDrawers,
   type BubbleDraft,
   type PinnablePanel,
@@ -49,7 +57,10 @@ import {
 import {
   ReaderNoteEditor,
   ReaderSelection,
+  readerExcerptProps,
+  useReaderSelectionMenu,
   type PendingSelectionState,
+  type ReaderExcerptTarget,
   type NoteTarget,
 } from "./ReaderSelection";
 import {
@@ -92,12 +103,21 @@ export interface UnifiedReaderViewProps {
   readonly bookTypographyError?: string | null;
   readonly onActiveBookId?: (bookId: string) => void;
   readonly onDrawerBlockingChange?: (blocked: boolean) => void;
+  readonly onSelectionMenuSuppressed?: (suppressed: boolean) => void;
   readonly initialParagraphIndex?: number;
   readonly onChapterChange?: (chapterIndex: number) => void;
   readonly onSavePng?: (
     filename: string,
     base64Png: string,
   ) => Promise<boolean | { saved: boolean; path?: string }>;
+  readonly onSharePng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly shared: boolean }>;
+  readonly onCopyPng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly copied: boolean }>;
   readonly customFonts?: readonly CustomReadingFont[];
   readonly onImportCustomFont?: () => Promise<void>;
   readonly onRemoveCustomFont?: (id: string) => Promise<void>;
@@ -121,12 +141,9 @@ export interface UnifiedReaderViewProps {
     mark: Omit<ReaderHighlightMark, "createdAt" | "updatedAt">,
   ) => Promise<ReaderHighlightMark>;
   readonly onDeleteMark: (markId: string, partition?: "personal" | "account") => Promise<void>;
-  readonly onToggleBookmark: (input: {
-    chapterIndex: number;
-    chapterKey: string;
-    chapterTitle: string;
-    excerpt: string;
-  }) => Promise<boolean>;
+  readonly onToggleBookmark: (
+    input: Omit<ReaderBookmark, "id" | "bookId" | "createdAt">,
+  ) => Promise<boolean>;
   readonly onSearchBook: (query: string) => Promise<readonly SearchHit[]>;
   readonly onOpenSystemLookup: (term: string) => Promise<boolean>;
   readonly onUpdateBookMemo: (memo: string) => Promise<void>;
@@ -138,6 +155,42 @@ export interface UnifiedReaderViewProps {
   readonly onChromeSync: (surfaceHex: string, isDarkIcons: boolean, hideStatusBar: boolean) => void;
   readonly onNotify: (message: string, tone?: "neutral" | "success" | "error") => void;
   readonly onClose: () => void;
+}
+
+class ReaderErrorBoundary extends Component<
+  { children: ReactNode; onClose: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="ps-reader-root fixed inset-0 z-40 grid place-items-center overflow-auto bg-[var(--bg-page)] p-6 text-center text-[var(--ink-primary)]">
+        <div className="reader-float p-6">
+          <div role="alert">
+            <h1 className="ps-display-title mb-4 text-xl">本书页面渲染异常</h1>
+          </div>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              className="reader-action"
+              onClick={() => this.setState({ failed: false })}
+            >
+              重试
+            </button>
+            <button type="button" className="reader-action" onClick={this.props.onClose}>
+              返回书架
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 }
 
 export function UnifiedReaderView(props: UnifiedReaderViewProps) {
@@ -164,7 +217,11 @@ export function UnifiedReaderView(props: UnifiedReaderViewProps) {
         </button>
       </div>
     );
-  return <ReaderSession key={book.id} reader={props} />;
+  return (
+    <ReaderErrorBoundary key={book.id} onClose={onClose}>
+      <ReaderSession reader={props} />
+    </ReaderErrorBoundary>
+  );
 }
 
 type Overlay =
@@ -172,7 +229,7 @@ type Overlay =
   | "typography"
   | "finis"
   | { src: string; alt: string }
-  | { quote: string; note?: string };
+  | { excerpt: ReaderExcerptTarget };
 const emptyPages: readonly ReaderChapter[] = [];
 
 function resolveLocation(location: ReaderLocation, chapters: readonly ReaderChapter[]) {
@@ -270,20 +327,32 @@ function BubbleDraftSession({ children }: { children: ReactNode }) {
 
 function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   // The shell supplies the effective preferences, including pending book edits.
-  const { book, chapters, prefs, isDark, onChromeSync } = reader;
+  const { book, prefs, isDark, onChromeSync } = reader;
   const comic = book.format === "CBZ" || book.format === "ZIP";
+  const chapters = useMemo(
+    () => (comic ? reader.chapters : reader.chapters.map(withDisplayParagraphs)),
+    [comic, reader.chapters],
+  );
   const fonts = useMemo(() => readingFonts(reader.customFonts), [reader.customFonts]);
   const activeFont = fonts.find((font) => font.key === prefs.fontKey) ?? fonts[0]!;
   // The opening target belongs to this session. Progress refreshes must not undo a manual jump.
-  const [opening] = useState(() =>
-    resolveLocation(
-      reader.initialLocation ?? {
-        chapterIndex: reader.initialChapterIndex ?? book.currentChapterIndex,
-        paragraphIndex: reader.initialParagraphIndex ?? -1,
-      },
-      chapters,
-    ),
-  );
+  const [opening] = useState(() => {
+    const location = reader.initialLocation ?? {
+      chapterIndex: reader.initialChapterIndex ?? book.currentChapterIndex,
+      paragraphIndex: reader.initialParagraphIndex ?? -1,
+    };
+    const target = resolveLocation(location, chapters);
+    if (
+      book.currentChapterIndex === 0 &&
+      target.position?.chapterIndex === 0 &&
+      (location.paragraphIndex ?? -1) < 0
+    ) {
+      const first = chapters.find((ch) => (comic && ch.imageUrl) || hasReadableContent(ch));
+      if (first && first.index !== 0)
+        return resolveLocation({ chapterIndex: first.index }, chapters);
+    }
+    return target;
+  });
   const [position, setPosition] = useState<ReaderPosition>(
     () =>
       opening.position ?? {
@@ -309,10 +378,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     reader.onActiveBookId?.(book.id);
     if (opening.kind === "chapter" && opening.notice) reader.onNotify(opening.notice);
     if (opening.kind === "detached") reader.onNotify("找不到原文位置");
-    if (
-      reader.initialLocation &&
-      chapter.index !== (reader.initialChapterIndex ?? book.currentChapterIndex)
-    )
+    if (chapter.index !== (reader.initialChapterIndex ?? book.currentChapterIndex))
       reader.onChapterChange?.(chapter.index);
   });
   const announced = useRef(false);
@@ -324,6 +390,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   // The native status bar follows preferences. Browser fullscreen also needs a user gesture.
   const controls = {
     ...reader,
+    chapters,
     ...(reader.onUpdateBookTypography && {
       async onUpdateBookTypography(patch: BookTypographyOverride | null) {
         if (!patch || Object.keys(patch).length) beforeReflow();
@@ -373,6 +440,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   const [menu, setMenu] = useState(false);
   const [panel, setPanel] = useState<Exclude<Overlay, PinnablePanel> | null>(null);
   const [side, setSide] = useState<PinnablePanel | null>(null);
+  const [noteEdits] = useState(createNoteEdits);
   const [pinRequested, setPinRequested] = useState(false);
   const canPin = useCanPinReaderPane(surface) && !comic;
   const pinned = !!side && pinRequested && canPin;
@@ -385,6 +453,12 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   const [note, setNote] = useState<{ editorInstanceId: number; target: NoteTarget } | null>(null);
   const temporary = !!(panel || note || selection || menu || footnoteOpen);
   const blocked = temporary || (!!side && !pinned);
+  // The selection dock replaces Android ActionMode and must keep it suppressed.
+  useReaderSelectionMenu(
+    surface,
+    reader.onSelectionMenuSuppressed,
+    !!(panel || note || side || menu || footnoteOpen),
+  );
   useLayoutEffect(() => {
     const el = frame();
     if (!readingFocusEnabled || el?.dataset.mode !== "paged") return;
@@ -428,11 +502,16 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     };
   }, [restMinutes, blocked, rest.visible, chapter.key, pinned]);
 
-  const reportBlocking = useEffectEvent((value: boolean) => reader.onDrawerBlockingChange?.(value));
+  const reportBlocking = useEffectEvent(() => {
+    reader.onDrawerBlockingChange?.(blocked);
+  });
+  const clearBlocking = useEffectEvent(() => {
+    reader.onDrawerBlockingChange?.(false);
+  });
   useLayoutEffect(() => {
-    reportBlocking(blocked);
+    reportBlocking();
   }, [blocked]);
-  useLayoutEffect(() => () => reportBlocking(false), []);
+  useLayoutEffect(() => () => clearBlocking(), []);
   const palette = useMemo(
     () =>
       resolveReadingPaperPalette({
@@ -496,6 +575,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     return () => observer.disconnect();
   }, [footnoteOpen, chapter.key]);
   const closeSide = () => {
+    if (!noteEdits.confirmClose()) return;
     if (pinned) {
       beforeReflow();
       stage.current?.focus({ preventScroll: true });
@@ -504,14 +584,15 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   };
   const open = useCallback(
     (value: Overlay) => {
+      const opensSide =
+        value === "toc" ||
+        value === "notes" ||
+        (typeof value === "object" && "paragraphs" in value);
+      if (value !== "notes" && (opensSide || !pinned) && !noteEdits.confirmClose()) return;
       hideHud();
       setSelection(null);
       setTypePage("main");
-      if (
-        value === "toc" ||
-        value === "notes" ||
-        (typeof value === "object" && "paragraphs" in value)
-      ) {
+      if (opensSide) {
         if (!pinned && canPin && pinRequested) beforeReflow();
         setPanel(null);
         setSide(value);
@@ -520,9 +601,39 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
       if (!pinned) setSide(null);
       setPanel(value);
     },
-    [hideHud, pinned, canPin, pinRequested, beforeReflow],
+    [hideHud, pinned, canPin, pinRequested, beforeReflow, noteEdits],
   );
   const openImage = useCallback((src: string, alt: string) => open({ src, alt }), [open]);
+  function openExcerpt(target: PendingSelectionState | ReaderHighlightMark) {
+    const mark = "activeMark" in target ? target.activeMark : target;
+    const origin =
+      "activeMark" in target
+        ? chapter
+        : chapters.find((item) =>
+            target.chapterKey ? item.key === target.chapterKey : item.index === target.chapterIndex,
+          );
+    if (!origin || (mark && (mark.bookId !== book.id || mark.anchorState !== "attached"))) {
+      reader.onNotify("找不到原文位置，无法制作书摘图");
+      return;
+    }
+    const { paragraphIndex, startUtf16, endUtf16, exact } = target;
+    const revealed =
+      origin === chapter &&
+      !!stage.current?.querySelector(
+        `.ps-heimu[data-revealed="true"] [data-para-index="${paragraphIndex}"]`,
+      );
+    open({
+      excerpt: {
+        chapterKey: origin.key,
+        paragraphIndex,
+        startUtf16,
+        endUtf16,
+        exact,
+        revealed,
+        mark: mark && { id: mark.id, ...(mark.partition && { partition: mark.partition }) },
+      },
+    });
+  }
   const select = useCallback(
     (value: PendingSelectionState) => {
       hideHud();
@@ -545,6 +656,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
       reader.onNotify("找不到对应章节", "error");
       return;
     }
+    if (mode !== "strip" && !pinned && !noteEdits.confirmClose()) return;
     if (mode === "jump") {
       const point = {
         chapterIndex: chapter.index,
@@ -580,10 +692,10 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   const acceptJump = useEffectEvent(jump);
   useLayoutEffect(() => {
     const request = reader.jumpRequest;
-    if (!request || lastJump.current === request.nonce || note) return;
+    if (!request || lastJump.current === request.nonce || note || panel === "memo") return;
     lastJump.current = request.nonce;
     acceptJump(request);
-  }, [reader.jumpRequest, note]);
+  }, [reader.jumpRequest, note, panel]);
   const before = comic ? layout.prev : ordinal - 1;
   const after = comic ? layout.next : ordinal + 1;
   function step(delta: -1 | 1, manual: boolean) {
@@ -591,7 +703,13 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     const target = index === undefined ? undefined : chapters[index];
     if (target) {
       rest.onPageTurn();
-      navigate({ chapterIndex: target.index }, manual ? "jump" : "turn");
+      navigate(
+        {
+          chapterIndex: target.index,
+          ...(!comic && delta === -1 ? { landing: "chapter-end" } : {}),
+        },
+        manual ? "jump" : "turn",
+      );
     }
   }
   function turn(delta: -1 | 1) {
@@ -600,7 +718,47 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     if (viewport.current?.turn(delta)) rest.onPageTurn();
     else step(delta, false);
   }
+  const wheelTurn = useEffectEvent(turn);
+  const wheelEnabled =
+    !comic &&
+    !blocked &&
+    prefs.pageTurnMode !== "scroll" &&
+    prefs.writingDirection !== "vertical-rl";
+  useEffect(() => {
+    const root = stage.current;
+    if (!root || !wheelEnabled) return;
+    let last = -Infinity;
+    let distance = 0;
+    // useReaderInputs' capture handler leaves nested scrollers and controls
+    // alone. Keep momentum on the stage across chapter remounts.
+    const onWheel = (event: WheelEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        (window.visualViewport?.scale ?? 1) > 1 ||
+        window.getSelection()?.isCollapsed === false ||
+        document.querySelector('dialog[open], [aria-modal="true"], .inline-note-popover') ||
+        !(event.target instanceof Element) ||
+        !event.target.closest('.reader-frame[data-mode="paged"]')
+      )
+        return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
+      event.preventDefault();
+      if (event.timeStamp - last >= 180 || distance * delta < 0) distance = 0;
+      last = event.timeStamp;
+      if (Math.abs(distance) >= 48) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
+      distance += delta * unit;
+      if (Math.abs(distance) >= 48) wheelTurn(distance > 0 ? 1 : -1);
+    };
+    root.addEventListener("wheel", onWheel, { passive: false });
+    return () => root.removeEventListener("wheel", onWheel);
+  }, [wheelEnabled]);
   const leave = () => {
+    if (!noteEdits.confirmClose()) return;
     commit(ordinal);
     reader.onClose();
   };
@@ -615,17 +773,25 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     else if (side && (!pinned || native)) closeSide();
     else leave();
   };
-  useBackHandler(!note, () => back(true));
+  useBackHandler(!note && panel !== "memo", () => back(true));
   async function bookmark() {
     try {
+      const { paragraphIndex, startUtf16 = 0 } = viewport.current?.snapshot() ?? {};
+      const current = bookmarkAtPosition(reader, chapter.index, paragraphIndex);
+      const paragraph = chapter.paragraphs.find((p) => p.index === paragraphIndex && !p.hasHeimu);
+      const excerpt =
+        paragraph?.text.slice(startUtf16) ||
+        chapter.paragraphs.find((p) => !p.hasHeimu && p.text.trim())?.text ||
+        chapter.title;
       const added = await reader.onToggleBookmark({
         chapterIndex: chapter.index,
         chapterKey: chapter.key,
         chapterTitle: chapter.title,
-        excerpt: excerptPrefix(
-          chapter.paragraphs.find((p) => !p.hasHeimu)?.text ?? chapter.title,
-          60,
-        ),
+        ...(paragraphIndex !== undefined && paragraphIndex >= 0
+          ? { paragraphIndex, offsetUtf16: startUtf16 }
+          : {}),
+        ...(current && { bookmarkId: current.bookmarkId ?? current.id }),
+        excerpt: excerptPrefix(excerpt, 60),
       });
       reader.onNotify(added ? "已添加书签" : "已移除书签");
     } catch {
@@ -653,7 +819,11 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     bookmark,
     search: () => open("search"),
   });
-  const png = reader.onSavePng ? { onSavePng: reader.onSavePng } : {};
+  const png = {
+    ...(reader.onSavePng && { onSavePng: reader.onSavePng }),
+    ...(reader.onSharePng && { onSharePng: reader.onSharePng }),
+    ...(reader.onCopyPng && { onCopyPng: reader.onCopyPng }),
+  };
   const memo = () => open("memo");
   return (
     <div
@@ -747,6 +917,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             reader={controls}
             chapter={chapter}
             panel={side}
+            noteEdits={noteEdits}
+            openExcerpt={openExcerpt}
             close={closeSide}
             jump={jump}
             openMemo={memo}
@@ -765,6 +937,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
       {hud && (
         <ReaderHud
           reader={controls}
+          viewport={viewport}
           ordinal={ordinal}
           comic={comic}
           comicGroup={layout.groupFor}
@@ -803,7 +976,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
           chapter={chapter}
           edit={(target) => setNote({ editorInstanceId: ++nextEditorId.current, target })}
           lookup={(term) => open({ term })}
-          excerpt={(quote, note) => open({ quote, ...(note ? { note } : {}) })}
+          excerpt={openExcerpt}
         />
       )}
       {note && (
@@ -861,14 +1034,13 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             {...(book.bookMemo ? { reflection: book.bookMemo } : {})}
             {...png}
           />
-        ) : panel && typeof panel === "object" && "quote" in panel ? (
+        ) : panel && typeof panel === "object" && "excerpt" in panel ? (
           <ExcerptCardModal
             open
             onClose={closePanel}
-            {...panel}
+            {...readerExcerptProps(controls, panel.excerpt)}
             bookTitle={book.title}
             author={book.author}
-            chapterTitle={chapter.title}
             {...png}
           />
         ) : panel && typeof panel === "object" && "src" in panel ? (
@@ -878,6 +1050,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             reader={reader}
             panel={panel}
             chapter={chapter}
+            openExcerpt={openExcerpt}
             close={closePanel}
             jump={jump}
             openMemo={memo}

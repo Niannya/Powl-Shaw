@@ -120,10 +120,13 @@ export interface ReaderHighlightMark {
 
 export interface ReaderBookmark {
   readonly id: string;
+  readonly bookmarkId?: string;
   readonly bookId: string;
   readonly chapterIndex: number;
   readonly chapterKey: string;
   readonly chapterTitle: string;
+  readonly paragraphIndex?: number;
+  readonly offsetUtf16?: number;
   readonly excerpt: string;
   readonly createdAt: string;
 }
@@ -269,6 +272,8 @@ export interface CoReadingBubbleInput extends CoReadingQuoteAnchor {
 
 export interface CoReadingBubbleItem extends CoReadingQuoteAnchor {
   readonly isMine?: boolean;
+  readonly revision?: number;
+  readonly isWithdrawnPlaceholder?: boolean;
   readonly id: string;
   readonly bookId: string;
   readonly chapterIndex: number;
@@ -359,9 +364,18 @@ export interface CircleFeedEntry {
   }[];
 }
 
-export type LocalBackupImportResult =
-  | { restored: false; cancelled: true }
-  | { restored: true; booksRestored: number; marksRestored: number; groupsRestored: number };
+export type LocalBackupImportResult = { restored: false; cancelled: true } | ByosRestoreResult;
+
+export interface ByosRestoreResult {
+  readonly restored: true;
+  readonly booksRestored: number;
+  readonly marksRestored: number;
+  readonly groupsRestored: number;
+  readonly partial?: boolean;
+  readonly booksFailed?: number;
+  readonly failedBookIds?: string[];
+  readonly conflicts?: readonly SyncConflictItem[];
+}
 
 export interface PowlshawBulletinItem {
   readonly id: string;
@@ -540,6 +554,12 @@ export interface ReadingStatsSummary {
 }
 
 export type ByosProviderKind = "webdav" | "s3" | "gdrive" | "onedrive";
+
+export interface ByosGdriveAuthStart {
+  readonly started: boolean;
+  readonly nonce: string;
+  readonly expiresAtMs: number;
+}
 
 export interface ByosStatus {
   readonly connected: boolean;

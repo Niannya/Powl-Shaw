@@ -207,6 +207,104 @@ fn writer(db: &Connection) -> Result<String> {
     )?)
 }
 
+fn detached_summary(db: &Connection, op: &Operation) -> Result<String> {
+    const TECHNICAL_NAMES: &[&str] = &[
+        "local_books",
+        "reading_progress",
+        "chapter_completions",
+        "reading_sessions",
+        "book_metadata_overrides",
+        "book_settings",
+        "preferences",
+        "bookmarks",
+        "shelves",
+        "shelf_books",
+        "marks",
+        "select",
+        "insert",
+        "update",
+        "delete",
+    ];
+    if op.deleted() {
+        return Ok("已移除记录".into());
+    }
+    let title = if op.table == "local_books" {
+        op.row["title"].clone()
+    } else {
+        db.query_row(
+            "SELECT title FROM local_books WHERE id=?",
+            [op.book_id()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .map(Value::String)
+        .unwrap_or(Value::Null)
+    };
+    let title = title
+        .as_str()
+        .map(|value| {
+            value
+                .chars()
+                .filter(|character| !character.is_control())
+                .collect::<String>()
+        })
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "未命名书籍".into());
+    let lower_title = title.to_ascii_lowercase();
+    let title = if title.contains('{')
+        || title.contains('}')
+        || TECHNICAL_NAMES
+            .iter()
+            .any(|name| lower_title.contains(name))
+    {
+        "未命名书籍".to_owned()
+    } else {
+        title
+    };
+    let timestamp = op.row["updated_at"]
+        .as_i64()
+        .map(|value| format!("，更新时间 {value}"))
+        .unwrap_or_default();
+    let prefix = "同步冲突副本：";
+    Ok(match op.table.as_str() {
+        "local_books" => format!("{prefix}书籍《{title}》{timestamp}"),
+        "reading_progress" => format!("{prefix}《{title}》的阅读进度已更新{timestamp}"),
+        "bookmarks" => format!("{prefix}《{title}》的书签位置已更新{timestamp}"),
+        "chapter_completions" => format!("{prefix}《{title}》的章节进度已更新{timestamp}"),
+        "reading_sessions" => format!("{prefix}《{title}》的阅读时长记录已更新{timestamp}"),
+        "book_metadata_overrides" => format!("{prefix}《{title}》的书籍信息已更新{timestamp}"),
+        "book_settings" | "preferences" => {
+            format!("{prefix}《{title}》的阅读设置已更新{timestamp}")
+        }
+        "shelves" | "shelf_books" => format!("{prefix}书架记录已更新{timestamp}"),
+        _ => format!("{prefix}阅读记录已更新{timestamp}"),
+    })
+}
+
+fn resolution_writer(
+    current: &str,
+    versions: &[Version],
+    displayed: &Operation,
+    remote: &Operation,
+) -> String {
+    if versions.iter().any(|(version, _)| {
+        version.operation_id != displayed.operation_id
+            && version.operation_id != remote.operation_id
+            && version.writer == current
+    }) {
+        format!(
+            "resolution-{}",
+            digest(format!(
+                "{current}:{}:{}",
+                displayed.operation_id, remote.operation_id
+            ))
+        )
+    } else {
+        current.to_owned()
+    }
+}
+
 fn remember(db: &Connection, op: &Operation) -> Result<()> {
     let entity = op.key()?;
     db.execute("INSERT OR REPLACE INTO journal_applied SELECT entity,hash FROM journal_ops WHERE id=? AND live=1",[&op.operation_id])?;
@@ -589,8 +687,7 @@ impl Journal<'_> {
         let writer = writer(&tx)?;
         if keep_remote {
             apply(&tx, remote, &cols, local.is_some())?;
-        } else if both
-            && let Some((previous, hash)) = &baseline
+        } else if let Some((previous, hash)) = &baseline
             && hash != displayed_hash
         {
             // The row may still be the common ancestor of both displayed edits.
@@ -625,15 +722,11 @@ impl Journal<'_> {
         if both && !remote.deleted() {
             let other = remote.clone();
             let id = format!("conflict_{}", digest(&other.operation_id));
-            let label = format!(
-                "同步冲突副本 · {} · {}",
-                other.table,
-                other.row["id"].as_str().unwrap_or(conflict_id)
-            );
+            let summary = detached_summary(&tx, &other)?;
             if other.table == "marks" {
                 let mut copy = other.row;
                 copy["id"] = json!(id);
-                copy["origin_label"] = json!(label);
+                copy["origin_label"] = json!(&summary);
                 copy["visibility"] = json!("private_self");
                 copy["owned"] = json!(1);
                 copy["state"] = json!("active");
@@ -652,13 +745,22 @@ impl Journal<'_> {
             } else {
                 // Singleton keys (preferences, progress, etc.) cannot have a
                 // second active value. Preserve the full version as a private note.
-                tx.execute("INSERT INTO marks(id,kind,anchor_state,note,origin_label,updated_at) VALUES(?,'note','detached',?,?,unixepoch()*1000)",params![id,other.row.to_string(),label])?;
+                tx.execute("INSERT INTO marks(id,kind,anchor_state,note,origin_label,updated_at) VALUES(?,'note','detached',?,?,unixepoch()*1000)",params![id,&summary,&summary])?;
             }
             let copy = read_copy(&tx, &id)?;
             enqueue(&tx, descendant(copy, &writer, &[])?)?;
         }
-        // The resolution joins every currently live branch.
-        let resolution = descendant(chosen, &writer, &versions)?;
+        let parents = versions
+            .iter()
+            .filter(|(version, _)| {
+                version.operation_id == displayed.operation_id
+                    || version.operation_id == remote.operation_id
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        ensure!(parents.len() == 2, "missing resolution parent");
+        let resolution_writer = resolution_writer(&writer, &versions, displayed, remote);
+        let resolution = descendant(chosen, &resolution_writer, &parents)?;
         enqueue(&tx, resolution)?;
         tx.commit()?;
         Ok(())

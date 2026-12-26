@@ -29,7 +29,7 @@
   margin-block-end: 0;
 }
 .ps-editorial-html :where(blockquote) {
-  border-inline-start: 2px solid var(--accent-vermilion);
+  border-inline-start: 2px solid var(--ps-editorial-accent, var(--accent-vermilion));
   padding-inline-start: 1.1em;
   margin-inline: 0.25em 0;
   font-family: var(--font-marginalia);
@@ -65,7 +65,11 @@
 }
 .ps-editorial-html :where(mark) {
   color: inherit;
-  background: color-mix(in oklab, var(--zone-salon-ink) 14%, transparent);
+  background: color-mix(
+    in oklab,
+    var(--ps-editorial-ink, var(--accent-vermilion-ink)) 14%,
+    transparent
+  );
 }
 .ps-editorial-html :where(rt) {
   font-size: 0.6em;
@@ -76,7 +80,11 @@
   block-size: 7px;
   margin: 2.1em auto;
   background:
-    radial-gradient(circle, var(--accent-vermilion) 2px, transparent 2.5px),
+    radial-gradient(
+      circle,
+      var(--ps-editorial-accent, var(--accent-vermilion)) 2px,
+      transparent 2.5px
+    ),
     linear-gradient(var(--border-control), var(--border-control)) center / 100% 1px no-repeat;
 }
 .ps-editorial-html :where(table) {
@@ -128,7 +136,7 @@
   position: relative;
   display: inline;
   padding: 0 0.26em;
-  color: var(--accent-vermilion-ink);
+  color: var(--ps-editorial-ink, var(--accent-vermilion-ink));
   cursor: pointer;
   background: none;
   border: 0;
@@ -156,7 +164,7 @@
   background: var(--bg-sheet);
   border: 1px solid var(--border-hair);
   box-shadow: var(--ps-shadow-float);
-  border-radius: 14px;
+  border-radius: 2px;
 }
 .ps-editorial-popover {
   width: min(312px, calc(100% - 28px));
@@ -167,6 +175,9 @@
   overflow-wrap: anywhere;
 }
 .ps-editorial-popover header {
+  color: var(--zone-salon-ink);
+}
+.ps-library-editorial-popover header {
   color: var(--accent-vermilion-ink);
 }
 .ps-editorial-popover p {
@@ -211,7 +222,8 @@
   display: flex;
   justify-content: space-evenly;
   transform: translateX(-50%);
-  border-radius: 28px;
+  border-radius: 2px;
+  border: 1px solid var(--border-control);
   user-select: none;
 }
 .ps-passage button:nth-child(2) {
@@ -524,68 +536,136 @@
   color: var(--ink-secondary);
 }
 
-/* Salon */
-.ps-salon-entry {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--ink-primary);
+/* Catalog and salon filters */
+.ps-editorial-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  min-width: 44px;
+  gap: 4px;
+  padding: 4px 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 2px;
+  font: 500 13px/1.4 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
 }
+.ps-editorial-chip:disabled {
+  cursor: default;
+}
+.ps-editorial-chip[aria-pressed="true"] {
+  box-shadow: inset 0 -2px currentColor;
+}
+
+/* Catalog and Salon entries */
+.ps-library-entries,
 .ps-salon-grid,
 .ps-salon-threads {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.ps-library-entry,
+.ps-salon-entry[data-preview] {
+  background: var(--bg-sheet);
+  border: 1px solid var(--border-hair);
+  border-radius: 2px;
+}
+.ps-library-entry {
+  border-left: 3px solid var(--accent-vermilion);
 }
 .ps-salon-entry[data-preview] {
-  border-top: 1px solid var(--border-hair);
-  padding: 22px 2px 16px;
+  display: flex;
+  flex-direction: column;
+  border-left: 3px solid var(--zone-salon-accent);
+  padding: 18px 18px 14px;
 }
-.ps-salon-entry[data-featured] {
-  grid-column: 1 / -1;
-  padding-block-start: 26px;
+.ps-entry-meta.ps-ui-label,
+.ps-salon-kicker.ps-ui-label {
+  font-size: 13px;
+  font-weight: 500;
 }
-.ps-salon-entry[data-kind="folio"][data-preview] {
-  position: relative;
+.ps-entry-meta .ps-entry-author {
+  font-size: 14px;
+  font-weight: 600;
 }
-.ps-salon-entry[data-kind="folio"][data-preview]::before {
-  position: absolute;
-  content: "";
-  top: -1px;
-  left: 0;
-  width: 42px;
-  height: 2px;
-  background: var(--zone-salon-accent);
+
+/* Salon */
+.ps-salon-sections {
+  display: flex;
+  gap: clamp(4px, 2vw, 18px);
+}
+.ps-salon-sections button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: 500 16px/1.4 var(--font-display-serif);
+  cursor: pointer;
+}
+.ps-salon-sections button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--zone-salon-accent);
+  color: var(--zone-salon-ink);
+}
+.ps-salon-entry {
+  --ps-editorial-accent: var(--zone-salon-accent);
+  --ps-editorial-ink: var(--zone-salon-ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-primary);
 }
 .ps-salon-kicker {
   display: flex;
-  gap: 12px;
-  margin-bottom: 14px;
-  color: var(--zone-salon-ink);
-  letter-spacing: 0.08em;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--ink-secondary);
 }
-.ps-salon-kicker span {
-  letter-spacing: normal;
+.ps-salon-kicker time {
+  margin-inline-start: auto;
+  white-space: nowrap;
   color: var(--ink-muted);
 }
-.ps-salon-entry h2 {
-  margin: 8px 0 0;
-  font-size: 21px;
-  line-height: 1.5;
+.ps-salon-tag {
+  border: 1px solid color-mix(in oklab, var(--zone-salon-accent) 48%, transparent);
+  border-radius: 2px;
+  padding: 2px 6px;
+  color: var(--zone-salon-ink);
+  background: color-mix(in oklab, var(--zone-salon-accent) 8%, var(--bg-sheet));
 }
-.ps-salon-entry[data-featured] h2 {
-  font-size: clamp(25px, 4vw, 34px);
+.ps-salon-entry > h2 {
+  margin: 0 0 8px;
+  color: var(--ink-primary);
+  font-size: 18px;
+  line-height: 1.4;
 }
-.ps-salon-entry h2 button {
+.ps-salon-entry[data-kind="folio"] > h2 {
+  font-size: 22px;
+}
+.ps-salon-entry > h2 button {
   text-align: start;
   overflow-wrap: anywhere;
   max-width: 100%;
+  font: inherit;
+}
+@media (pointer: fine) {
+  .ps-salon-entry > h2 button[type="button"] {
+    min-height: 1.4em;
+  }
 }
 .ps-salon-quote {
   font-family: "Zhuque Fangsong", var(--font-marginalia);
   color: var(--ink-secondary);
-  font-size: 17px;
-  line-height: 1.85;
-  margin-block: 1em;
-  padding-inline-start: 14px;
+  font-size: 16px;
+  line-height: 1.8;
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  background: var(--surface-salon-cite);
   white-space: pre-wrap;
   border-inline-start: 2px solid var(--zone-salon-accent);
 }
@@ -595,29 +675,52 @@
   margin-block: 16px;
 }
 .ps-salon-entry[data-preview] .ps-salon-prose {
-  max-height: 12em;
-  overflow: clip;
   color: var(--ink-secondary);
   font-size: 15px;
-  margin-block: 8px 14px;
+  line-height: 1.8;
+  margin: 10px 0 0;
 }
-.ps-salon-entry[data-kind="thread"][data-preview] .ps-salon-prose {
-  max-height: 5.7em;
+.ps-salon-entry[data-preview] :is(.ps-salon-prose, .ps-salon-quote) > :only-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  max-height: 7.2em;
+  overflow: hidden;
+}
+.ps-salon-entry[data-preview] .ps-salon-quote > :only-child,
+.ps-salon-entry[data-preview][data-kind="thread"] .ps-salon-prose > :only-child {
+  -webkit-line-clamp: 3;
+  max-height: 5.4em;
+}
+/* Reveal a keyboard-focused link without expanding the card on a touch or mouse click. */
+.ps-salon-entry[data-preview] .ps-editorial-html:only-child:has(:focus-visible) {
+  display: block;
+  max-height: none;
+  overflow: visible;
 }
 .ps-salon-entry[data-preview] .ps-editorial-image img {
-  max-height: 10em;
+  max-height: 5em;
 }
-.ps-salon-entry[data-featured] .ps-salon-prose {
-  font-size: 17px;
-  max-width: 42em;
+/* Keep each row's actions aligned when neighboring excerpts have different lengths. */
+.ps-salon-entry[data-preview] > :has(+ footer) {
+  margin-bottom: auto;
 }
-.ps-salon-entry footer {
+.ps-salon-entry > footer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0 14px;
-  color: var(--ink-muted);
-  margin-top: 6px;
+  gap: 0 10px;
+  color: var(--ink-secondary);
+  border-top: 1px solid var(--border-hair);
+  margin-top: 14px;
+  padding-top: 6px;
+}
+.ps-salon-entry > footer:empty {
+  display: none;
+}
+.ps-salon-entry > footer button,
+.ps-salon-entry .ps-salon-inclusions button {
+  border-radius: 2px;
 }
 .ps-salon-entry footer .ps-salon-open {
   margin-left: auto;
@@ -625,7 +728,7 @@
   font-size: 13px;
 }
 .ps-salon-entry footer .ps-salon-like[aria-pressed="true"] {
-  color: var(--accent-vermilion-ink);
+  color: var(--zone-salon-ink);
 }
 .ps-salon-like[aria-pressed="true"] svg {
   fill: currentColor;
@@ -633,7 +736,7 @@
 .ps-salon-entry .ps-salon-inclusions button,
 .ps-salon-entry button.ps-salon-source {
   width: 100%;
-  min-width: 0;
+  min-width: 44px;
   gap: 10px;
   min-height: 54px;
   padding: 9px 0;
@@ -642,13 +745,14 @@
   text-align: start;
 }
 .ps-salon-entry button.ps-salon-source {
+  margin-top: 12px;
   background: var(--bg-whisper);
   border: none;
-  border-radius: 8px;
+  border-radius: 2px;
   padding: 10px 12px;
 }
 .ps-salon-inclusions h3 {
-  margin: 20px 0 10px;
+  margin: 12px 0 8px;
   color: var(--zone-salon-ink);
 }
 .ps-salon-inclusions .ps-tabular {
@@ -709,6 +813,9 @@
   padding: 12px 0;
   scroll-margin-bottom: 12px;
 }
+.ps-salon-replies :is(button, textarea) {
+  border-radius: 2px;
+}
 .ps-reply-form > button {
   max-width: 100%;
   color: var(--zone-salon-ink);
@@ -718,7 +825,9 @@
 @media (min-width: 640px) {
   .ps-salon-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 36px;
+  }
+  .ps-salon-entry[data-preview] {
+    padding: 22px 24px 16px;
   }
   .ps-salon-threads {
     margin-inline: auto;
@@ -729,7 +838,7 @@
   }
   .ps-work-bottom {
     padding-inline: 32px;
-    border-radius: 18px 18px 0 0;
+    border-radius: 2px 2px 0 0;
     box-shadow: var(--ps-shadow-float);
   }
 }
@@ -743,6 +852,21 @@
   }
 }
 @media (pointer: coarse) {
+  .ps-editorial-chip {
+    min-height: 44px;
+  }
+  .ps-passage[data-dock="bottom"] {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--ps-safe-bottom, 0px) + 12px);
+    top: auto;
+    width: auto;
+    max-width: 420px;
+    margin-inline: auto;
+    transform: none;
+  }
+  .ps-editorial-link::before,
   .ps-editorial-ref::before,
   .ps-editorial-html .ps-heimu::before {
     content: "";
@@ -762,10 +886,20 @@
   }
 }
 @media (hover: hover) {
-  .ps-work-finis button:hover,
-  .ps-salon-entry button:hover,
-  .ps-passage button:hover {
+  .ps-library-entry:hover .ps-display-title {
+    color: var(--accent-vermilion-ink);
+  }
+  .ps-salon-sections button:hover,
+  .ps-salon-entry > footer button:hover {
+    background: var(--surface-salon-cite);
     color: var(--zone-salon-ink);
+  }
+  .ps-salon-entry button:hover {
+    color: var(--zone-salon-ink);
+  }
+  .ps-work-finis button:hover,
+  .ps-passage button:hover {
+    color: var(--accent-vermilion-ink);
   }
   .ps-work-list > button:hover {
     background: var(--bg-whisper);

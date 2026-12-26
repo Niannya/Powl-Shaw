@@ -1,4 +1,5 @@
 import {
+  Component,
   lazy,
   Suspense,
   useCallback,
@@ -8,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   AppShell,
@@ -17,6 +19,7 @@ import {
   type PrimaryTab,
 } from "@/components/layout/AppShell";
 import { ToastViewport, type ToastItem } from "@/components/primitives";
+import type { NativeAuthModalHandle } from "@/features/auth/AuthAndGlobalOverlays";
 import { BookshelfView } from "@/features/bookshelf/BookshelfView";
 import type { CoReadingViewProps } from "@/features/coreading/CoReadingView";
 import type { PowlshawSpaceViewProps } from "@/features/powlshaw/PowlshawSpaceView";
@@ -137,6 +140,39 @@ function ReaderSurfaceFallback() {
   return <div className="fixed inset-0 z-40 min-h-dvh bg-[var(--bg-page)]" aria-hidden="true" />;
 }
 
+class ReaderSurfaceErrorBoundary extends Component<
+  Readonly<{ children: ReactNode; onClose: () => void }>,
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--bg-page)] p-6 text-center text-[var(--ink-primary)]">
+          <div className="ps-card max-w-[360px] p-6">
+            <p role="alert" className="ps-ui-label text-[14px]">
+              阅读器暂时无法打开
+            </p>
+            <button
+              type="button"
+              className="ps-touch-btn ps-ui-label mt-4 min-h-[44px] rounded-[2px] border border-[var(--ink-primary)] px-4 cursor-pointer"
+              onClick={this.props.onClose}
+            >
+              返回书架
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 type SalonKind = SalonPostItem["kind"];
 const ignoredVersionKey = "ps_v3_ignored_update_version";
 
@@ -160,6 +196,8 @@ function importErrorMessage(error: unknown, fallback: string) {
       return "找不到文件，请重新选择";
     case "import_duplicate":
       return "这本书已在书架中";
+    case "import_drm_protected":
+      return "书籍受 DRM 加密保护，无法导入";
     case "native_required":
       return "请在破晓客户端中导入";
     default:
@@ -226,6 +264,13 @@ const emptyStats: ReadingStatsSummary = {
   days: [],
 };
 
+const emptyLibrary: {
+  edition: string;
+  works: readonly LibraryWorkSummary[];
+  editionLoading: boolean;
+  editionError: string | null;
+} = { edition: "", works: [], editionLoading: false, editionError: null };
+
 async function requireRefresh(result: Promise<boolean>) {
   if (!(await result)) throw new Error("刷新失败，请重试");
 }
@@ -287,6 +332,7 @@ export function App() {
   // Undefined means the native partition is still unknown. Null is a verified guest.
   const currentSession = useRef<UserSession | null | undefined>(undefined);
   const sessionRequest = useRef(0);
+  const sessionWriteInFlight = useRef(false);
   const changingSession = useRef(false);
   const [sessionIssue, setSessionIssue] = useState<"logout" | "session" | null>(null);
   const accountGeneration = useRef(0);
@@ -319,11 +365,17 @@ export function App() {
     thread: null,
   });
   const salonGeneration = useRef({ folio: 0, note: 0, thread: 0 });
-  const libraryQuery = useRef<Parameters<typeof port.listLibraryWorks>>([]);
+  const libraryRequest = useRef({ generation: 0, committed: "" });
   const [libraryEditions, setLibraryEditions] = useState<readonly LibraryEventEdition[]>([]);
-  const [libraryWorks, setLibraryWorks] = useState<readonly LibraryWorkSummary[]>([]);
+  const [library, setLibrary] = useState(emptyLibrary);
+  const { works: libraryWorks, ...editionState } = library;
   const [inbox, setInbox] = useState<readonly InboxMessage[]>([]);
   const [stats, setStats] = useState<ReadingStatsSummary>(emptyStats);
+  const byosConnectionGeneration = useRef(0);
+  const [autoSyncDraft, setAutoSyncDraft] = useState<boolean | null>(null);
+  const driveAttempt = useRef<{ nonce: string; expiresAtMs: number; finishing: boolean } | null>(
+    null,
+  );
   const [byos, setByos] = useState<ByosStatus>({
     connected: false,
     provider: null,
@@ -379,6 +431,7 @@ export function App() {
 
   // Overlays & cross-tab handoffs
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const authModalRef = useRef<NativeAuthModalHandle>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const searchRequest = useRef(0);
   const searchHitBooks = useRef(new Set<string>());
@@ -532,7 +585,7 @@ export function App() {
     setActiveTab("shelf");
   });
   useBackHandler(globalSearchOpen, () => setGlobalSearchOpen(false));
-  useBackHandler(authModalOpen, () => setAuthModalOpen(false));
+  useBackHandler(authModalOpen, () => authModalRef.current?.requestClose());
   useBackHandler(appLockLoaded !== "ready" || isAppLocked, () => {});
 
   // Reflect theme, paper & paper-mist onto DOM + <meta name="color-scheme"> per modern-web-guidance
@@ -626,6 +679,36 @@ export function App() {
     [port, read],
   );
 
+  // A reconnect can change the cloud destination without changing the app account.
+  const captureByosOwner = useCallback(() => {
+    const account = accountGeneration.current;
+    const connection = byosConnectionGeneration.current;
+    return () =>
+      account === accountGeneration.current &&
+      connection === byosConnectionGeneration.current &&
+      !changingSession.current;
+  }, []);
+
+  const invalidateByosConnection = useCallback(() => {
+    ++byosConnectionGeneration.current;
+    requests.current.delete("cloudStatus");
+    const pending = driveAttempt.current;
+    driveAttempt.current = null;
+    setToasts((prev) => prev.filter((item) => !["sync", "cloud", "cloudStatus"].includes(item.id)));
+    if (pending) void port.byosGdriveCancelAuth(pending.nonce).catch(() => {});
+  }, [port]);
+
+  const refreshCloudStatus = useCallback(
+    () =>
+      read(
+        "cloudStatus",
+        "云盘状态读取失败",
+        () => port.getByosStatus(),
+        (value) => setByos(withSyncPreference(value)),
+      ),
+    [port, read],
+  );
+
   const refreshMarks = useCallback(() => {
     if (changingSession.current || currentSession.current === undefined)
       return Promise.resolve(false);
@@ -674,20 +757,13 @@ export function App() {
         port.listWatchRoots().then(setWatchRoots),
         port.listCustomFonts().then(setCustomFonts),
         launch ? undefined : refreshPartition(),
-        launch
-          ? undefined
-          : read(
-              "cloudStatus",
-              "云盘状态读取失败",
-              () => port.getByosStatus(),
-              (value) => setByos(withSyncPreference(value)),
-            ),
+        launch ? undefined : refreshCloudStatus(),
       ]);
       if (results.some((result) => result.status === "rejected")) {
         offerRetry("local", "部分本机设置读取失败", () => void reloadLocal(launch));
       }
     },
-    [offerRetry, port, read, refreshPartition],
+    [offerRetry, port, refreshCloudStatus, refreshPartition],
   );
 
   const refreshCircle = useCallback(() => {
@@ -733,14 +809,30 @@ export function App() {
   }, [port, read, refreshCircle]);
 
   const refreshLibrary = useCallback(
-    () =>
-      read(
-        "works",
-        "文库作品刷新失败",
-        () => port.listLibraryWorks(...libraryQuery.current),
-        setLibraryWorks,
-      ),
-    [port, read],
+    async function load(edition = libraryRequest.current.committed) {
+      if (changingSession.current) return false;
+      const generation = ++libraryRequest.current.generation;
+      const current = () => generation === libraryRequest.current.generation;
+      setLibrary((prev) => ({ ...prev, editionLoading: true, editionError: null }));
+      setToasts((prev) => prev.filter((item) => item.id !== "works"));
+      try {
+        const works = await port.listLibraryWorks(edition || undefined);
+        if (!current()) return true;
+        // Refreshes issued before React renders must use the last successful selection.
+        libraryRequest.current.committed = edition;
+        setLibrary({ edition, works, editionLoading: false, editionError: null });
+        return true;
+      } catch {
+        if (!current()) return true;
+        const editionError = "文库作品加载失败，请重试";
+        setLibrary((prev) => ({ ...prev, editionLoading: false, editionError }));
+        offerRetry("works", editionError, () => {
+          if (current()) void load(edition);
+        });
+        return false;
+      }
+    },
+    [offerRetry, port],
   );
 
   const loadSalon = useCallback(
@@ -814,6 +906,8 @@ export function App() {
   const closeReader = useCallback(
     (keepPendingOpen = false) => {
       if (!keepPendingOpen) cancelPendingOpen();
+      syncSystemChrome(resolveShellSurfaceHex(appearance.interfacePaper, isDark), !isDark, false);
+      void port.setSelectionMenuSuppressed(false).catch(() => {});
       ++txtReloadSequence.current;
       requests.current.delete("bubbles");
       requests.current.delete("bookmarks");
@@ -828,7 +922,14 @@ export function App() {
       setOpenBookmarks([]);
       setOpenBubbles([]);
     },
-    [cancelPendingOpen, clearBookTypography],
+    [
+      appearance.interfacePaper,
+      cancelPendingOpen,
+      clearBookTypography,
+      isDark,
+      port,
+      syncSystemChrome,
+    ],
   );
 
   const resetOverlays = useCallback(() => {
@@ -855,6 +956,8 @@ export function App() {
       if (!changed) return false;
 
       setAccountVersion(++accountGeneration.current);
+      setAutoSyncDraft(null);
+      if (previous !== undefined || driveAttempt.current) invalidateByosConnection();
       requests.current.clear();
       resetOverlays();
       for (const [ref, denial] of denials.current) {
@@ -877,8 +980,8 @@ export function App() {
       setCircleFeed([]);
       setBulletins([]);
       setLibraryEditions([]);
-      setLibraryWorks([]);
-      libraryQuery.current = [];
+      libraryRequest.current = { generation: libraryRequest.current.generation + 1, committed: "" };
+      setLibrary(emptyLibrary);
       for (const kind of salonKinds) ++salonGeneration.current[kind];
       setSalonByKind({ folio: [], note: [], thread: [] });
       setSalonLoadingByKind({ folio: false, note: false, thread: false });
@@ -888,7 +991,7 @@ export function App() {
       );
       return true;
     },
-    [closeReader, resetOverlays, resetWishAccount],
+    [closeReader, invalidateByosConnection, resetOverlays, resetWishAccount],
   );
 
   const refreshAccount = useCallback(() => {
@@ -940,8 +1043,9 @@ export function App() {
     action: () => Promise<UserSession>,
     message: (user: UserSession) => string,
   ) {
-    if (changingSession.current) throw new Error("账号切换中，请稍后重试");
+    if (!sameView() || changingSession.current) throw new Error("账号切换中，请稍后重试");
     const request = ++sessionRequest.current;
+    sessionWriteInFlight.current = true;
     changingSession.current = true;
     try {
       const user = await action();
@@ -950,6 +1054,7 @@ export function App() {
       notify(message(user), "success");
     } finally {
       if (request === sessionRequest.current) {
+        sessionWriteInFlight.current = false;
         changingSession.current = false;
         if (currentSession.current === undefined) void verifySession(true);
         else refreshAccount();
@@ -958,64 +1063,74 @@ export function App() {
   }
 
   async function logout() {
+    if (!sameView() || sessionWriteInFlight.current) return;
     const request = ++sessionRequest.current;
+    sessionWriteInFlight.current = true;
     changingSession.current = true;
     // Native deactivation can succeed before secure storage cleanup fails.
     flushSync(() => applySession(null, true));
+    let inactive = false;
     try {
       await port.logout();
+      inactive = true;
     } catch {
-      setSessionIssue("logout");
+      if (request !== sessionRequest.current) return;
       // Only resume guest reads if the native partition really was closed.
-      const inactive = await port.getSession().then(
+      inactive = await port.getSession().then(
         (value) => !value?.authenticated,
         () => false,
       );
-      if (inactive && request === sessionRequest.current) {
-        changingSession.current = false;
-        refreshAccount();
+      if (request === sessionRequest.current) setSessionIssue("logout");
+    } finally {
+      if (request === sessionRequest.current) {
+        sessionWriteInFlight.current = false;
+        // Allow another logout attempt even if reads must remain suspended.
+        changingSession.current = !inactive;
+        if (inactive) refreshAccount();
       }
-      return;
     }
-    changingSession.current = false;
-    refreshAccount();
   }
 
   const syncCloud = useCallback(async () => {
-    const generation = accountGeneration.current;
+    const current = captureByosOwner();
+    if (!current()) return;
     try {
       const next = await port.triggerByosSync();
-      if (generation !== accountGeneration.current || changingSession.current) return;
+      if (!current()) return;
       requests.current.delete("cloudStatus");
       setByos(withSyncPreference(next));
       void refreshAllLocal();
       notify(next.conflicts.length ? "云盘同步完成，有冲突待处理" : "云盘同步完成", "success");
     } catch (error) {
-      if (generation !== accountGeneration.current || changingSession.current) return;
-      throw error;
+      if (current()) throw error;
     }
-  }, [notify, port, refreshAllLocal]);
+  }, [captureByosOwner, notify, port, refreshAllLocal]);
 
   const startCloud = useCallback(
     async function start() {
+      const current = captureByosOwner();
+      const retry = () => {
+        if (current()) void start();
+      };
       try {
         const cloud = withSyncPreference(await port.getByosStatus());
+        if (!current()) return;
         setByos(cloud);
         if (!cloud.connected || !cloud.autoSyncOnLaunch) return;
         if (!navigator.onLine) {
-          offerRetry("sync", "当前离线，云盘尚未同步", () => void start());
+          offerRetry("sync", "当前离线，云盘尚未同步", retry);
           return;
         }
         try {
           await syncCloud();
         } catch {
-          offerRetry("sync", "云盘自动同步失败", () => void start());
+          if (current()) offerRetry("sync", "云盘自动同步失败", retry);
         }
       } catch {
-        offerRetry("cloud", "云盘状态读取失败", () => void start());
+        if (current()) offerRetry("cloud", "云盘状态读取失败", retry);
       }
     },
-    [offerRetry, port, syncCloud],
+    [captureByosOwner, offerRetry, port, syncCloud],
   );
 
   const lockRequested = useRef(false);
@@ -1030,8 +1145,10 @@ export function App() {
     if (appLockLoaded !== "ready" || isAppLocked || started.current) return;
     started.current = true;
     void refreshAllLocal(true);
-    void verifySession(true);
-    void startCloud();
+    const connection = byosConnectionGeneration.current;
+    void verifySession(true).then(() => {
+      if (connection === byosConnectionGeneration.current) void startCloud();
+    });
     void checkUpdate(false).catch(() => {});
   }, [appLockLoaded, isAppLocked, checkUpdate, refreshAllLocal, startCloud, verifySession]);
 
@@ -1318,19 +1435,28 @@ export function App() {
     if (!isTauriRuntime()) return;
     let disposed = false;
     const subscription = import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<RevocationEvent>("ps-revocation", ({ payload }) => {
+      .then(async ({ listen }) => {
+        const unlistenRevocation = await listen<RevocationEvent>("ps-revocation", ({ payload }) => {
           if (!disposed) handleRevocation(payload);
-        }),
-      )
+        });
+        const unlistenOAuth = await listen<unknown>("ps-oauth-callback", ({ payload }) => {
+          if (!disposed) {
+            window.dispatchEvent(new CustomEvent("ps-oauth-callback", { detail: payload }));
+          }
+        });
+        return () => {
+          unlistenRevocation();
+          unlistenOAuth();
+        };
+      })
       .catch(() => {
         if (!disposed)
           offerRetry("revocation", "共读下架提醒连接失败", () => setListenerVersion((v) => v + 1));
-        return undefined;
+        return () => {};
       });
     return () => {
       disposed = true;
-      void subscription.then((unlisten) => unlisten?.());
+      void subscription.then((cleanup) => cleanup());
     };
   }, [listenerVersion, offerRetry]);
 
@@ -1403,6 +1529,120 @@ export function App() {
     return result;
   }
 
+  const sharePng = useCallback(
+    (filename: string, base64Png: string) => port.sharePng(filename, base64Png),
+    [port],
+  );
+  const copyPng = useCallback(
+    (filename: string, base64Png: string) => port.copyPng(filename, base64Png),
+    [port],
+  );
+  const setSelectionMenuSuppressed = useCallback(
+    (suppressed: boolean) => {
+      void port.setSelectionMenuSuppressed(suppressed).catch(() => {});
+    },
+    [port],
+  );
+  const commitByosConnection = useCallback(
+    (next: ByosStatus, autoSyncOnLaunch = next.autoSyncOnLaunch ?? true) => {
+      if (!next.connected) throw new Error("云盘连接未完成");
+      invalidateByosConnection();
+      setAutoSyncDraft(null);
+      setByos({ ...next, autoSyncOnLaunch });
+      try {
+        localStorage.setItem(autoSyncKey, String(autoSyncOnLaunch));
+      } catch {
+        notify("云盘已连接，启动同步偏好未能保存", "error");
+      }
+    },
+    [invalidateByosConnection, notify],
+  );
+  const onStartGoogleDriveAuth = useCallback(async () => {
+    if (accountVersion !== accountGeneration.current || changingSession.current)
+      throw new Error("账号切换中，请稍后重试");
+    invalidateByosConnection();
+    const current = captureByosOwner();
+    const { started, nonce, expiresAtMs } = await port.startGoogleDriveAuth();
+    if (
+      !started ||
+      !nonce ||
+      !Number.isFinite(expiresAtMs) ||
+      expiresAtMs <= Date.now() ||
+      !current()
+    ) {
+      if (nonce) await port.byosGdriveCancelAuth(nonce);
+      throw new Error("gdrive_invalid_state");
+    }
+    driveAttempt.current = { nonce, expiresAtMs, finishing: false };
+    return { started, nonce, expiresAtMs };
+  }, [accountVersion, captureByosOwner, invalidateByosConnection, port]);
+  const onCancelGoogleDriveAuth = useCallback(
+    async (nonce: string) => {
+      if (driveAttempt.current?.nonce === nonce) {
+        driveAttempt.current = null;
+        setAutoSyncDraft(null);
+        invalidateByosConnection();
+      }
+      await port.byosGdriveCancelAuth(nonce);
+    },
+    [invalidateByosConnection, port],
+  );
+  const onFinishGoogleDriveAuth = useCallback(
+    async (input: Parameters<typeof port.finishGoogleDriveAuth>[0]) => {
+      const attempt = driveAttempt.current;
+      const current = captureByosOwner();
+      if (!current() || !attempt || attempt.nonce !== input.nonce || attempt.finishing)
+        throw new Error("gdrive_invalid_state");
+      if (attempt.expiresAtMs <= Date.now()) {
+        await onCancelGoogleDriveAuth(attempt.nonce);
+        throw new Error("gdrive_invalid_state");
+      }
+      attempt.finishing = true;
+      try {
+        const next = await port.finishGoogleDriveAuth(input);
+        if (
+          !current() ||
+          driveAttempt.current !== attempt ||
+          attempt.expiresAtMs <= Date.now() ||
+          next.provider !== "gdrive"
+        )
+          throw new Error("gdrive_invalid_state");
+        driveAttempt.current = null;
+        commitByosConnection(next, input.autoSyncOnLaunch);
+        if (next.conflicts.length) {
+          notify("Google Drive 已连接，请先处理同步冲突");
+          return;
+        }
+      } finally {
+        if (driveAttempt.current === attempt) driveAttempt.current = null;
+      }
+
+      // The launch preference only affects future launches. A failed first sync
+      // can be retried without repeating a successful authorization.
+      const connected = captureByosOwner();
+      const initialSync = async () => {
+        if (!connected()) return;
+        try {
+          await syncCloud();
+        } catch {
+          if (connected())
+            offerRetry("sync", "Google Drive 已连接，首次同步失败", () => void initialSync());
+        }
+      };
+      await initialSync();
+    },
+    [
+      captureByosOwner,
+      commitByosConnection,
+      notify,
+      offerRetry,
+      onCancelGoogleDriveAuth,
+      port,
+      syncCloud,
+    ],
+  );
+  const onTakePendingOAuthUrl = useCallback(() => port.takePendingOAuthUrl(), [port]);
+
   async function importCustomFont() {
     const input = document.createElement("input");
     input.type = "file";
@@ -1465,10 +1705,15 @@ export function App() {
     onImportCustomFont: importCustomFont,
     onRemoveCustomFont: removeCustomFont,
     onSavePng: savePng,
+    onSharePng: sharePng,
+    onCopyPng: copyPng,
+    onSelectionMenuSuppressed: setSelectionMenuSuppressed,
   };
 
   const sameView = () => accountVersion === accountGeneration.current;
   const sameOverlay = () => sameView() && overlayVersion === overlayGeneration.current;
+  const currentAccount = (generation: number) =>
+    generation === accountGeneration.current && !changingSession.current;
   async function commitCircle(action: () => Promise<unknown>, message?: string) {
     await action();
     if (!sameOverlay()) return;
@@ -1476,12 +1721,56 @@ export function App() {
     void refreshCircle();
   }
 
-  async function downloadCoReading(bookId: string) {
-    await port.downloadCoReadingOffline(bookId);
-    if (!sameOverlay() || deniedBooks.current.has(readingKey(bookId))) return;
-    notify("整本共读内容已离线就绪", "success");
-    void refreshPartition();
-    void refreshLobby();
+  async function onDownloadBook(bookId: string) {
+    const generation = accountGeneration.current;
+    const current = () =>
+      currentAccount(generation) && sameOverlay() && !deniedBooks.current.has(readingKey(bookId));
+    if (!current()) return;
+    try {
+      await port.downloadCoReadingOffline(bookId);
+    } catch (error) {
+      // The initiating sheet owns the retry action.
+      if (current()) throw error;
+      return;
+    }
+    if (!current()) return;
+    await Promise.all([refreshPartition(), refreshLobby()]);
+    if (current()) notify("整本共读内容已离线就绪", "success");
+  }
+
+  async function removeBooks(bookIds: readonly string[]) {
+    const generation = accountGeneration.current;
+    if (!sameView() || changingSession.current) return;
+    const removed = new Set(bookIds);
+    const linkedIds = new Set<string>();
+    const linkedSlugs = new Set<string>();
+    for (const book of books) {
+      if (!removed.has(book.id)) continue;
+      if (book.origin === "coreading") linkedIds.add(book.id);
+      if (book.coReadingBookId) linkedIds.add(book.coReadingBookId);
+      if (book.coReadingSlug) linkedSlugs.add(book.coReadingSlug);
+    }
+    try {
+      await port.removeBooks(bookIds);
+    } catch (error) {
+      if (!currentAccount(generation)) return;
+      if (bookIds.length === 1) notify("移除书籍失败，请重试", "error");
+      // The action sheet closes on resolution and offers Retry on rejection.
+      throw error;
+    }
+    if (!currentAccount(generation)) return;
+    setBooks((prev) => prev.filter((book) => !removed.has(book.id)));
+    if (linkedIds.size || linkedSlugs.size) {
+      setLobbyBooks((prev) =>
+        prev.map((book) =>
+          linkedIds.has(book.id) || linkedSlugs.has(book.slug)
+            ? { ...book, offlineCached: false }
+            : book,
+        ),
+      );
+    }
+    await Promise.all([refreshPartition(), refreshGroups(), refreshLobby()]);
+    if (currentAccount(generation)) notify("已从书架移除（你的笔记已安全保留）");
   }
 
   const toggleDarkQuick = useCallback(() => {
@@ -1604,16 +1893,21 @@ export function App() {
       setNotesOpen(true);
     },
   });
+  async function refreshAfterMarkWrite() {
+    if (!sameView() || changingSession.current) return;
+    await Promise.all([refreshMarks(), refreshCloudStatus()]);
+  }
+
   const noteActions: Pick<ProfileDashboardViewProps, "onUpdateMark" | "onDeleteMark"> = {
     onUpdateMark: async (mark, patch) => {
       if (!sameView() || changingSession.current) return;
       await port.upsertMark({ ...mark, ...patch });
-      if (sameView()) await refreshMarks();
+      await refreshAfterMarkWrite();
     },
     onDeleteMark: async (markId, partition) => {
       if (!sameView() || changingSession.current) return;
       await port.deleteMark(markId, partition);
-      if (sameView()) await refreshMarks();
+      await refreshAfterMarkWrite();
     },
   };
 
@@ -1627,7 +1921,7 @@ export function App() {
   const community: CoReadingViewProps = {
     session,
     onCheckSession,
-    onSavePng: savePng,
+    ...readingTools,
     onOpenWishDrawer: showWishes,
     wishCount: wishes.items.length,
     isLoggedIn: Boolean(session?.authenticated),
@@ -1655,7 +1949,7 @@ export function App() {
         });
       else notify("请先下载离线内容后打开");
     },
-    onDownloadOffline: downloadCoReading,
+    onDownloadOffline: onDownloadBook,
     onLoadMatrix: (bookId) => readCommunity(() => port.listCoReadingMatrix(bookId)),
     onLoadEssays: (bookId) => readCommunity(() => port.listCoReadingEssays(bookId)),
     onLoadEssayDetail: (essayId) => readCommunity(() => port.getCoReadingEssayDetail(essayId)),
@@ -1676,6 +1970,7 @@ export function App() {
     isLoggedIn: Boolean(session?.authenticated),
     isOffline,
     isDark,
+    interfacePaper: appearance.interfacePaper,
     readerPrefs: typography,
     bulletins,
     salonByKind,
@@ -1698,6 +1993,7 @@ export function App() {
     onToggleSalonLike: (postId) => port.toggleSalonLike(postId),
     libraryEditions,
     libraryWorks,
+    ...editionState,
     onRequireLogin: () => setAuthModalOpen(true),
     onSelectSalonKind: (kind) => requireRefresh(loadSalon(kind)),
     onPublishSalonNote: async (input) => {
@@ -1722,10 +2018,9 @@ export function App() {
       if (!sameView()) return;
       notify("回应已发送", "success");
     },
-    onSelectLibraryEdition: async (...args) => {
-      if (!sameView()) return;
-      libraryQuery.current = args;
-      await requireRefresh(refreshLibrary());
+    onSelectEdition: async (slug) => {
+      if (!sameView() || changingSession.current) return;
+      await requireRefresh(refreshLibrary(slug));
     },
     onLoadLibraryWork: async (slug, chapterSlug) => {
       if (!sameView() || changingSession.current) throw new Error("暂时无法查看");
@@ -1774,7 +2069,17 @@ export function App() {
         onToggleDark: toggleDarkQuick,
         onUpdatePrefs: updateReaderPrefs,
         onToggleHideAnnotations: async (hide) => {
-          await port.setBookHideAnnotations(activeBook.id, hide);
+          const generation = accountGeneration.current;
+          const current = () =>
+            currentAccount(generation) && !isWithdrawn(activeBook, deniedBooks.current);
+          if (!sameView() || !current()) return;
+          try {
+            await port.setBookHideAnnotations(activeBook.id, hide);
+          } catch {
+            if (current()) notify("批注显示设置保存失败，请重试", "error");
+            return;
+          }
+          if (!current()) return;
           setBooks((prev) =>
             prev.map((b) => (b.id === activeBook.id ? { ...b, hideAnnotations: hide } : b)),
           );
@@ -1791,14 +2096,12 @@ export function App() {
           );
         },
         onUpsertMark: async (mark) => {
+          if (!sameView() || changingSession.current) throw new Error("暂时无法保存");
           const saved = await port.upsertMark(mark);
-          if (sameView()) await refreshMarks();
+          await refreshAfterMarkWrite();
           return saved;
         },
-        onDeleteMark: async (markId, partition) => {
-          await port.deleteMark(markId, partition);
-          if (sameView()) await refreshMarks();
-        },
+        onDeleteMark: noteActions.onDeleteMark,
         onToggleBookmark: async (input) => {
           const current = reader.current;
           const added = await port.toggleBookmark({
@@ -1997,11 +2300,7 @@ export function App() {
                   await refreshPartition();
                   notify("已重置阅读进度");
                 }}
-                onRemoveBooks={async (bookIds) => {
-                  await port.removeBooks(bookIds);
-                  await Promise.all([refreshPartition(), refreshGroups()]);
-                  notify("已从书架移除（你的笔记已安全保留）");
-                }}
+                onRemoveBooks={removeBooks}
                 onRelinkFile={async (bookId) => {
                   try {
                     if (await port.relinkBookFile(bookId)) {
@@ -2012,7 +2311,7 @@ export function App() {
                     notify(importErrorMessage(error, "无法重新关联，请检查文件后重试"), "error");
                   }
                 }}
-                onDownloadCoReading={downloadCoReading}
+                onDownloadCoReading={onDownloadBook}
                 onOpenGlobalSearch={openSearch}
                 onGoCoReading={() => selectTab("coreading")}
                 onGoByosRestore={() => selectTab("profile")}
@@ -2046,6 +2345,10 @@ export function App() {
                 marks={marks}
                 inbox={inbox}
                 byos={byos}
+                onStartGoogleDriveAuth={onStartGoogleDriveAuth}
+                onCancelGoogleDriveAuth={onCancelGoogleDriveAuth}
+                onFinishGoogleDriveAuth={onFinishGoogleDriveAuth}
+                onTakePendingOAuthUrl={onTakePendingOAuthUrl}
                 storage={storage}
                 appLock={appLock}
                 watchRoots={watchRoots}
@@ -2084,31 +2387,47 @@ export function App() {
                 {...noteActions}
                 onOpenBookAtLocation={openAtLocation}
                 onConfigureByos={async (input) => {
-                  const autoSyncOnLaunch = input.autoSyncOnLaunch ?? byos.autoSyncOnLaunch ?? true;
+                  if (!sameView() || changingSession.current) return;
+                  invalidateByosConnection();
+                  const current = captureByosOwner();
+                  const autoSyncOnLaunch =
+                    input.autoSyncOnLaunch ?? autoSyncDraft ?? byos.autoSyncOnLaunch ?? true;
                   const next = await port.configureByos({
                     ...input,
                     autoSyncOnLaunch,
                   });
-                  requests.current.delete("cloudStatus");
-                  setByos(next);
+                  if (current()) commitByosConnection(next, autoSyncOnLaunch);
                 }}
-                autoSyncOnLaunch={byos.autoSyncOnLaunch ?? true}
+                autoSyncOnLaunch={autoSyncDraft ?? byos.autoSyncOnLaunch ?? true}
                 onToggleAutoSync={(enabled) => {
+                  if (!sameView() || changingSession.current) return;
+                  if (!byos.connected || driveAttempt.current) {
+                    setAutoSyncDraft(enabled);
+                    return;
+                  }
                   localStorage.setItem(autoSyncKey, String(enabled));
                   setByos((prev) => ({ ...prev, autoSyncOnLaunch: enabled }));
                 }}
                 onTestByosConnection={(input) => port.testByosConnection(input)}
                 onTriggerByosSync={syncCloud}
                 onResolveConflict={async (id, res) => {
+                  if (!sameView() || changingSession.current) return;
+                  const current = captureByosOwner();
                   const next = await port.resolveByosConflict(id, res);
+                  if (!current()) return;
                   requests.current.delete("cloudStatus");
                   setByos(withSyncPreference(next));
                   notify("冲突已处理", "success");
                   void refreshPartition();
                 }}
                 onDisconnectByos={async () => {
+                  if (!sameView() || changingSession.current) return;
+                  invalidateByosConnection();
+                  const current = captureByosOwner();
                   const next = await port.disconnectByos();
-                  requests.current.delete("cloudStatus");
+                  if (!current()) return;
+                  invalidateByosConnection();
+                  setAutoSyncDraft(null);
                   setByos(withSyncPreference(next));
                   notify("已断开云盘连接");
                 }}
@@ -2117,13 +2436,26 @@ export function App() {
                   notify(`已导出 ${out.filename}`, "success");
                 }}
                 onImportBackup={async () => {
+                  const generation = accountGeneration.current;
+                  if (!sameView() || changingSession.current) throw new Error("暂时无法恢复备份");
                   const result = await port.importLocalBackup();
-                  if (result.restored) {
+                  if (result.restored && currentAccount(generation)) {
                     await refreshAllLocal();
-                    notify(
-                      `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组`,
-                      "success",
-                    );
+                    if (!currentAccount(generation)) return result;
+                    const failed = result.booksFailed ?? 0;
+                    if (result.partial || failed > 0) {
+                      notify(
+                        failed > 0
+                          ? `部分恢复完成，${failed} 本书未能恢复`
+                          : "备份仅部分恢复，请核对书架和笔记",
+                        "error",
+                      );
+                    } else {
+                      notify(
+                        `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组`,
+                        "success",
+                      );
+                    }
                   }
                   return result;
                 }}
@@ -2191,7 +2523,9 @@ export function App() {
       {/* Unified Immersive Reader Overlay */}
       {readerProps ? (
         <Suspense fallback={<ReaderSurfaceFallback />}>
-          <LazyUnifiedReaderView key={openTarget?.key} {...readerProps} />
+          <ReaderSurfaceErrorBoundary key={openTarget?.key} onClose={closeReader}>
+            <LazyUnifiedReaderView {...readerProps} />
+          </ReaderSurfaceErrorBoundary>
         </Suspense>
       ) : null}
 
@@ -2221,6 +2555,8 @@ export function App() {
               isDark={isDark}
               onNotify={notify}
               savePng={savePng}
+              onSharePng={sharePng}
+              onCopyPng={copyPng}
               onClose={() => setNotesOpen(false)}
             />
           </Suspense>
@@ -2229,6 +2565,7 @@ export function App() {
         {authModalOpen && !privateScreen && (
           <Suspense fallback={null}>
             <NativeAuthModal
+              ref={authModalRef}
               open={authModalOpen}
               onClose={() => setAuthModalOpen(false)}
               onLogin={(input) =>

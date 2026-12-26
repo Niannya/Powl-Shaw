@@ -9,6 +9,9 @@ import { Icon } from "@/components/primitives";
 import { useBackHandler } from "@/ports/client-port";
 import { HIGHLIGHT_SWATCHES, type HighlightColor } from "@/lib/v3-tokens";
 
+export const BUBBLE_BODY_MAX_LENGTH = 1000;
+export const PERSONAL_NOTE_MAX_LENGTH = 2000;
+
 export interface NoteQuickEditorProps {
   readonly open: boolean;
   readonly isDark: boolean;
@@ -113,9 +116,11 @@ export function NoteQuickEditor({
 
   const activeSwatch = HIGHLIGHT_SWATCHES.find((s) => s.color === color) ?? HIGHLIGHT_SWATCHES[0]!;
   const swatchHex = isDark ? activeSwatch.nightHex : activeSwatch.dayHex;
+  const limit = isCoReading ? BUBBLE_BODY_MAX_LENGTH : PERSONAL_NOTE_MAX_LENGTH;
+  const tooLong = note.length > limit;
 
   const handleSubmit = async (remove = false) => {
-    if (saving || inFlight.current) return;
+    if (saving || inFlight.current || (!remove && tooLong)) return;
     const hasInitialNote = initialDraftRef.current.trim().length > 0;
     const hasUnsavedNote = !hasInitialNote && note.trim().length > 0;
     if (
@@ -183,7 +188,7 @@ export function NoteQuickEditor({
         className="fixed inset-0 border-0 bg-[var(--ps-reader-scrim)] p-0 cursor-default"
       />
       <div
-        className="reader-note ps-surface-mist relative z-10 w-full max-w-[540px] rounded-t-[20px] border border-[var(--ps-border-card-strong)] p-4 shadow-[var(--ps-shadow-float)] sm:rounded-[18px]"
+        className="reader-note ps-surface-mist relative z-10 w-full max-w-[540px] rounded-t-[var(--ps-radius-drawer)] border border-[var(--ps-border-card-strong)] p-4 shadow-[var(--ps-shadow-float)] sm:rounded-[var(--ps-radius-control)]"
         style={{ paddingBottom: "calc(16px + var(--ps-safe-bottom))" }}
       >
         {error && (
@@ -203,7 +208,7 @@ export function NoteQuickEditor({
             aria-label="关闭笔记编辑器"
             disabled={saving}
             onClick={requestClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ps-radius-control)] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
           >
             <Icon name="x" size={17} />
           </button>
@@ -216,18 +221,24 @@ export function NoteQuickEditor({
           autoFocus
           readOnly={saving}
           rows={4}
-          maxLength={2000}
+          aria-invalid={tooLong}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder={isCoReading ? "写下你的同读批注或想法…" : "写下这一刻的读书笔记…"}
-          className="ps-prose w-full resize-none rounded-[12px] border border-[var(--ps-border-card)] bg-[var(--bg-page)] p-3 text-[16px] leading-relaxed text-[var(--ink-primary)] focus-visible:border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)] focus-visible:outline-offset-2"
+          className="ps-prose w-full resize-none rounded-[var(--ps-radius-control)] border border-[var(--ps-border-card)] bg-[var(--bg-page)] p-3 text-[16px] leading-relaxed text-[var(--ink-primary)] focus-visible:border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)] focus-visible:outline-offset-2"
         />
         <div
-          className="mt-1 text-right ps-tabular text-[11px] text-[var(--ink-secondary)]"
+          className="ps-ui-label mt-1 text-right ps-tabular text-[12px] text-[var(--ink-secondary)]"
           aria-live="polite"
         >
-          {note.length} / 2000
+          {tooLong && "内容过长，请缩短后再保存。"}
+          {note.length} / {limit}
         </div>
+        {isCoReading &&
+          initialVisibility === "public" &&
+          initialNote &&
+          visibility === "public" &&
+          note.trim() && <p className="ps-ui-label mt-1">修改本机笔记不会更改已发布的批注。</p>}
 
         {/* Bottom Controls */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -247,7 +258,7 @@ export function NoteQuickEditor({
                     className="flex h-11 w-11 items-center justify-center border-0 bg-transparent cursor-pointer p-0"
                   >
                     <span
-                      className={`flex h-[22px] w-[22px] items-center justify-center rounded-full ${
+                      className={`flex h-[22px] w-[22px] items-center justify-center rounded-[var(--ps-radius-control)] ${
                         active
                           ? "ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-sheet)]"
                           : ""
@@ -268,15 +279,15 @@ export function NoteQuickEditor({
             </div>
 
             {isCoReading ? (
-              <div className="ml-1 inline-flex rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] p-0.5">
+              <div className="ps-visibility-group ml-1 inline-flex rounded-[var(--ps-radius-control)] border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] p-0.5">
                 <button
                   type="button"
                   aria-pressed={visibility === "public"}
                   disabled={saving}
                   onClick={() => setVisibility("public")}
-                  className={`ps-ui-label rounded-full border-0 px-2.5 py-1 text-[12px] cursor-pointer ${
+                  className={`ps-ui-label min-h-11 rounded-[var(--ps-radius-control)] border-0 px-2.5 py-1 text-[12px] cursor-pointer ${
                     visibility === "public"
-                      ? "bg-[var(--bg-sheet)] text-[var(--accent-vermilion-ink)] shadow-xs"
+                      ? "bg-[var(--bg-sheet)] text-[var(--accent-vermilion-ink)]"
                       : "bg-transparent text-[var(--ink-secondary)]"
                   }`}
                 >
@@ -287,9 +298,9 @@ export function NoteQuickEditor({
                   aria-pressed={visibility === "private_self"}
                   disabled={saving}
                   onClick={() => setVisibility("private_self")}
-                  className={`ps-ui-label rounded-full border-0 px-2.5 py-1 text-[12px] cursor-pointer ${
+                  className={`ps-ui-label min-h-11 rounded-[var(--ps-radius-control)] border-0 px-2.5 py-1 text-[12px] cursor-pointer ${
                     visibility === "private_self"
-                      ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-xs"
+                      ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
                       : "bg-transparent text-[var(--ink-secondary)]"
                   }`}
                 >
@@ -305,16 +316,16 @@ export function NoteQuickEditor({
                 disabled={saving}
                 type="button"
                 onClick={() => void handleSubmit(true)}
-                className="ps-ui-label rounded-[10px] border-0 bg-transparent px-2.5 py-2 text-[12.5px] text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--accent-vermilion-ink)]"
+                className="ps-ui-label min-h-11 min-w-11 rounded-[var(--ps-radius-control)] border-0 bg-transparent px-2.5 py-2 text-[12.5px] text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--accent-vermilion-ink)]"
               >
                 删除
               </button>
             ) : null}
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || tooLong}
               onClick={() => void handleSubmit()}
-              className="ps-ui-label rounded-[10px] border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-2 text-[13px] text-[var(--bg-sheet)] cursor-pointer disabled:cursor-wait"
+              className="ps-ui-label min-h-11 rounded-[var(--ps-radius-control)] border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-2 text-[13px] text-[var(--bg-sheet)] cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
               {saving ? "保存中…" : "保存"}
             </button>

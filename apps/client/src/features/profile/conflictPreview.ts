@@ -73,9 +73,10 @@ function preview(text: unknown, label: ReturnType<typeof recordLabel>, sourceLab
   const raw = typeof text === "string" ? text : "";
   const row = parseRow(raw);
   const unavailable = "此版本暂时无法预览";
+  if (raw.trim() === "该记录已被移除") return "该记录已被移除";
+  if (raw.trim() === "此记录已删除" || row?.deleted_at || row?.deletedAt || row?.deleted === true)
+    return "此记录已删除";
   if (label !== noteLabel) {
-    if (raw === "此记录已删除" || row?.deleted_at || row?.deletedAt || row?.deleted === true)
-      return "此记录已删除";
     if (label === "阅读进度" && row) {
       const progress = row.progress ?? row.fraction;
       if (typeof progress === "number" && progress >= 0 && progress <= 1)
@@ -99,8 +100,6 @@ function preview(text: unknown, label: ReturnType<typeof recordLabel>, sourceLab
       return unavailable;
     return readable(plain) || unavailable;
   }
-  if (row.deleted_at || row.deletedAt || row.deleted === true) return "此记录已删除";
-
   // Only display reader-facing fields. Identifiers, paths and nested data stay private.
   const title = readable(row.book_title ?? row.bookTitle ?? row.title, 80);
   const chapter = readable(row.chapter_title ?? row.chapterTitle, 80);
@@ -108,6 +107,13 @@ function preview(text: unknown, label: ReturnType<typeof recordLabel>, sourceLab
   const note = readable(row.note);
   const lines = [title && "《" + title + "》", chapter, quote && "「" + quote + "」", note];
   return lines.filter(Boolean).join("\n") || unavailable;
+}
+
+export function normalizeSyncTime(value: string | number | null) {
+  const raw = value == null ? "" : String(value).trim();
+  if (!raw) return null;
+  const date = /^-?\d+$/.test(raw) ? new Date(Number(raw)) : new Date(raw);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 export function conflictPreview(item: SyncConflictItem) {

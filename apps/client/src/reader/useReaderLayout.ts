@@ -1,4 +1,11 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { clusterAnnotationDots } from "@powlshaw/reader-core";
 import type { CoReadingBubbleItem, ReaderChapter, ReaderTypographyPrefs } from "@/ports/types";
 import type { ReaderPosition, ReaderViewport } from "./ReaderNavigation";
@@ -23,14 +30,32 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
   const track = useRef<HTMLElement>(null);
   const vertical = prefs.writingDirection === "vertical-rl";
   const paged = !vertical && prefs.pageTurnMode !== "scroll";
-  const [layout, setLayout] = useState({ spread: false, page: 0, total: 1, stride: 0, leaves: 1 });
+  const [layout, setLayout] = useState({
+    spread: false,
+    page: 0,
+    total: 1,
+    stride: 1,
+    leaves: 1,
+    animateTurn: false,
+  });
+  // Several inputs can arrive before React commits the track transform.
+  // Advance from the last accepted page and only capture text from a committed page.
+  const latestLayout = useRef(layout);
+  const renderedLayout = useRef(layout);
+  const applyLayout = useCallback((next: typeof layout) => {
+    latestLayout.current = next;
+    setLayout(next);
+  }, []);
+  useLayoutEffect(() => {
+    renderedLayout.current = layout;
+  }, [layout]);
   const anchor = useRef<ReaderPosition | null>(position);
   const releaseAnchor = useRef<(() => void) | null>(null);
-  const [focus, setFocus] = useState<number | undefined>(position.paragraphIndex);
+  const [jumpFocus, setJumpFocus] = useState<number>();
 
   useLayoutEffect(() => {
     anchor.current = position;
-    setFocus(position.paragraphIndex);
+    setJumpFocus(position.landing ? undefined : position.paragraphIndex);
   }, [position]);
 
   useLayoutEffect(() => {
@@ -43,7 +68,11 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     const remember = () => {
       // Keep the same character through resize bursts and late font loads. Never
       // replace an explicit jump with the first line of an intermediate page.
-      if (anchor.current?.paragraphIndex !== undefined) return;
+      if (anchor.current?.landing || anchor.current?.paragraphIndex !== undefined) return;
+      if (paged && latestLayout.current !== renderedLayout.current) {
+        queueCapture();
+        return;
+      }
       if (paged && article.getAnimations?.().some((animation) => animation.playState === "running"))
         return;
       const captured = captureReadingAnchor(el, chapter);
@@ -57,6 +86,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
         });
     };
     const release = () => {
+      setJumpFocus(undefined);
       anchor.current = null;
       queueCapture();
     };
@@ -68,6 +98,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
       scrollLeft = el.scrollLeft;
       scrollTop = el.scrollTop;
       // Range measurement belongs at scroll rest, not on every frame of a fling.
+      setJumpFocus(undefined);
       anchor.current = null;
       cancelAnimationFrame(pending);
       pending = 0;
@@ -88,7 +119,8 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
         !vertical &&
         canUseReaderSpread(el.clientWidth, prefs.twoColumnDesktop, vertical, overflow);
       if (spread) el.dataset.spread = "true";
-      const stride = article.getBoundingClientRect().width + columnGap;
+      const { width } = article.getBoundingClientRect();
+      const stride = (Number.isFinite(width) && width > 0 ? width : el.clientWidth) + columnGap;
       const total = paged
         ? Math.max(1, Math.ceil((article.scrollWidth + columnGap - 2) / stride))
         : 1;
@@ -101,23 +133,33 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
             ? 2
             : total;
       const target = anchor.current;
-      const requested = target
-        ? placeReaderPosition(el, target, paged ? { track: article, stride } : undefined)
-        : undefined;
+      let requested: number | undefined;
+      if (target?.landing === "chapter-end") {
+        // Consume the request only after measurement. The next capture records
+        // the visible character so subsequent reflows can follow it.
+        anchor.current = null;
+        requested = total - 1;
+        if (!paged) {
+          if (vertical) el.scrollLeft = -Math.max(0, el.scrollWidth - el.clientWidth);
+          else el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        }
+      } else if (target) {
+        requested = placeReaderPosition(el, target, paged ? { track: article, stride } : undefined);
+      }
       scrollLeft = el.scrollLeft;
       scrollTop = el.scrollTop;
-      setLayout((old) => {
-        const page = Math.max(0, Math.min(total - 1, requested ?? old.page));
-        if (
-          old.spread === spread &&
-          old.total === total &&
-          old.leaves === leaves &&
-          old.page === page &&
-          old.stride === stride
-        )
-          return old;
-        return { spread, total, page, stride, leaves };
-      });
+      const old = latestLayout.current;
+      const targetPage = requested ?? old.page;
+      const page = Number.isFinite(targetPage) ? Math.max(0, Math.min(total - 1, targetPage)) : 0;
+      if (
+        old.spread !== spread ||
+        old.total !== total ||
+        old.leaves !== leaves ||
+        old.page !== page ||
+        old.stride !== stride ||
+        old.animateTurn
+      )
+        applyLayout({ spread, total, page, stride, leaves, animateTurn: false });
       queueCapture();
     };
     const unbind = bindReaderFrame(
@@ -130,7 +172,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
         )
           return false;
         anchor.current = target;
-        setFocus(target.paragraphIndex);
+        setJumpFocus(target.landing ? undefined : target.paragraphIndex);
         measure();
         return true;
       },
@@ -148,6 +190,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     el.addEventListener("scrollend", queueCapture);
     return () => {
       unbind();
+      releaseAnchor.current = null;
       window.clearTimeout(scrollTimer);
       cancelAnimationFrame(pending);
       observer.disconnect();
@@ -160,6 +203,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
       el.removeEventListener("scrollend", queueCapture);
     };
   }, [
+    applyLayout,
     chapter,
     position,
     paged,
@@ -178,41 +222,46 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     () => ({
       snapshot() {
         const el = frame.current!;
+        const current = latestLayout.current;
         const point =
-          anchor.current?.paragraphIndex !== undefined
+          !anchor.current?.landing && anchor.current?.paragraphIndex !== undefined
             ? anchor.current
-            : captureReadingAnchor(el, chapter);
+            : paged && current !== renderedLayout.current
+              ? null
+              : captureReadingAnchor(el, chapter);
         return {
-          ...(paged
-            ? { page: layout.page }
-            : { scrollOffset: vertical ? el.scrollLeft : el.scrollTop }),
           ...point,
+          // A restored character may carry a page or offset from an older layout.
+          ...(paged
+            ? { page: current.page }
+            : { scrollOffset: vertical ? el.scrollLeft : el.scrollTop }),
         };
       },
       turn(delta) {
         if (paged) {
-          const next = layout.page + delta;
-          if (next < 0 || next >= layout.total) return false;
+          const current = latestLayout.current;
+          const next = current.page + delta;
+          if (next < 0 || next >= current.total) return false;
           releaseAnchor.current?.();
-          setFocus(undefined);
-          setLayout({ ...layout, page: next });
+          applyLayout({ ...current, page: next, animateTurn: true });
           return true;
         }
         const el = frame.current!;
+        if (!el.clientWidth || !el.clientHeight) return false;
         const size = vertical ? el.clientWidth : el.clientHeight;
+        if (!Number.isFinite(size) || size <= 0) return false;
         const current = vertical ? -el.scrollLeft : el.scrollTop;
         const limit = (vertical ? el.scrollWidth : el.scrollHeight) - size;
         if (delta === 1 ? current >= limit - 1 : current <= 1) return false;
         releaseAnchor.current?.();
-        setFocus(undefined);
         if (vertical) el.scrollLeft -= delta * size * 0.9;
         else el.scrollTop += delta * size * 0.9;
         return true;
       },
     }),
-    [chapter, layout, paged, vertical],
+    [applyLayout, chapter, paged, vertical],
   );
-  return { frame, track, vertical, paged, layout, focus };
+  return { frame, track, vertical, paged, layout, jumpFocus };
 }
 
 type FrameRef = ReturnType<typeof useReaderLayout>["frame"];

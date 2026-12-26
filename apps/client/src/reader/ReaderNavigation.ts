@@ -1,4 +1,10 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type MouseEvent,
+  type WheelEvent,
+} from "react";
 import type { ReaderChapter } from "@/ports/types";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { observeReadingVisibility } from "./readingClock";
@@ -90,6 +96,37 @@ interface InputOptions extends ReaderScope {
 const interactive =
   'button, a, input, select, textarea, [role=button], [data-reader-interactive], [contenteditable]:not([contenteditable="false"])';
 const modal = 'dialog[open], [aria-modal="true"]';
+const turnKeys = new Set(["ArrowLeft", "ArrowRight", "PageUp", "PageDown", " "]);
+const readerBoundary =
+  ".reader-frame, .reader-stage, .ps-work-frame, .ps-work-canvas, .ps-reader-root";
+
+function ownsScroll(target: Element | null) {
+  if (
+    target?.closest(
+      ".reader-pinned-pane, .reader-pane-scroll, .inline-note-host, .inline-note-popover",
+    )
+  )
+    return true;
+  // A nested scroller keeps its keys even at the beginning or end of its range.
+  for (let el = target; el && el !== document.body; el = el.parentElement) {
+    if (el.matches(readerBoundary)) break;
+    const { overflowX, overflowY } = getComputedStyle(el);
+    if (
+      ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight) ||
+      ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth)
+    )
+      return true;
+  }
+  return false;
+}
+
+function turnBlocked(target: Element | null) {
+  return (
+    window.getSelection()?.isCollapsed === false ||
+    !!target?.closest(interactive) ||
+    ownsScroll(target)
+  );
+}
 
 export function readerKeyBlocked(event: KeyboardEvent, ownerDialog: ReaderScope["ownerDialog"]) {
   if (
@@ -100,6 +137,13 @@ export function readerKeyBlocked(event: KeyboardEvent, ownerDialog: ReaderScope[
   )
     return true;
   const target = event.target instanceof Element ? event.target : null;
+  if (
+    turnKeys.has(event.key) &&
+    (event.altKey ||
+      turnBlocked(target) ||
+      (target !== document.activeElement && ownsScroll(document.activeElement)))
+  )
+    return true;
   if (!ownerDialog) return !!(target?.closest(modal) || document.querySelector(modal));
   const owner = ownerDialog.current;
   if (!owner?.open || document.activeElement?.closest(modal) !== owner) return true;
@@ -169,7 +213,7 @@ export function useReaderInputs(options: InputOptions) {
       }
     };
     const volumeKey = (event: Event) => {
-      if (blocked) return;
+      if (blocked || turnBlocked(document.activeElement)) return;
       const detail = (event as CustomEvent).detail;
       const key = detail?.direction ?? detail?.key ?? detail;
       if (key === "up" || key === "volumeUp" || key === "previous" || key === -1) turn(-1);
@@ -199,6 +243,12 @@ export function useReaderInputs(options: InputOptions) {
       turn(dx > 0 === rtl ? 1 : -1);
   }
   return {
+    onWheelCapture(e: WheelEvent<HTMLDivElement>) {
+      // Keep the frame's wheel-to-page handler out of nested scroll gestures.
+      // Leave the browser's native scrolling and zooming intact.
+      if (e.altKey || turnBlocked(e.target instanceof Element ? e.target : null))
+        e.stopPropagation();
+    },
     onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
       if (
         !active ||

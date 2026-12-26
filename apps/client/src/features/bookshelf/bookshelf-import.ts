@@ -2,6 +2,10 @@ import type { ImportFailureReport } from "@/ports/client-port";
 
 function failureMessage(reason: string) {
   switch (reason) {
+    case "import_drm_protected":
+      return "书籍受 DRM 加密保护，无法导入";
+    case "import_permission_denied":
+      return "没有文件读取权限，请重新选择";
     case "import_empty_file":
       return "文件没有可读内容";
     case "import_file_too_large":

@@ -10,7 +10,7 @@ import { useBackHandler } from "@/ports/client-port";
 import type { SalonPostItem } from "@/ports/types";
 import { control, Feedback, ReplyForm } from "../coreading/CommunityControls";
 import type { PowlshawSpaceViewProps } from "./PowlshawSpaceView";
-import { SalonEntry, type SalonActions } from "./SalonEntry";
+import { isOfficialWork, SalonEntry, type SalonActions } from "./SalonEntry";
 import { canShareSalonSource, SalonQuoteActions } from "./SalonQuoteActions";
 
 export type SalonTarget = { id: string; kind: SalonPostItem["kind"]; post?: SalonPostItem };
@@ -44,7 +44,9 @@ function ReplyBranch({ branch, reply }: { branch: Branch; reply: (r: Reply) => v
       <div className="ps-ui-label flex items-center gap-2">
         <MoonWindowAvatar name={item.authorName} src={item.authorAvatarUrl ?? null} size={26} />
         <span className="min-w-0 flex-1 truncate">{item.authorName}</span>
-        <time>{item.createdAt.slice(0, 10)}</time>
+        <time className="ps-tabular" dateTime={item.createdAt}>
+          {item.createdAt.slice(0, 10)}
+        </time>
         <button type="button" className={control} onClick={() => reply(item)}>
           回复
         </button>
@@ -99,6 +101,7 @@ export function SalonDetailDrawer({
     };
   }, [target.id, target.kind, attempt, canLoad]);
   const post = detail ?? summary;
+  const official = isOfficialWork(post ?? target);
   // A drawer may retain its opening summary after the list has been refreshed.
   const listed = view.salonByKind[target.kind]?.find((item) => item.id === target.id);
   const stillListed =
@@ -143,13 +146,14 @@ export function SalonDetailDrawer({
     <WarmDrawer
       open
       onClose={onClose}
-      title={post?.title || "破晓展厅"}
-      maxHeightClass="max-h-[90dvh]"
+      title="展厅详情"
+      maxHeightClass="max-h-[90dvh] [--ps-radius-drawer:2px]"
     >
       <TopProgressThread active={loading} />
       {post && (
         <SalonEntry
           post={post}
+          view={view}
           {...actions}
           quoteAction={
             currentDetail && (
@@ -164,7 +168,7 @@ export function SalonDetailDrawer({
       )}
       {failed || (!canLoad && !post) ? (
         <div className="flex items-center justify-between gap-2">
-          <Feedback error="暂时无法加载全文与回应。" />
+          <Feedback error={official ? "全文加载失败。" : "全文和回应加载失败。"} />
           {canLoad && (
             <button type="button" className={control} onClick={refresh}>
               重试
@@ -172,11 +176,13 @@ export function SalonDetailDrawer({
           )}
         </div>
       ) : loading && !post ? (
-        <Feedback>正在加载全文与回应…</Feedback>
+        <Feedback>{official ? "正在加载全文…" : "正在加载全文和回应…"}</Feedback>
       ) : null}
-      {post && !post.pendingSync && (
+      {post && !official && !post.pendingSync && (
         <section className="ps-salon-replies">
-          <h3 className="ps-display-title">回应 · {post.replyCount}</h3>
+          <h3 className="ps-display-title">
+            回应 <span className="ps-tabular text-[14px]">{post.replyCount}</span>
+          </h3>
           <ol>
             {roots.map((branch) => (
               <ReplyBranch key={branch.item.id} branch={branch} reply={reply} />
@@ -191,7 +197,7 @@ export function SalonDetailDrawer({
                   onClick={() => setParent(null)}
                   aria-label={"取消回复 @" + parent.authorName}
                 >
-                  <span className="truncate">正在回复 @{parent.authorName}</span>
+                  <span className="truncate">回复 @{parent.authorName}</span>
                   <Icon name="x" size={15} />
                 </button>
               )}

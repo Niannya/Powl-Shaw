@@ -1,22 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  ArictiaButton,
-  EmptyPlate,
-  Icon,
-  SlidingSegmentedControl,
-  TopProgressThread,
-  WarmDialog,
-} from "@/components/primitives";
+import { Icon, TopProgressThread, WarmDialog } from "@/components/primitives";
 import { useBackHandler } from "@/ports/client-port";
 import type { SalonPostItem } from "@/ports/types";
-import {
-  control,
-  Feedback,
-  field,
-  pill,
-  quiet,
-  usePendingAction,
-} from "../coreading/CommunityControls";
+import { control, Feedback, field, quiet, usePendingAction } from "../coreading/CommunityControls";
 import type { PowlshawSpaceViewProps } from "./PowlshawSpaceView";
 
 import { SalonDetailDrawer, type SalonTarget } from "./SalonDetailDrawer";
@@ -25,6 +11,16 @@ import { EditorialMediaOverlay, type EditorialMedia } from "./RichEditorialHtml"
 import type { WorkTarget } from "./libraryHistory";
 type Kind = SalonPostItem["kind"];
 type PublishKind = Exclude<Kind, "folio">;
+const sections = [
+  ["folio", "合集"],
+  ["note", "随笔"],
+  ["thread", "讨论"],
+] as const;
+const folioFilters = [
+  ["", "全部"],
+  ["official_work", "个人发布"],
+  ["personal_collection", "个人合集"],
+] as const;
 type LikeUpdate = LikeState & { source: SalonPostItem | undefined };
 function serverLike(post: SalonPostItem): LikeState {
   return { liked: post.viewerLiked, count: post.likeCount };
@@ -61,10 +57,11 @@ export function SalonView({
   error,
 }: SalonProps) {
   const [writing, setWriting] = useState<PublishKind | null>(null);
-  // Register the draft above the tab in the native back stack.
+  // Wait for the parent to select 随笔 before registering the dialog's back handler.
+  const draft = kind === "note" ? view.initialNoteDraft : null;
   useEffect(() => {
-    if (view.initialNoteDraft) setWriting("note");
-  }, [view.initialNoteDraft]);
+    if (draft) setWriting("note");
+  }, [draft]);
   const [media, setMedia] = useState<EditorialMedia | null>(null);
   const [scope, setScope] = useState("");
   const [month, setMonth] = useState("");
@@ -86,7 +83,7 @@ export function SalonView({
     .sort()
     .reverse();
   const showMonths = kind === "note" && months.length > 1;
-  const showTypes = kind === "folio" && new Set(posts.map(folioType)).size > 1;
+  const showTypes = kind === "folio";
   const filter = showTypes ? scope : showMonths && months.includes(month) ? month : "";
   const visible = filter
     ? posts.filter((post) => (showTypes ? folioType(post) : post.publishedMonth) === filter)
@@ -140,57 +137,51 @@ export function SalonView({
   };
   const thread = kind === "thread";
   const compose = () => {
+    if (kind === "folio") return;
     if (!view.isLoggedIn) view.onRequireLogin();
-    else setWriting(thread ? "thread" : "note");
+    else setWriting(kind);
   };
   function closeNote() {
     setWriting(null);
-    view.onClearInitialNoteDraft?.();
+    if (draft) view.onClearInitialNoteDraft?.();
   }
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-3.5">
       <TopProgressThread active={loading} />
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 max-w-[252px] flex-1">
-          <SlidingSegmentedControl
-            ariaLabel="展厅分类"
-            options={[
-              { value: "folio", label: "合集" },
-              { value: "note", label: "随笔" },
-              { value: "thread", label: "讨论" },
-            ]}
-            value={kind}
-            onChange={onKind}
-          />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)]">
+        <div role="group" aria-label="展厅分类" className="ps-salon-sections">
+          {sections.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={kind === key} onClick={() => onKind(key)}>
+              {label}
+            </button>
+          ))}
         </div>
-        <button
-          type="button"
-          className={pill + " " + (kind === "folio" ? quiet : celadon)}
-          onClick={compose}
-        >
-          <Icon name={thread ? "message-square" : "pen-line"} size={15} />
-          {thread ? "发起讨论" : "写随笔"}
-        </button>
+        {kind !== "folio" && (
+          <button
+            type="button"
+            className="ps-ui-label inline-flex min-h-11 min-w-11 cursor-pointer items-center gap-1.5 px-2 text-[var(--zone-salon-ink)] hover:bg-[var(--surface-salon-cite)]"
+            onClick={compose}
+          >
+            <Icon name={thread ? "message-square" : "pen-line"} size={15} />
+            {thread ? "发起讨论" : "写随笔"}
+          </button>
+        )}
       </div>
       {(showTypes || showMonths) && (
         <div
           role="group"
           aria-label={showTypes ? "筛选合集" : "筛选月份"}
-          className="ps-no-scrollbar flex min-w-0 gap-1 overflow-x-auto"
+          className="ps-no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto"
         >
           {(showTypes
-            ? ([
-                ["", "全部合集"],
-                ["official_work", "官方精选"],
-                ["personal_collection", "个人合集"],
-              ] as const)
+            ? folioFilters
             : ["", ...months].map((value) => [value, value || "全部月份"] as const)
           ).map(([value, label]) => (
             <button
               key={value}
               type="button"
               aria-pressed={filter === value}
-              className={pill + " " + (filter === value ? celadon : quiet)}
+              className={"ps-editorial-chip " + (filter === value ? celadon : quiet)}
               onClick={() => (showTypes ? setScope(value) : setMonth(value))}
             >
               {label}
@@ -199,39 +190,32 @@ export function SalonView({
         </div>
       )}
       {failed ? (
-        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] px-3">
-          <Feedback
-            error={posts.length ? "暂时无法更新，仍可阅读上次的内容。" : "暂时无法加载，请重试。"}
-          />
+        <div className="flex items-center justify-between gap-2 rounded-[2px] border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-3">
+          <Feedback error={posts.length ? "更新失败，已保留上次的内容。" : "加载失败。"} />
           <button type="button" disabled={loading} className={control} onClick={() => onKind(kind)}>
             重试
           </button>
         </div>
       ) : null}
-      {!posts.length && !failed && !loading && (
-        <EmptyPlate
-          illustration="salon"
-          title={thread ? "还没有讨论" : "破晓展厅"}
-          description={
-            thread
-              ? "联网后可以发起讨论，邀请书友一起聊聊。"
-              : "在这里阅读合集，联网后可以发布随笔、参与讨论。"
-          }
-          primaryAction={
-            <ArictiaButton onClick={compose}>
-              {thread ? "发起第一个讨论" : "写一篇随笔"}
-            </ArictiaButton>
-          }
-        />
+      {!visible.length && !failed && !loading && (
+        <p role="status" className="ps-ui-label my-8 text-center text-[var(--ink-secondary)]">
+          {showTypes
+            ? filter
+              ? "此分类暂无内容"
+              : "暂无作品或合集"
+            : thread
+              ? "暂无讨论"
+              : "暂无随笔"}
+        </p>
       )}
       {visible.length > 0 && (
         <div className={thread ? "ps-salon-threads" : "ps-salon-grid"}>
-          {visible.map((post, index) => (
+          {visible.map((post) => (
             <SalonEntry
               key={post.id}
               post={post}
+              view={view}
               {...actions}
-              featured={kind === "folio" && index === 0}
               like={likeFor(post.id, post)}
               updated={latest(post)}
               onOpen={() => onActive({ id: post.id, kind, post })}
@@ -254,7 +238,9 @@ export function SalonView({
       {media && <EditorialMediaOverlay media={media} onClose={() => setMedia(null)} />}
       {writing && (
         <SalonComposer
-          initialChannel={writing}
+          key={draft}
+          initialChannel={draft ? "note" : writing}
+          initialBody={draft ?? ""}
           view={view}
           onClose={closeNote}
           onPublished={(channel) => {
@@ -269,35 +255,33 @@ export function SalonView({
 
 function SalonComposer({
   view,
-  initialChannel = "note",
+  initialChannel,
+  initialBody,
   onClose,
   onPublished,
 }: {
   view: PowlshawSpaceViewProps;
-  initialChannel?: PublishKind;
+  initialChannel: PublishKind;
+  initialBody: string;
   onClose: () => void;
   onPublished: (kind: PublishKind) => void;
 }) {
   const [channel, setChannel] = useState<PublishKind>(initialChannel);
   const [title, setTitle] = useState("");
-  const [body, setBody] = useState(view.initialNoteDraft ?? "");
+  const [body, setBody] = useState(initialBody);
   const thread = channel === "thread";
   const { pending, error, run } = usePendingAction();
   function dismiss() {
     if (!pending) onClose();
   }
   useBackHandler(true, dismiss);
-  const valid = !view.isOffline && !!title.trim() && !!body.trim();
+  const valid = !view.isOffline && (!thread || !!title.trim()) && !!body.trim();
   return (
     <WarmDialog
       open
       onClose={dismiss}
       title={thread ? "发起讨论" : "写随笔"}
-      subtitle={
-        view.isOffline
-          ? "当前离线，发布需要联网。关闭窗口会丢失未发布的内容。"
-          : "公开发布到破晓展厅"
-      }
+      subtitle={view.isOffline ? "离线时无法发布，关闭窗口会丢失草稿。" : "公开发布到展厅"}
     >
       <form
         aria-busy={pending}
@@ -316,7 +300,7 @@ function SalonComposer({
               kind: channel,
             });
             if (published !== false) onPublished(channel);
-          }, "暂时无法确认发布结果，请刷新展厅后再试。");
+          }, "无法确认是否发布成功，请先刷新展厅。");
         }}
       >
         <fieldset
@@ -326,7 +310,7 @@ function SalonComposer({
           <div
             role="group"
             aria-label="发布到"
-            className="grid grid-cols-2 rounded-full bg-[var(--bg-whisper)] p-1"
+            className="grid grid-cols-2 rounded-[2px] bg-[var(--bg-whisper)] p-1"
           >
             {(
               [
@@ -338,7 +322,7 @@ function SalonComposer({
                 key={key}
                 type="button"
                 aria-pressed={channel === key}
-                className={pill + " " + (channel === key ? celadon : quiet)}
+                className={"ps-editorial-chip " + (channel === key ? celadon : quiet)}
                 onClick={() => setChannel(key)}
               >
                 {label}
@@ -346,12 +330,12 @@ function SalonComposer({
             ))}
           </div>
           <label>
-            标题
+            {thread ? "标题（必填）" : "标题（选填）"}
             <input
               className={field}
               value={title}
               maxLength={160}
-              required
+              required={thread}
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
@@ -370,7 +354,11 @@ function SalonComposer({
             <button type="button" className={control} onClick={dismiss}>
               取消
             </button>
-            <button type="submit" className={pill + " " + celadon} disabled={pending || !valid}>
+            <button
+              type="submit"
+              className={"ps-editorial-chip " + celadon}
+              disabled={pending || !valid}
+            >
               {pending
                 ? "发布中…"
                 : view.isOffline

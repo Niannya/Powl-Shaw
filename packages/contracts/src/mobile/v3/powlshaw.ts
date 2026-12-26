@@ -53,7 +53,7 @@ const post = z.strictObject({
   sanitizedHtml: z.string(),
   bodyMarkdown: z.string(),
   prefixTag: z.string().nullable().optional(),
-  folioType: z.enum(["official_work", "personal_collection"]).optional(),
+  folioType: z.enum(["official_work", "personal_work", "personal_collection"]).optional(),
   workSlug: ref.optional(),
   quoteText: z.string().optional(),
   sourceWork: salonSourceWork.nullable().optional(),

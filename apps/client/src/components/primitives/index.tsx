@@ -1,11 +1,14 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   AlertCircle,
@@ -344,10 +347,10 @@ export function SlidingSegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       aria-orientation="horizontal"
-      className="min-w-0 rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] p-[3px]"
+      className="grid min-h-[44px] min-w-0 rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-whisper)] p-[2px] sm:min-h-[38px]"
     >
       <div
-        className="relative grid rounded-full"
+        className="relative grid min-w-0 rounded-[1px]"
         style={{
           gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
         }}
@@ -369,7 +372,7 @@ export function SlidingSegmentedControl<T extends string>({
             ref={(button) => {
               buttons.current[i] = button;
             }}
-            className="ps-touch-btn ps-ui-label relative cursor-pointer truncate rounded-full border-0 bg-transparent px-1 text-[13px] text-[var(--ink-secondary)] aria-checked:text-[var(--ink-primary)]"
+            className="ps-ui-label relative min-w-[44px] cursor-pointer truncate rounded-[1px] border-0 bg-transparent px-1 text-[13px] text-[var(--ink-secondary)] aria-checked:text-[var(--ink-primary)] pointer-coarse:min-h-[44px]"
             onClick={() => {
               if (i !== index) onChange(option.value);
             }}
@@ -505,7 +508,7 @@ export function WarmSwitch({
             <div className="ps-ui-label text-[13px] text-[var(--ink-primary)]">{label}</div>
           ) : null}
           {description ? (
-            <div className="ps-ui-label mt-0.5 text-[11px] text-[var(--ink-muted)]">
+            <div className="ps-ui-label mt-0.5 text-[12px] text-[var(--ink-muted)]">
               {description}
             </div>
           ) : null}
@@ -518,7 +521,7 @@ export function WarmSwitch({
         aria-label={typeof label === "string" ? label : "切换"}
         disabled={disabled}
         onClick={() => onCheckedChange(!checked)}
-        className={`relative inline-flex min-h-[44px] min-w-[48px] shrink-0 items-center border-0 bg-transparent px-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)] before:pointer-events-none before:absolute before:inset-x-[1px] before:top-1/2 before:h-[26px] before:-translate-y-1/2 before:rounded-full before:border before:content-[''] motion-safe:before:transition-[background-color,border-color] motion-safe:before:duration-200 ${
+        className={`relative inline-flex min-h-[44px] min-w-[48px] shrink-0 items-center border-0 bg-transparent rounded-[2px] px-[5px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)] before:pointer-events-none before:absolute before:inset-x-[1px] before:top-1/2 before:h-[26px] before:-translate-y-1/2 before:rounded-[2px] before:border before:content-[''] motion-safe:before:transition-[background-color,border-color] motion-safe:before:duration-200 ${
           checked
             ? "before:border-[var(--accent-vermilion)] before:bg-[var(--accent-vermilion)]"
             : "before:border-[var(--border-control)] before:bg-[var(--bg-whisper)]"
@@ -526,7 +529,7 @@ export function WarmSwitch({
       >
         <span
           aria-hidden="true"
-          className={`relative z-10 h-[20px] w-[20px] rounded-full bg-[var(--bg-sheet)] shadow-sm motion-safe:transition-transform motion-safe:duration-200 ${
+          className={`relative z-10 h-[18px] w-[18px] rounded-[1px] bg-[var(--bg-sheet)] motion-safe:transition-transform motion-safe:duration-200 ${
             checked
               ? "translate-x-[20px] border-0"
               : "translate-x-0 border border-[var(--border-control)]"
@@ -605,80 +608,7 @@ export function Fleuron({
   );
 }
 
-export type LiteraryIllustrationVariant =
-  "shelf" | "coreading" | "circle" | "salon" | "library" | "notes";
-
-export function LiteraryIllustration({
-  variant,
-  className = "",
-}: Readonly<{
-  variant: LiteraryIllustrationVariant;
-  className?: string;
-}>) {
-  const stroke = "currentColor";
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 112 84"
-      fill="none"
-      stroke={stroke}
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={`h-[84px] w-[112px] text-[var(--ink-secondary)] ${className}`}
-    >
-      {variant === "shelf" ? (
-        <>
-          <path d="M12 66h88M18 61V28l12-8l12 8v33M54 61V28l12-8l12 8v33" />
-          <path d="M18 36h24M54 36h24M23 31v25M35 31v25M59 31v25M71 31v25" opacity=".6" />
-          <path d="M13 70h86" opacity=".55" />
-        </>
-      ) : null}
-      {variant === "coreading" ? (
-        <>
-          <path d="M18 61c8-6 17-6 28 0c7-6 16-6 28 0c-11 5-22 5-28 0c-8 5-17 5-28 0Z" />
-          <path d="M32 55c-2-12 2-19 9-22M75 55c2-12-2-19-9-22" />
-          <path d="M24 57h13M68 57h13M53 20v18M47 24h12" opacity=".65" />
-          <circle cx="53" cy="18" r="3" />
-        </>
-      ) : null}
-      {variant === "circle" ? (
-        <>
-          <circle cx="56" cy="38" r="24" />
-          <path d="M37 51c7-9 14-13 23-13c7 0 12-4 16-11" />
-          <path d="M48 60c2-10 3-18 0-27M62 61c-1-8 0-16 5-23" opacity=".65" />
-          <path d="M19 68h74" />
-        </>
-      ) : null}
-      {variant === "salon" ? (
-        <>
-          <path d="M18 66h76M24 66V39c0-15 14-25 32-25s32 10 32 25v27" />
-          <path d="M33 66V42c0-10 10-18 23-18s23 8 23 18v24" />
-          <path d="M42 31c-6 5-6 11 0 16l6 5l-6 5c-6 5-6 9 0 13M70 31c6 5 6 11 0 16l-6 5l6 5c6 5 6 9 0 13" />
-          <path d="M46 38h20M46 45h20M50 59h12" opacity=".65" />
-          <path d="M13 70h86" opacity=".55" />
-        </>
-      ) : null}
-      {variant === "library" ? (
-        <>
-          <path d="M15 66h82M22 61V24M38 61V19M55 61V24M72 61V19M89 61V24" />
-          <path d="M18 19h77M27 28h6M43 28h6M60 28h6M77 28h6" />
-          <path d="M16 70h80" opacity=".55" />
-        </>
-      ) : null}
-      {variant === "notes" ? (
-        <>
-          <path d="M26 16h48v48H26z" />
-          <path d="M38 16v48M44 28h20M44 38h20M44 48h14" />
-          <path d="M79 24v35M79 59l-6 8l-6-8" />
-          <circle cx="34" cy="28" r="2" />
-        </>
-      ) : null}
-    </svg>
-  );
-}
-
-/** Subtle 4px dashed seal stamp */
+/** Subtle dashed seal stamp. */
 export function Stamp({
   children,
   tone = "vermilion",
@@ -713,7 +643,7 @@ export function Stamp({
 
   return (
     <span
-      className={`ps-ui-label inline-flex items-center gap-1 rounded-[4px] border border-dashed px-1.5 py-0.5 text-[11px] leading-tight ${className}`}
+      className={`ps-ui-label inline-flex items-center gap-1 rounded-[2px] border border-dashed px-1.5 py-0.5 text-[12px] leading-tight ${className}`}
       style={styleMap}
     >
       {children}
@@ -756,6 +686,112 @@ function supportsTopLayerExit(): boolean {
   return cachedDisplayTransitionSupport;
 }
 
+const modalSelector = 'dialog[open], [aria-modal="true"]';
+
+// The reader listens on window in capture phase. Register before it mounts so
+// key repeats after a drawer unmounts cannot dismiss the reader underneath.
+if (typeof window !== "undefined") {
+  const preventReaderEscapeRepeat = (event: KeyboardEvent) => {
+    if (
+      event.key === "Escape" &&
+      event.repeat &&
+      document.querySelector('dialog[open][data-ps-library-reader="true"]')
+    ) {
+      event.preventDefault();
+    }
+  };
+  window.addEventListener("keydown", preventReaderEscapeRepeat, true);
+  import.meta.hot?.dispose(() =>
+    window.removeEventListener("keydown", preventReaderEscapeRepeat, true),
+  );
+}
+
+// Native top-layer ordering keeps a drawer above the reader, and a later
+// dialog above the drawer, even when the layers are siblings in the DOM.
+function openModal(dialog: HTMLDialogElement, openerRef: RefObject<Element | null>) {
+  // Strict Mode can reopen the same dialog while its control still has focus.
+  if (!dialog.contains(document.activeElement)) openerRef.current = document.activeElement;
+  const opener = openerRef.current;
+  const owner =
+    opener?.closest<HTMLElement>(modalSelector) ??
+    dialog.parentElement?.closest<HTMLElement>(modalSelector);
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+
+  return () => {
+    if (!dialog.open) return;
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+
+    // Reader controls can still be inert during unmount. Retry after the
+    // commit only if native focus return left no control focused.
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== owner) return;
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
+        opener.focus({ preventScroll: true });
+        if (document.activeElement === opener) return;
+      }
+      const fallback =
+        (owner?.isConnected && owner.matches(modalSelector) ? owner : null) ??
+        document.querySelector<HTMLElement>(".reader-stage[tabindex]") ??
+        document.querySelector<HTMLElement>(".ps-reader-root") ??
+        document.querySelector<HTMLElement>("main") ??
+        document.getElementById("root");
+      if (!fallback) return;
+      if (!fallback.matches("dialog, [tabindex]")) fallback.tabIndex = -1;
+      fallback.focus({ preventScroll: true });
+    });
+  };
+}
+
+function modalTabStops(dialog: HTMLDialogElement) {
+  const controls = dialog.querySelectorAll<HTMLElement>(
+    'button, [href], input, select, textarea, [contenteditable="true"], [tabindex]',
+  );
+  return Array.from(controls).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      element.closest(modalSelector) === dialog &&
+      !element.matches(":disabled") &&
+      !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+      element.getAttribute("aria-disabled") !== "true" &&
+      element.getClientRects().length > 0 &&
+      getComputedStyle(element).visibility === "visible",
+  );
+}
+
+function handleModalKey(event: ReactKeyboardEvent<HTMLDialogElement>, onClose: () => void) {
+  const dialog = event.currentTarget;
+  // A nested modal's keyboard events can bubble through the reader or another drawer.
+  if (
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    !(event.target instanceof Element) ||
+    event.target.closest(modalSelector) !== dialog
+  )
+    return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) onClose();
+    return;
+  }
+  if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+  const stops = modalTabStops(dialog);
+  const first = stops[0];
+  const last = stops.at(-1);
+  const active = document.activeElement;
+  if (
+    !(active instanceof HTMLElement) ||
+    !stops.includes(active) ||
+    active === (event.shiftKey ? first : last)
+  ) {
+    event.preventDefault();
+    ((event.shiftKey ? last : first) ?? dialog).focus();
+  }
+}
+
 export function WarmDialog({
   open,
   onClose,
@@ -772,34 +808,31 @@ export function WarmDialog({
   children: ReactNode;
 }>) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const openerRef = useRef<Element | null>(null);
+  const closeRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
+  // Conditional mounts bypass the animated close path.
+  useLayoutEffect(() => () => closeRef.current?.(), []);
+
+  useLayoutEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (open) {
       el.removeAttribute("data-closing");
-      if (!el.open) {
-        if (typeof el.showModal === "function") {
-          el.showModal();
-        } else {
-          el.setAttribute("open", "");
-        }
-      }
+      if (!el.open) closeRef.current = openModal(el, openerRef);
       return;
     }
-    if (el.open) {
-      if (supportsTopLayerExit()) {
-        el.close();
-      } else {
-        el.setAttribute("data-closing", "");
-        const timer = window.setTimeout(() => {
-          el.removeAttribute("data-closing");
-          if (el.open) el.close();
-        }, 160);
-        return () => window.clearTimeout(timer);
-      }
+    const close = () => {
+      el.removeAttribute("data-closing");
+      closeRef.current?.();
+      closeRef.current = null;
+    };
+    if (el.open && !supportsTopLayerExit()) {
+      el.setAttribute("data-closing", "");
+      const timer = window.setTimeout(close, 160);
+      return () => window.clearTimeout(timer);
     }
-    return undefined;
+    close();
   }, [open]);
 
   return (
@@ -808,12 +841,16 @@ export function WarmDialog({
       {...({ closedby: "any" } as Record<string, string>)}
       aria-label={title}
       className="ps-dialog"
+      onKeyDown={(event) => handleModalKey(event, onClose)}
       onCancel={(e) => {
+        e.stopPropagation();
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}
-      onClose={() => {
-        if (open) onClose();
+      onClose={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget && !e.currentTarget.open && open) onClose();
       }}
       onClick={(e) => {
         const el = dialogRef.current;
@@ -828,7 +865,7 @@ export function WarmDialog({
       }}
     >
       <div
-        className={`bg-[var(--bg-sheet)] flex max-h-[calc(100dvh-var(--ps-safe-top)-var(--ps-safe-bottom)-32px)] flex-col overflow-hidden rounded-[var(--ps-radius-modal)] border border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)] ${widthClass}`}
+        className={`bg-[var(--bg-sheet)] flex max-h-[calc(100dvh-var(--ps-safe-top)-var(--ps-safe-bottom)-32px)] flex-col overflow-hidden rounded-[var(--ps-radius-modal)] border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] shadow-[var(--ps-shadow-float)] ${widthClass}`}
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-hair)] px-5 py-4">
           <div className="min-w-0">
@@ -843,7 +880,7 @@ export function WarmDialog({
             type="button"
             aria-label={`关闭${title}`}
             onClick={onClose}
-            className="ps-touch-btn -mr-2 -mt-1.5 flex items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+            className="ps-touch-btn -mr-2 -mt-1.5 flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
           >
             <Icon name="x" size={18} />
           </button>
@@ -856,8 +893,8 @@ export function WarmDialog({
 
 /**
  * Adaptive Sheet / Side Drawer that NEVER hides underlying reader content (`display:none` = 0).
- * - `< 640px`: bottom sheet with 20px top radius & gentle 12% scrim so live paper stays visible.
- * - `>= 640px`: right-aligned 380px floating side panel.
+ * - `< 640px`: bottom sheet with 6px top corners.
+ * - `>= 640px`: flush right drawer or a floating panel with 2px corners.
  */
 export function WarmDrawer({
   open,
@@ -885,9 +922,8 @@ export function WarmDrawer({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scrimRef = useRef<HTMLButtonElement | null>(null);
   const headingId = `ps-drawer-heading-${useId().replace(/:/g, "")}`;
-  const openerRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
-  const onCloseRef = useRef(onClose);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const openerRef = useRef<Element | null>(null);
   const dragRef = useRef<{
     startY: number;
     startTime: number;
@@ -899,113 +935,23 @@ export function WarmDrawer({
     active: false,
     lastDy: 0,
   });
-  onCloseRef.current = onClose;
 
-  useEffect(() => {
-    const restoreFocus = () => {
-      if (!wasOpenRef.current) return;
-      wasOpenRef.current = false;
-      const opener = openerRef.current;
-      openerRef.current = null;
-      const applyRestore = () => {
-        if (document.querySelector("dialog[open]")) return;
-        if (
-          opener &&
-          opener !== document.body &&
-          opener !== document.documentElement &&
-          opener.isConnected
-        ) {
-          opener.focus({ preventScroll: true });
-          if (document.activeElement === opener) return;
-        }
-        const fallback =
-          document.querySelector<HTMLElement>(".reader-stage[tabindex]") ??
-          document.querySelector<HTMLElement>(".ps-reader-root") ??
-          document.querySelector<HTMLElement>("main") ??
-          document.getElementById("root");
-        if (!fallback) return;
-        if (!fallback.hasAttribute("tabindex")) fallback.tabIndex = -1;
-        fallback.focus({ preventScroll: true });
-      };
-      applyRestore();
-      window.requestAnimationFrame(() => {
-        if (!document.activeElement || document.activeElement === document.body) {
-          applyRestore();
-        }
-      });
-    };
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    return openModal(dialog, openerRef);
+  }, [open]);
 
-    if (!open) {
-      restoreFocus();
-      return;
-    }
-
-    wasOpenRef.current = true;
+  // Switching pages (for example, Typography to Fonts) removes the trigger.
+  // Keep focus in the drawer without reopening it or replacing its opener.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog?.open) return;
     const active = document.activeElement;
-    openerRef.current =
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      active !== document.documentElement
-        ? active
-        : null;
-    const panel = panelRef.current;
-    const focusableSelector =
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-    const focusables = () =>
-      panel
-        ? Array.from(panel.querySelectorAll<HTMLElement>(focusableSelector)).filter(
-            (element) =>
-              element.tabIndex >= 0 &&
-              !element.matches(":disabled") &&
-              !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
-              element.getClientRects().length > 0 &&
-              getComputedStyle(element).visibility === "visible" &&
-              element.getAttribute("aria-disabled") !== "true",
-          )
-        : [];
-    const focusFirst = () => {
-      if (document.querySelector("dialog[open]")) return;
-      const first = focusables()[0];
-      const heading = panel?.querySelector<HTMLElement>(`#${headingId}`);
-      (first ?? heading)?.focus();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCloseRef.current();
-        return;
-      }
-      if (e.key !== "Tab" || !panel) return;
-      const elements = focusables();
-      if (!elements.length) {
-        e.preventDefault();
-        panel.querySelector<HTMLElement>(`#${headingId}`)?.focus();
-        return;
-      }
-      const first = elements[0];
-      const last = elements[elements.length - 1];
-      if (!first || !last) return;
-      if (!panel.contains(document.activeElement)) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    const focusFrame = window.requestAnimationFrame(focusFirst);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(focusFrame);
-      window.removeEventListener("keydown", onKeyDown);
-      restoreFocus();
-    };
-  }, [headingId, open]);
+    if (active !== document.body && active !== dialog && active !== scrimRef.current) return;
+    const first = modalTabStops(dialog)[0];
+    (first ?? dialog.querySelector<HTMLElement>(`#${headingId}`))?.focus({ preventScroll: true });
+  }, [headingId, open, title]);
 
   if (!open) return null;
 
@@ -1022,16 +968,23 @@ export function WarmDrawer({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
       aria-labelledby={headingId}
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-stretch sm:justify-end"
+      className="ps-drawer fixed inset-0 mt-auto mb-0 h-full w-full max-w-none flex-col justify-end overflow-visible overscroll-contain border-0 bg-transparent p-0 text-inherit open:flex sm:my-auto sm:items-end sm:justify-center"
+      onKeyDown={(event) => handleModalKey(event, onClose)}
+      onCancel={(event) => {
+        event.stopPropagation();
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
+      }}
     >
       {/* Translucent scrim keeping reader paper live & visible */}
       <button
         ref={scrimRef}
         type="button"
+        tabIndex={-1}
         aria-label="收起面板"
         onClick={onClose}
         className="ps-sheet-scrim fixed inset-0 border-0 p-0 cursor-default"
@@ -1043,10 +996,10 @@ export function WarmDrawer({
       {/* Drawer body with 1:1 pointer swipe-to-dismiss on mobile sheet header */}
       <div
         ref={panelRef}
-        className={`bg-[var(--bg-sheet)] ps-sheet-panel relative z-10 flex w-full flex-col overflow-hidden rounded-t-[var(--ps-radius-drawer)] border-t border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)] sm:w-[388px] sm:max-h-none sm:rounded-t-none sm:border-t-0 sm:border-l ${
+        className={`bg-[var(--bg-sheet)] ps-sheet-panel relative z-10 flex w-full flex-col overflow-hidden rounded-t-[var(--ps-radius-drawer)] border-t border-[var(--border-hair)] shadow-[var(--ps-shadow-float)] sm:w-[388px] sm:max-h-none ${
           desktopFloating
-            ? "ps-drawer-floating sm:rounded-[var(--ps-radius-drawer)] sm:border"
-            : "sm:h-full sm:rounded-l-[var(--ps-radius-drawer)]"
+            ? "ps-drawer-floating"
+            : "sm:h-full sm:rounded-none sm:border-t-0 sm:border-l"
         } ${autoHeightDesktop ? "ps-drawer-compact" : ""} ${maxHeightClass}`}
         style={{
           paddingBottom: "var(--ps-safe-bottom)",
@@ -1109,7 +1062,7 @@ export function WarmDrawer({
           }}
         >
           <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
-            <span className="h-1 w-10 rounded-full bg-[var(--border-control)] opacity-45" />
+            <span className="h-[2px] w-8 rounded-none bg-[var(--border-control)]" />
           </div>
 
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hair)] px-4 py-2.5">
@@ -1129,7 +1082,7 @@ export function WarmDrawer({
                 type="button"
                 aria-label={`关闭${title}`}
                 onClick={onClose}
-                className="ps-touch-btn ps-pressable -mr-1.5 flex items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+                className="ps-touch-btn ps-pressable -mr-1.5 flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
               >
                 <Icon name="x" size={18} />
               </button>
@@ -1139,57 +1092,39 @@ export function WarmDrawer({
 
         <div className="ps-drawer-scroll flex-1 px-4 py-3.5">{children}</div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
-/** Minimalist line-art empty state. */
 export function EmptyPlate({
-  icon = "book-open",
   title,
   description,
   primaryAction,
   secondaryActions,
-  illustration,
 }: Readonly<{
-  icon?: ClientIconName;
   title: string;
-  description: string;
+  description?: string;
   primaryAction?: ReactNode;
   secondaryActions?: ReactNode;
-  illustration?: LiteraryIllustrationVariant;
+  /** @deprecated Empty states use the same rule regardless of category. */
+  icon?: ClientIconName;
+  /** @deprecated Retained for existing callers. */
+  illustration?: "shelf" | "coreading" | "circle" | "salon" | "library" | "notes";
 }>) {
-  const automaticIllustration: LiteraryIllustrationVariant =
-    illustration ??
-    (icon === "users"
-      ? "coreading"
-      : icon === "book-open"
-        ? "shelf"
-        : icon === "message-circle"
-          ? "salon"
-          : icon === "library"
-            ? "library"
-            : icon === "bookmark"
-              ? "notes"
-              : "shelf");
   return (
-    <div className="mx-auto flex max-w-[400px] flex-col items-center justify-center px-6 py-6 pb-20 text-center sm:py-12 sm:pb-12">
-      <div className="relative mb-7 flex h-[128px] w-[192px] items-center justify-center text-[var(--ink-secondary)]">
-        <LiteraryIllustration variant={automaticIllustration} />
-        <span
-          aria-hidden="true"
-          className="absolute bottom-1 left-1/2 h-px w-16 -translate-x-1/2 bg-[var(--accent-vermilion)] opacity-55"
-        />
-      </div>
-      <h2 className="ps-display-title m-0 text-[20px] leading-snug text-[var(--ink-primary)]">
+    <div className="mx-auto flex max-w-[400px] flex-col items-center px-6 py-8 text-center sm:py-12">
+      <span aria-hidden="true" className="mb-4 h-[1.5px] w-[24px] bg-[var(--accent-vermilion)]" />
+      <h2 className="ps-display-title m-0 text-[19px] leading-snug text-[var(--ink-primary)]">
         {title}
       </h2>
-      <p className="ps-prose mt-2.5 mb-0 max-w-[32ch] text-[14px] leading-[1.7] text-[var(--ink-secondary)]">
-        {description}
-      </p>
-      {primaryAction ? <div className="mt-6">{primaryAction}</div> : null}
+      {description ? (
+        <p className="m-0 mt-2 max-w-[32ch] font-[family-name:var(--font-ui)] text-[14px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
+          {description}
+        </p>
+      ) : null}
+      {primaryAction ? <div className="mt-5">{primaryAction}</div> : null}
       {secondaryActions ? (
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
           {secondaryActions}
         </div>
       ) : null}
@@ -1205,11 +1140,11 @@ export function OfflineBanner({
   return (
     <div
       role="status"
-      className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] px-3.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+      className="ps-ui-label flex items-center justify-between gap-2 rounded-[2px] border border-[var(--border-hair)] border-l-2 border-l-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-3.5 py-2 text-[12px] text-[var(--ink-secondary)]"
     >
       <span className="flex items-center gap-2">
         <Icon name="wifi-off" size={14} />
-        <span>当前离线 · 仅显示已缓存内容，本地书与已离线共读书照常阅读</span>
+        <span>当前离线，仅显示已缓存内容</span>
       </span>
       {pendingCount > 0 ? (
         <span className="ps-tabular shrink-0 text-[var(--accent-vermilion-ink)]">
@@ -1246,14 +1181,17 @@ export function ToastViewport({
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex max-w-[420px] items-center gap-3 rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-4 py-2.5 text-[13px] text-[var(--ink-primary)] shadow-[var(--ps-shadow-float)]"
+          className={`pointer-events-auto flex max-w-[min(100%,420px)] items-center gap-3 rounded-[2px] border border-[var(--border-control)] border-l-2 bg-[var(--bg-sheet)] py-1 pr-1 pl-4 text-[13px] text-[var(--ink-primary)] shadow-[var(--ps-shadow-float)] ${
+            toast.tone === "error"
+              ? "border-l-[var(--accent-vermilion)]"
+              : toast.tone === "success"
+                ? "border-l-[var(--zone-salon-accent)]"
+                : "border-l-[var(--ink-primary)]"
+          }`}
         >
-          {toast.tone === "error" ? (
-            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-vermilion)]" />
-          ) : toast.tone === "success" ? (
-            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--zone-salon-accent)]" />
-          ) : null}
-          <span className="ps-ui-label text-[13px]">{toast.message}</span>
+          <span className="ps-ui-label min-w-0 text-[13px] [overflow-wrap:anywhere]">
+            {toast.message}
+          </span>
           {toast.actionLabel && toast.onAction ? (
             <button
               type="button"
@@ -1261,7 +1199,7 @@ export function ToastViewport({
                 toast.onAction?.();
                 onDismiss(toast.id);
               }}
-              className="ps-ui-label border-0 bg-transparent p-0 text-[var(--accent-vermilion-ink)] underline underline-offset-2 cursor-pointer"
+              className="ps-touch-btn ps-ui-label rounded-[2px] border-0 bg-transparent p-0 text-[var(--accent-vermilion-ink)] underline underline-offset-2 cursor-pointer"
             >
               {toast.actionLabel}
             </button>
@@ -1270,7 +1208,7 @@ export function ToastViewport({
             type="button"
             aria-label={`关闭通知${toast.message}`}
             onClick={() => onDismiss(toast.id)}
-            className="ps-touch-btn flex shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+            className="ps-touch-btn flex shrink-0 items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
           >
             <Icon name="x" size={16} />
           </button>

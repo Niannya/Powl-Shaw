@@ -17,7 +17,14 @@ import type {
   CoReadingMatrixRow,
   ShelfBook,
 } from "@/ports/types";
-import { CoReadingCover, BookActions } from "./CoReadingBook";
+import {
+  BookActions,
+  BookMetadata,
+  CoReadingCover,
+  readingPosition,
+  shelfBookFor,
+  useReadingAction,
+} from "./CoReadingBook";
 import type { CoReadingViewProps } from "./CoReadingView";
 import { control, Feedback, field, pill, selected, usePendingAction } from "./CommunityControls";
 import { EssayBody, parseEssayBlocks, type EssayBlock } from "./EssayBody";
@@ -26,7 +33,7 @@ type ChapterInfo = { title: string; bubbleCount?: number } & (
   | { index: number } // Local reader spine
   | { chapterIndex: number } // One-based reading overview
 );
-type DetailBook = CoReadingBookSummary & { chapters?: readonly ChapterInfo[]; shelfOnly?: boolean };
+type DetailBook = CoReadingBookSummary & { chapters?: readonly ChapterInfo[] };
 type DetailProps = { book: DetailBook; view: CoReadingViewProps; onClose: () => void };
 // The native essay projection includes the author and optimistic concurrency fields.
 type Essay = CoReadingEssayItem & {
@@ -140,13 +147,7 @@ function RequestStatus({
 }
 
 export function CoReadingDetailDrawer({ book, view, onClose }: DetailProps) {
-  const shelf = view.shelfBooks.find(
-    (item) =>
-      item.origin === "coreading" &&
-      (item.coReadingBookId === book.id ||
-        item.id === book.id ||
-        (book.slug && item.coReadingSlug === book.slug)),
-  );
+  const shelf = shelfBookFor(book, view.shelfBooks);
   if (book.status === "taken_down" || shelf?.coReadingTakenDown) return null;
   return (
     <BookDetail
@@ -185,7 +186,8 @@ function BookDetail({
   // Keep only chapter labels while the drawer is open. Switching tabs should
   // not transfer the full offline book again.
   const metadata = book.chapters?.length ? book.chapters : shelf?.chapters;
-  const localId = view.isLoggedIn && shelf?.offlineReady && !metadata?.length ? shelf.id : null;
+  const localId =
+    view.isLoggedIn && book.enrolled && shelf?.offlineReady && !metadata?.length ? shelf.id : null;
   const local = useDetailRequest(
     async () => {
       if (!localId) return [];
@@ -235,6 +237,11 @@ function BookDetail({
                 setSection(value);
             }}
           />
+          {(section === "overview" || section === "contents") && (
+            <p className="ps-ui-label my-0 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+              默认显示他人批注。可在阅读页顶栏选择「隐藏批注」或「显示批注」。设置按书保存，切换章节时保持不变。
+            </p>
+          )}
           <div key={section} className="ps-tab-fade space-y-4">
             {section === "overview" && (
               <>
@@ -250,9 +257,10 @@ function BookDetail({
                       <p className="ps-ui-label my-1 text-[13px] text-[var(--ink-secondary)]">
                         {book.author}
                       </p>
+                      <BookMetadata book={book} shelf={shelf} />
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 @max-[336px]:col-span-full">
-                      <BookActions book={book} view={view} />
+                      <BookActions book={book} shelf={shelf} view={view} />
                     </div>
                   </div>
                 </div>
@@ -260,22 +268,6 @@ function BookDetail({
                   <p className="ps-prose whitespace-pre-wrap text-[15px] leading-[1.85] text-[var(--ink-secondary)]">
                     {book.description}
                   </p>
-                )}
-                {!book.shelfOnly && (
-                  <dl className="grid grid-cols-3 divide-x divide-[var(--border-hair)] border-y border-[var(--border-hair)] py-4 text-center">
-                    {(
-                      [
-                        ["共读书友", book.enrolledCount],
-                        ["同读批注", book.bubbleCount],
-                        ["全书章节", book.totalChapters],
-                      ] as const
-                    ).map(([name, value]) => (
-                      <div key={name} className="flex flex-col-reverse gap-1">
-                        <dt className="ps-ui-label text-[12px] text-[var(--ink-muted)]">{name}</dt>
-                        <dd className="ps-tabular m-0 text-[20px]">{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
                 )}
               </>
             )}
@@ -289,11 +281,7 @@ function BookDetail({
                 shelf={shelf}
                 matrix={matrix.result}
                 view={view}
-                onOpen={(chapterIndex) => {
-                  if (!view.isLoggedIn) return view.onRequireLogin();
-                  if (shelf?.offlineReady) onClose();
-                  view.onOpenCoReadingBook(book.id, chapterIndex);
-                }}
+                onClose={onClose}
               />
             )}
             {section === "matrix" && (
@@ -395,15 +383,17 @@ function ChapterList({
   shelf,
   matrix,
   view,
-  onOpen,
+  onClose,
 }: {
   book: DetailBook;
   shelf: ShelfBook | undefined;
   chapters: readonly ChapterInfo[] | undefined;
   matrix: Result<readonly CoReadingMatrixRow[]>;
   view: CoReadingViewProps;
-  onOpen: (index: number) => void;
+  onClose: () => void;
 }) {
+  const action = useReadingAction(book, view, shelf);
+  const { currentChapterIndex, started } = readingPosition(book, shelf);
   const byIndex = new Map(
     chapters?.map((chapter) => [
       "index" in chapter ? chapter.index : chapter.chapterIndex - 1,
@@ -434,25 +424,24 @@ function ChapterList({
   if (!total) return <Feedback>还没有章节。</Feedback>;
   return (
     <section aria-label="目录与批注">
-      {!shelf?.offlineReady && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <BookActions book={book} view={view} />
-        </div>
-      )}
       <ol className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
         {Array.from({ length: total }, (_, index) => {
           const chapter = byIndex.get(index);
-          const here = shelf?.currentChapterIndex === index;
-          const current = here && !!(shelf.lastOpenedAt || shelf.progressPercent);
-          const title = chapter?.title || (here && shelf.currentChapterTitle);
+          const here = currentChapterIndex === index;
+          const current = here && started;
+          const title = chapter?.title || (here && shelf?.currentChapterTitle);
           const count = readers.get(index)?.size ?? 0;
           return (
             <li key={index}>
               <button
                 type="button"
-                onClick={() => onOpen(index)}
+                disabled={action.disabled}
+                onClick={() => {
+                  if (action.ready) onClose();
+                  action.activate(index);
+                }}
                 aria-current={current ? "location" : undefined}
-                className="ps-pressable flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-1 py-3 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                className="ps-pressable flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-1 py-3 text-left text-[var(--ink-primary)] enabled:hover:bg-[var(--bg-whisper)] disabled:cursor-default"
               >
                 {title && (
                   <span className="ps-tabular text-[13px] text-[var(--ink-muted)]">
@@ -473,9 +462,20 @@ function ChapterList({
                       shared.has(index) && <span>书友圈有 {shared.get(index)?.size} 条批注</span>
                     )}
                     {matrix.state === "ready" && <span>{count} 人共读</span>}
+                    {!action.ready && (
+                      <span aria-live="polite" className="text-[var(--accent-vermilion-ink)]">
+                        {action.labelFor(index)}
+                      </span>
+                    )}
                   </span>
                 </span>
-                <Icon name="chevron-right" size={15} className="shrink-0 text-[var(--ink-muted)]" />
+                {action.ready && (
+                  <Icon
+                    name="chevron-right"
+                    size={15}
+                    className="shrink-0 text-[var(--ink-muted)]"
+                  />
+                )}
               </button>
             </li>
           );
@@ -544,18 +544,18 @@ function ProgressMatrix({ rows, total }: { rows: readonly CoReadingMatrixRow[]; 
       </div>
       <div className="ps-ui-label flex justify-center gap-4 text-[12px] text-[var(--ink-secondary)]">
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-3 rounded-[3px] bg-[var(--ink-primary)]" />
+          <span aria-hidden="true" className="size-3 rounded-[2px] bg-[var(--ink-primary)]" />
           已读
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="size-3 rounded-[3px] border-2 border-[var(--accent-vermilion)]"
+            className="size-3 rounded-[2px] border-2 border-[var(--accent-vermilion)]"
           />
           在读
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-3 rounded-[3px] bg-[var(--bg-whisper)]" />
+          <span aria-hidden="true" className="size-3 rounded-[2px] bg-[var(--bg-whisper)]" />
           未读
         </span>
       </div>
@@ -585,7 +585,7 @@ function ProgressMatrix({ rows, total }: { rows: readonly CoReadingMatrixRow[]; 
                   aria-label={label}
                   role="img"
                   className={
-                    "ps-tabular flex h-7 items-center justify-center rounded-[4px] text-[12px] " +
+                    "ps-tabular flex h-7 items-center justify-center rounded-[2px] text-[12px] " +
                     (completed
                       ? "bg-[var(--ink-primary)] text-[var(--bg-sheet)]"
                       : "bg-[var(--bg-whisper)] text-[var(--ink-secondary)]") +

@@ -174,13 +174,15 @@ export function ReviewBookReader({
 
   // Active text selection inside a review body (for CSS Custom Highlight citation)
   const [pendingSelection, setPendingSelection] = useState<{
-    readonly workSlug: string | null;
+    readonly workSlug: string;
     readonly reviewRef: string;
     readonly judgeDisplayName: string;
     readonly anchor: NonNullable<ReturnType<typeof extractSelectionCitation>>;
   } | null>(null);
 
   const reviewBodyRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const citationBarRef = useRef<HTMLDivElement>(null);
+  const selectionFrame = useRef<number | null>(null);
 
   const selectableWorks = useMemo(() => {
     const loaded = workGroups.filter((g) => "workSlug" in g.work);
@@ -205,15 +207,17 @@ export function ReviewBookReader({
 
   const activeWorkSlug = activeGroup?.work.kind === "work" ? activeGroup.work.workSlug : null;
 
-  // J / K keyboard jumping between works (strictly disabled while typing in any input/textarea)
+  // Leave typing and shortcuts inside overlays to their own controls.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || originalDrawerOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableElement(event.target)) return;
       if (selectableWorks.length < 2 || !activeWorkSlug) return;
 
       const key = event.key.toLowerCase();
       if (key !== "j" && key !== "k") return;
+      if (document.querySelector(":is(dialog[open], [popover]:popover-open)")) return;
       const idx = selectableWorks.findIndex(
         (g) => g.work.kind === "work" && g.work.workSlug === activeWorkSlug,
       );
@@ -230,7 +234,7 @@ export function ReviewBookReader({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeWorkSlug, onSelectWorkSlug, selectableWorks]);
+  }, [activeWorkSlug, onSelectWorkSlug, originalDrawerOpen, selectableWorks]);
 
   // Clear custom highlight when switching works or unmounting
   useEffect(() => {
@@ -238,8 +242,55 @@ export function ReviewBookReader({
     return () => clearCitationHighlights();
   }, [activeWorkSlug]);
 
-  const activeSelection =
-    pendingSelection && pendingSelection.workSlug === activeWorkSlug ? pendingSelection : null;
+  const canCite =
+    viewerState?.canWriteReview && activeGroup?.work.kind === "work" && !activeGroup.work.withdrawn;
+  const scheduleSelectionRead = useCallback(() => {
+    if (!canCite || !activeGroup || !activeWorkSlug || selectionFrame.current !== null) return;
+    selectionFrame.current = window.requestAnimationFrame(() => {
+      selectionFrame.current = null;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount) {
+        // Moving focus to either action can collapse the native range before click.
+        if (!citationBarRef.current?.contains(document.activeElement)) setPendingSelection(null);
+        return;
+      }
+
+      const container = selection.getRangeAt(0).commonAncestorContainer;
+      const review = activeGroup.reviews.find(({ reviewRef }) =>
+        reviewBodyRefs.current[reviewRef]?.contains(container),
+      );
+      const body = review && reviewBodyRefs.current[review.reviewRef];
+      const anchor = body && extractSelectionCitation(body);
+      setPendingSelection(
+        review && anchor
+          ? {
+              workSlug: activeWorkSlug,
+              reviewRef: review.reviewRef,
+              judgeDisplayName: review.judgeDisplayName,
+              anchor,
+            }
+          : null,
+      );
+    });
+  }, [activeGroup, activeWorkSlug, canCite]);
+
+  useEffect(() => {
+    if (!canCite) return;
+    document.addEventListener("selectionchange", scheduleSelectionRead);
+    return () => {
+      document.removeEventListener("selectionchange", scheduleSelectionRead);
+      if (selectionFrame.current !== null) window.cancelAnimationFrame(selectionFrame.current);
+      selectionFrame.current = null;
+    };
+  }, [canCite, scheduleSelectionRead]);
+
+  if (pendingSelection && (!canCite || pendingSelection.workSlug !== activeWorkSlug)) {
+    setPendingSelection(null);
+  }
+  const dismissSelection = () => {
+    window.getSelection()?.removeAllRanges();
+    setPendingSelection(null);
+  };
   const originalLoading =
     originalDrawerOpen && Boolean(activeWorkSlug) && originalData?.slug !== activeWorkSlug;
   const currentOriginalData = originalData?.slug === activeWorkSlug ? originalData : null;
@@ -763,28 +814,32 @@ export function ReviewBookReader({
               ) : null}
 
               {/* Floating Text-Selection Citation Bar (Member-Only, zero DOM mutation) */}
-              {!activeGroup.work.withdrawn &&
-              activeSelection &&
-              viewerState?.canWriteReview &&
-              activeWorkSlug ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-4 py-2.5">
+              {canCite && pendingSelection && activeWorkSlug ? (
+                <div
+                  ref={citationBarRef}
+                  onBlur={scheduleSelectionRead}
+                  className="flex flex-wrap items-center justify-between gap-2 border border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-4 py-2.5"
+                >
                   <span className="truncate font-[family-name:var(--font-body-serif)] text-[0.86rem] text-[var(--ink-primary)]">
-                    「{activeSelection.anchor.quotedExcerpt}」
+                    「{pendingSelection.anchor.quotedExcerpt}」
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2" onMouseDown={(e) => e.preventDefault()}>
                     <button
                       type="button"
                       onClick={() => {
+                        dismissSelection();
                         onStartCite(
                           {
-                            toReviewRef: activeSelection.reviewRef,
-                            targetJudgeDisplayName: activeSelection.judgeDisplayName,
-                            ...activeSelection.anchor,
+                            toReviewRef: pendingSelection.reviewRef,
+                            targetJudgeDisplayName: pendingSelection.judgeDisplayName,
+                            ...pendingSelection.anchor,
                           },
                           activeWorkSlug,
                         );
-                        handleHighlightCitation(activeSelection.reviewRef, activeSelection.anchor);
-                        setPendingSelection(null);
+                        handleHighlightCitation(
+                          pendingSelection.reviewRef,
+                          pendingSelection.anchor,
+                        );
                       }}
                       className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 border border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] lg:min-h-[36px]"
                     >
@@ -793,7 +848,7 @@ export function ReviewBookReader({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPendingSelection(null)}
+                      onClick={dismissSelection}
                       aria-label={p4.composerCloseAction}
                       className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] lg:min-h-[36px] lg:min-w-[36px]"
                     >
@@ -888,24 +943,7 @@ export function ReviewBookReader({
                           ref={(el) => {
                             reviewBodyRefs.current[review.reviewRef] = el;
                           }}
-                          onMouseUp={() => {
-                            if (
-                              !viewerState?.canWriteReview ||
-                              (activeGroup.work.kind === "work" && activeGroup.work.withdrawn)
-                            )
-                              return;
-                            const bodyEl = reviewBodyRefs.current[review.reviewRef];
-                            if (!bodyEl) return;
-                            const anchor = extractSelectionCitation(bodyEl);
-                            if (anchor) {
-                              setPendingSelection({
-                                workSlug: activeWorkSlug,
-                                reviewRef: review.reviewRef,
-                                judgeDisplayName: review.judgeDisplayName,
-                                anchor,
-                              });
-                            }
-                          }}
+                          onMouseUp={scheduleSelectionRead}
                           data-reading-prose="true"
                           className="ps-prose font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
                           dangerouslySetInnerHTML={{ __html: review.bodyHtml }}

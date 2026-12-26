@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  Fleuron,
   Icon,
   MoonWindowAvatar,
   SlidingSegmentedControl,
@@ -16,6 +15,7 @@ import { control, Feedback, usePendingAction } from "../coreading/CommunityContr
 
 export type LibraryPanel = "toc" | "related" | "type" | "more";
 export type FollowLink = (target: SalonTarget) => void;
+
 export function neighbours(work: LibraryWorkContent) {
   const index = work.toc.findIndex((item) => item.slug === chapterOf(work));
   return {
@@ -57,12 +57,10 @@ export function ChapterEnd({
   onRead: (work: WorkTarget) => void;
 }) {
   const { prev, next } = neighbours(work);
+  const adjacent = work.adjacent;
+  if (!prev && !next && !adjacent?.prev && !adjacent?.next) return null;
   return (
     <footer className="ps-work-finis">
-      <Fleuron
-        variant={next ? "cjk-rings" : "eclipse-phases"}
-        className="mx-auto text-[var(--ink-muted)]"
-      />
       {(prev || next) && (
         <nav aria-label="相邻章节">
           {prev && (
@@ -79,10 +77,10 @@ export function ChapterEnd({
           )}
         </nav>
       )}
-      {!next && (
+      {!next && (adjacent?.prev || adjacent?.next) && (
         <div className="ps-adjacent-works">
           {(["prev", "next"] as const).map((key) => {
-            const item = work.adjacent?.[key];
+            const item = adjacent[key];
             return (
               item && (
                 <button type="button" key={key} onClick={() => onRead(item)}>
@@ -138,6 +136,18 @@ export function LibraryReaderDrawers({
   const [tab, setTab] = useState(() => tabs.find((entry) => entry.count)?.value ?? "aside");
   const external = usePendingAction();
   const current = chapterOf(work);
+  const activeChapter = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (panel !== "toc") return;
+    const frame = requestAnimationFrame(() => {
+      activeChapter.current?.scrollIntoView({
+        block: "center",
+        inline: "nearest",
+        behavior: "instant",
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [panel, current]);
   return (
     <WarmDrawer
       open
@@ -157,19 +167,19 @@ export function LibraryReaderDrawers({
           <div className="flex flex-wrap items-center gap-x-2">
             <button
               type="button"
-              className={control + " min-h-[44px] min-w-[44px] underline underline-offset-4"}
+              className={control + " underline underline-offset-4"}
               disabled={returnPoint.busy}
               onClick={returnPoint.onReturn}
             >
-              回到查阅前
+              返回原位置
             </button>
             <button
               type="button"
-              className={control + " min-h-[44px] min-w-[44px]"}
+              className={control}
               disabled={returnPoint.busy}
               onClick={returnPoint.onDiscard}
             >
-              不再保留
+              清除返回点
             </button>
           </div>
         </header>
@@ -180,6 +190,7 @@ export function LibraryReaderDrawers({
             <button
               key={item.slug}
               type="button"
+              ref={current === item.slug ? activeChapter : undefined}
               aria-current={current === item.slug ? "page" : undefined}
               onClick={() => onChapter(item.slug)}
             >
@@ -206,7 +217,7 @@ export function LibraryReaderDrawers({
           <div className="ps-work-list mt-3">
             {!tabs.find((item) => item.value === tab)?.count && (
               <p className="ps-ui-label py-5 text-center text-[var(--ink-muted)]">
-                暂无{tab === "links" ? "相关合集与活动" : tab === "aside" ? "边注" : "公开评注"}
+                暂无{tab === "links" ? "关联内容" : tab === "aside" ? "边注" : "公开评注"}
               </p>
             )}
             {tab === "aside" &&
@@ -232,7 +243,7 @@ export function LibraryReaderDrawers({
                     : {
                         volume: "在浏览器查看活动",
                         reviews: "在浏览器查看评议",
-                        mentions: "在网页版作品页查看展厅提及",
+                        mentions: "在浏览器查看展厅提及",
                       }[destination.kind];
                 return (
                   <button
@@ -286,11 +297,7 @@ export function LibraryReaderDrawers({
             <Icon name="image" size={16} />
             生成书摘图
           </button>
-          <WarmSwitch
-            label="沉浸隐藏状态栏"
-            checked={immersive}
-            onCheckedChange={toggleImmersive}
-          />
+          <WarmSwitch label="隐藏状态栏" checked={immersive} onCheckedChange={toggleImmersive} />
           <button type="button" className={control} onClick={toggleFullscreen}>
             <Icon name="maximize" size={16} />
             {fullscreen ? "退出全屏" : "全屏阅读"}

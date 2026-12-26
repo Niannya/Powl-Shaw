@@ -16,6 +16,7 @@ use tauri::{
 #[derive(Default)]
 struct State {
     client: Mutex<Option<commands::Client>>,
+    drive_auth: sync::DriveAuth,
     host: Arc<ReaderHost>,
 }
 
@@ -35,7 +36,7 @@ async fn dispatch(
         return Err("invalid_input".into());
     }
     let limit = match name {
-        "media_save_png" => 23 << 20,
+        "media_save_png" | "media_share_png" | "media_copy_png" => 23 << 20,
         "fonts_import_custom" => 44 << 20,
         _ => 8 << 20,
     };
@@ -51,25 +52,40 @@ async fn dispatch(
         if name == "back_intercept_set" {
             return native::back_intercept(&app, args["enabled"].as_bool().unwrap_or(false));
         }
-        if name == "volume_turn_set" {
-            return native::volume_turn(
-                &app,
-                args["enabled"]
-                    .as_bool()
-                    .ok_or_else(|| anyhow::anyhow!("enabled"))?,
-            );
+        if matches!(name, "volume_turn_set" | "selection_menu_set") {
+            let enabled = args["enabled"]
+                .as_bool()
+                .ok_or_else(|| anyhow::anyhow!("enabled"))?;
+            return if name == "selection_menu_set" {
+                native::selection_menu(&app, enabled)
+            } else {
+                native::volume_turn(&app, enabled)
+            };
         }
         let state = app.state::<State>();
+        // A token exchange can hold the client lock through multiple network calls.
+        let generation = state.drive_auth.before_lock(name, &args)?;
         let mut guard = state.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
         if guard.is_none() {
             *guard = Some(commands::Client::open(&app, state.host.clone())?);
         }
-        guard.as_mut().unwrap().execute(name, &args, &app)
+        let client = guard.as_mut().unwrap();
+        if let Some(generation) = generation {
+            state.drive_auth.check(generation)?;
+            if name == "byos_gdrive_start_auth" {
+                return sync::start_auth(client, &app, generation);
+            }
+        }
+        client.execute(name, &args, &app)
     })
     .await
     .map_err(|_| "task_failed")?
     .map_err(|e| {
-        eprintln!("[powlshaw:{name}] {e:#}");
+        // Request errors may carry OAuth query strings or local paths.
+        // Only return the public code to the webview.
+        if let Some(code) = e.downcast_ref::<remote::ApiError>() {
+            return code.to_string();
+        }
         if matches!(
             name,
             "library_import_bytes"
@@ -88,11 +104,8 @@ async fn dispatch(
             }
             return "network_error".into();
         }
-        if let Some(code) = e.downcast_ref::<remote::ApiError>() {
-            return code.to_string();
-        }
         let msg = e.to_string();
-        if msg.contains("Vault") || msg.contains("keyring") || msg.contains("credential") {
+        if msg == "vault_error" || msg.contains("Vault") || msg.contains("keyring") {
             return "vault_error".into();
         }
         format!("{name}_failed")
@@ -117,6 +130,8 @@ include!("ipc.rs");
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().manage(State::default());
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_fs::init());
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]

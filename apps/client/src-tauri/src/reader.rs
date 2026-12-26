@@ -28,7 +28,10 @@ pub(crate) fn url(token: &str, key: &str) -> String {
     };
     format!("{prefix}/v3/{token}/{key}")
 }
-fn page(file: &File, name: &str) -> Result<Resource> {
+fn page(file: &mut File, format: &str, name: &str) -> Result<Resource> {
+    if matches!(format, "MOBI" | "AZW3") {
+        return checked_image(ps_importer::read_mobi_image(file, name)?);
+    }
     let mut archive = zip::ZipArchive::new(file)?;
     let mut bytes = Vec::new();
     archive
@@ -38,156 +41,9 @@ fn page(file: &File, name: &str) -> Result<Resource> {
     ensure!(bytes.len() <= 32 << 20);
     checked_image(bytes)
 }
-const MAX_IMAGE_PIXELS: u64 = 25_000_000;
-
-fn pixels(width: u32, height: u32) -> Result<u64> {
-    let count = u64::from(width) * u64::from(height);
-    ensure!(
-        (1..=MAX_IMAGE_PIXELS).contains(&count) && width.max(height) <= 16_384,
-        "image dimensions"
-    );
-    Ok(count)
-}
-
-fn jpeg_size(mut bytes: &[u8]) -> Result<()> {
-    while let Some((&0xff, rest)) = bytes.split_first() {
-        bytes = rest;
-        if bytes.first() == Some(&0xff) {
-            continue;
-        }
-        let &[marker, hi, lo, ..] = bytes else {
-            anyhow::bail!("jpeg segment")
-        };
-        ensure!(!matches!(marker, 0 | 0xd8..=0xda));
-        let len = usize::from(u16::from_be_bytes([hi, lo]));
-        ensure!(len >= 2 && len < bytes.len());
-        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            ensure!(len >= 8);
-            pixels(
-                u16::from_be_bytes(bytes[6..8].try_into()?).into(),
-                u16::from_be_bytes(bytes[4..6].try_into()?).into(),
-            )?;
-            return Ok(());
-        }
-        bytes = &bytes[1 + len..];
-    }
-    anyhow::bail!("missing jpeg frame")
-}
-
-fn gif_size(bytes: &[u8]) -> Result<()> {
-    let word = |s: &[u8]| u32::from(u16::from_le_bytes([s[0], s[1]]));
-    let palette = |flags: u8| {
-        if flags & 128 == 0 {
-            0
-        } else {
-            6usize << (flags & 7)
-        }
-    };
-    ensure!(bytes.len() >= 13);
-    let (width, height) = (word(&bytes[6..]), word(&bytes[8..]));
-    let area = pixels(width, height)?;
-    let mut rest = bytes
-        .get(13 + palette(bytes[10])..)
-        .context("gif palette")?;
-    let mut frames = 0;
-    loop {
-        match rest.first() {
-            Some(0x3b) if frames > 0 => return Ok(()),
-            Some(0x21) => rest = rest.get(2..).context("gif extension")?,
-            Some(0x2c) if rest.len() >= 10 => {
-                let (w, h) = (word(&rest[5..]), word(&rest[7..]));
-                frames += 1;
-                ensure!(
-                    w > 0
-                        && h > 0
-                        && word(&rest[1..]) + w <= width
-                        && word(&rest[3..]) + h <= height
-                );
-                ensure!(frames <= 256 && area * frames <= MAX_IMAGE_PIXELS);
-                rest = rest.get(11 + palette(rest[9])..).context("gif data")?;
-            }
-            _ => anyhow::bail!("gif block"),
-        }
-        while let Some((&size, data)) = rest.split_first() {
-            rest = data.get(usize::from(size)..).context("gif block size")?;
-            if size == 0 {
-                break;
-            }
-        }
-    }
-}
-
-fn webp_size(bytes: &[u8]) -> Result<()> {
-    let int = |s: &[u8]| u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
-    let dim = |s: &[u8]| u32::from_le_bytes([s[0], s[1], s[2], 0]) + 1;
-    ensure!(int(&bytes[4..]) as usize == bytes.len() - 8);
-    let mut rest = &bytes[12..];
-    let mut canvas = None;
-    while rest.len() >= 8 {
-        let len = int(&rest[4..]) as usize;
-        ensure!(len <= rest.len() - 8);
-        let data = &rest[8..8 + len];
-        let size = match &rest[..4] {
-            b"VP8X" => {
-                ensure!(len == 10 && canvas.is_none() && data[0] & 2 == 0);
-                let (w, h) = (dim(&data[4..]), dim(&data[7..]));
-                pixels(w, h)?;
-                canvas = Some((w, h));
-                None
-            }
-            b"ANIM" | b"ANMF" => anyhow::bail!("animated webp"),
-            b"VP8L" => {
-                ensure!(len >= 5 && data[0] == 0x2f);
-                let bits = int(&data[1..]);
-                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
-            }
-            b"VP8 " => {
-                ensure!(len >= 10 && data[3..6] == [0x9d, 1, 0x2a]);
-                let bits = int(&data[6..]);
-                Some((bits & 0x3fff, (bits >> 16) & 0x3fff))
-            }
-            _ => None,
-        };
-        if let Some((w, h)) = size {
-            ensure!(canvas.is_none_or(|c| c == (w, h)));
-            pixels(w, h)?;
-            return Ok(());
-        }
-        rest = rest.get(8 + len + (len % 2)..).context("webp chunk")?;
-    }
-    anyhow::bail!("missing webp frame")
-}
 
 fn checked_image(bytes: Vec<u8>) -> Result<Resource> {
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") && bytes.len() >= 33 {
-        pixels(
-            u32::from_be_bytes(bytes[16..20].try_into()?),
-            u32::from_be_bytes(bytes[20..24].try_into()?),
-        )?;
-        let mut chunks = &bytes[33..];
-        loop {
-            ensure!(chunks.len() >= 12);
-            let len = u32::from_be_bytes(chunks[..4].try_into()?) as usize;
-            ensure!(len <= chunks.len() - 12);
-            ensure!(&chunks[4..8] != b"acTL", "animated png");
-            if &chunks[4..8] == b"IDAT" {
-                break;
-            }
-            chunks = &chunks[len + 12..];
-        }
-        "image/png"
-    } else if bytes.starts_with(&[0xff, 0xd8]) {
-        jpeg_size(&bytes[2..])?;
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        gif_size(&bytes)?;
-        "image/gif"
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        webp_size(&bytes)?;
-        "image/webp"
-    } else {
-        anyhow::bail!("unsupported image")
-    };
+    let mime = ps_reader_host::image_mime(&bytes)?;
     Ok(Resource {
         bytes,
         mime: mime.into(),
@@ -207,19 +63,22 @@ fn open_archive(_app: &AppHandle, dir: &Path, uri: &str, copy: bool) -> Result<F
     Ok(File::open(path)?)
 }
 fn archive_image(p: &Partition, book: &str, name: String, app: &AppHandle) -> Result<Loader> {
-    let (uri,copy)=p.db.query_row("SELECT uri,storage_mode='copy' FROM file_bindings JOIN local_books ON book_id=id WHERE book_id=? AND file_bindings.status='ready'",[book],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
+    let (uri, copy, format): (String, bool, String) = p.db.query_row(
+        "SELECT f.uri,b.storage_mode='copy',b.format FROM file_bindings f
+         JOIN local_books b ON f.book_id=b.id WHERE f.book_id=? AND f.status='ready'",
+        [book],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
     let dir = p.dir.clone();
-    let _app = app.clone();
+    let app = app.clone();
     Ok(Box::new(move || {
-        page(&open_archive(&_app, &dir, &uri, copy)?, &name)
+        page(&mut open_archive(&app, &dir, &uri, copy)?, &format, &name)
     }))
 }
-// The IPC consumer owns the HTML. Do not mirror the whole book into a second
-// ReaderHost session: only the lazily loaded image URLs reference that host.
-pub fn chapter_dto(row: &rusqlite::Row<'_>, html: String, lines: Vec<String>) -> Result<V> {
+// ReaderCanvas uses paragraphs. Keep the string field without sending a second copy of the book.
+pub fn chapter_dto(row: &rusqlite::Row<'_>, lines: Vec<String>) -> Result<V> {
     let mut dto = json!({"index": row.get::<_,usize>(0)?, "key":row.get::<_,String>(1)?,
-        "title": row.get::<_,String>(2)?, "wordCount":lines.iter().map(|s|s.chars().count()).sum::<usize>()});
-    dto["html"] = V::String(html);
+        "title": row.get::<_,String>(2)?, "html":"", "wordCount":lines.iter().map(|s|s.chars().count()).sum::<usize>()});
     dto["paragraphs"] = V::Array(paragraphs(lines));
     Ok(dto)
 }
@@ -312,11 +171,21 @@ pub fn plain(html: &str) -> Vec<String> {
         .select(&scraper::Selector::parse("p,li,h1,h2,h3,h4,h5,h6,pre").unwrap())
         .map(|e| e.text().collect())
         .collect::<Vec<String>>();
-    if lines.is_empty() {
+    if lines.iter().all(|line| line.trim().is_empty()) {
+        lines.clear();
         lines.push(fragment.root_element().text().collect())
     }
     lines
 }
+
+fn text_lines(stored: &str, html: &str) -> Vec<String> {
+    let lines = serde_json::from_str::<Vec<String>>(stored).unwrap_or_default();
+    if lines.iter().all(|line| line.trim().is_empty()) && !html.is_empty() {
+        return plain(&ps_reader_host::sanitize(html));
+    }
+    lines
+}
+
 impl Client {
     pub fn close_book(&mut self, book: &str) {
         for k in [
@@ -409,13 +278,13 @@ impl Client {
         let mut rows = st.query(params![book, chapter_index])?;
         while let Some(row) = rows.next()? {
             let index = row.get::<_, usize>(0)?;
-            let mut html = sanitize_images(row.get_ref(3)?.as_str()?, |s| {
-                image_index(s).map(|i| format!("psimg:{i}"))
-            });
             let mut assets = BTreeSet::new();
-            let opaque = format!("item{index}");
-            if row.get_ref(5)?.as_str()? == "comic_page" {
-                pages.insert(opaque, archive_image(p, book, row.get(6)?, app)?);
+            let comic = row.get_ref(5)?.as_str()? == "comic_page";
+            if comic {
+                pages.insert(
+                    format!("item{index}"),
+                    archive_image(p, book, row.get(6)?, app)?,
+                );
             } else {
                 let spine = row.get::<_, String>(7)?;
 
@@ -452,8 +321,17 @@ impl Client {
                         }),
                     );
                 }
+            }
+            let raw = row.get_ref(3)?.as_str()?;
+            let stored = row.get_ref(4)?.as_str()?;
+            let mut images = Vec::new();
+            let mut lines = if assets.is_empty() {
+                text_lines(stored, raw)
+            } else {
+                let mut html =
+                    sanitize_images(raw, |s| image_index(s).map(|i| format!("psimg:{i}")));
                 // Older co-reading caches retained img tags without src.
-                if !assets.is_empty() && !html.contains("psimg:") {
+                if !html.contains("psimg:") {
                     let mut iter = assets.iter();
                     let mut pieces = html.split("<img");
                     let mut anchored = pieces.next().unwrap_or_default().to_owned();
@@ -466,34 +344,35 @@ impl Client {
                     }
                     html = anchored;
                 }
-            }
-            let mut images = Vec::new();
-            let lines = if assets.is_empty() {
-                serde_json::from_str(row.get_ref(4)?.as_str()?).unwrap_or_else(|_| plain(&html))
-            } else {
-                ps_reader_host::illustrated_lines(&html)
-                    .into_iter()
-                    .map(|(text, image)| {
-                        images.push(image);
-                        text
-                    })
-                    .collect()
-            };
-            let mut chapter = chapter_dto(row, html, lines)?;
-            if row.get_ref(5)?.as_str()? == "comic_page" {
-                chapter["imageUrl"] = json!(true);
-            }
-            for (para, image) in chapter["paragraphs"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .zip(images)
-            {
-                if let Some(n) = image
-                    && assets.contains(&n)
-                {
-                    para["imageUrl"] = json!(format!("image{index}_{n}"));
+                let mut lines = Vec::new();
+                for (line, image) in ps_reader_host::illustrated_lines(&html) {
+                    if let Some(n) = image.filter(|n| assets.contains(n)) {
+                        images.push((lines.len(), n));
+                    }
+                    lines.push(line);
                 }
+                if lines.is_empty() {
+                    lines = text_lines(stored, raw);
+                }
+                // Legacy rows may have ready illustrations but no surviving img tags.
+                if images.is_empty() {
+                    for n in assets {
+                        images.push((lines.len(), n));
+                        lines.push(String::new());
+                    }
+                }
+                lines
+            };
+            if comic && lines.is_empty() {
+                lines.push(String::new());
+            }
+            let mut chapter = chapter_dto(row, lines)?;
+            if comic {
+                chapter["imageUrl"] = json!(true);
+                chapter["paragraphs"][0]["imageUrl"] = json!(format!("item{index}"));
+            }
+            for (position, n) in images {
+                chapter["paragraphs"][position]["imageUrl"] = json!(format!("image{index}_{n}"));
             }
             out.push(chapter);
         }
@@ -509,18 +388,8 @@ impl Client {
                         para["imageUrl"] = json!(url(&token, key))
                     }
                 }
-                let idx = ch["index"].as_u64().context("chapter")?;
-                if ch["html"].as_str().is_some_and(|h| h.contains("psimg:")) {
-                    let session = token.clone();
-                    ch["html"] = V::String(sanitize_images(
-                        ch["html"].as_str().unwrap_or_default(),
-                        move |src| {
-                            Some(url(&session, &format!("image{idx}_{}", image_index(src)?)))
-                        },
-                    ));
-                }
                 if ch["imageUrl"] == true {
-                    ch["imageUrl"] = json!(url(&token, &format!("item{}", ch["index"])))
+                    ch["imageUrl"] = ch["paragraphs"][0]["imageUrl"].clone();
                 }
             }
 
@@ -668,6 +537,76 @@ fn marks(c: &Client, p: &Partition, book: Option<&str>) -> Result<Vec<V>> {
     }
     Ok(items)
 }
+fn bookmark_position(id: &str) -> Option<(u64, u64)> {
+    let (paragraph, rest) = id.strip_prefix("rb:")?.split_once(':')?;
+    let (offset, suffix) = rest.split_once(':')?;
+    if suffix.is_empty() {
+        return None;
+    }
+    Some((paragraph.parse().ok()?, offset.parse().ok()?))
+}
+
+fn toggle_device_bookmark(p: &Partition, book: &str, input: &V) -> Result<bool> {
+    let chapter = text(input, "chapterKey")?;
+    let index = input["chapterIndex"].as_u64().context("chapter index")?;
+    if let Some(requested) = input.get("bookmarkId") {
+        // The drawer may be stale. Never turn a missed delete into an add.
+        if let Some(selected) = requested.as_str().filter(|id| !id.is_empty()) {
+            p.db.execute(
+                "DELETE FROM bookmarks WHERE id=? AND book_id=? AND chapter_index=? AND chapter_key=?",
+                params![selected, book, index, chapter],
+            )?;
+        }
+        return Ok(false);
+    }
+    let coordinate = |field: &str| {
+        input.get(field).map_or(Ok(0), |value| {
+            value
+                .as_u64()
+                .filter(|&n| n <= 9_007_199_254_740_991)
+                .context("bookmark position")
+        })
+    };
+    let paragraph = coordinate("paragraphIndex")?;
+    let offset = coordinate("offsetUtf16")?;
+    let tx = p.db.unchecked_transaction()?;
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT id FROM bookmarks WHERE book_id=? AND chapter_index=? AND chapter_key=?
+         AND (instr(id,?)=1 OR (?=0 AND instr(id,'rb:')<>1)) LIMIT 1",
+            params![book, index, chapter, format!("rb:{paragraph}:"), paragraph],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(old) = existing {
+        // Positioned adds are idempotent. Older chapter-only callers still
+        // toggle paragraph zero without affecting any other paragraph.
+        if input.get("paragraphIndex").is_some() || input.get("offsetUtf16").is_some() {
+            return Ok(true);
+        }
+        tx.execute(
+            "DELETE FROM bookmarks WHERE id=? AND book_id=?",
+            params![old, book],
+        )?;
+        tx.commit()?;
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO bookmarks(id,book_id,chapter_index,chapter_key,chapter_title,excerpt,created_at)
+         VALUES(?,?,?,?,?,?,unixepoch()*1000)",
+        params![
+            format!("rb:{paragraph}:{offset}:{}", id()),
+            book,
+            index,
+            chapter,
+            text(input, "chapterTitle")?,
+            text(input, "excerpt")?
+        ],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
 pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
     let book = a["bookId"].as_str();
     let mut out = vec![];
@@ -790,7 +729,23 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
         }
         "reader_list_bookmarks" => {
             let p = c.part(book.context("book")?)?;
-            for row in p.db.prepare("SELECT id,chapter_index,chapter_key,chapter_title,excerpt,strftime('%Y-%m-%dT%H:%M:%fZ',created_at/1000.0,'unixepoch') FROM bookmarks WHERE book_id=? ORDER BY chapter_index")?.query_map([book],|r|Ok(json!({"id":r.get::<_,String>(0)?,"bookId":book,"chapterIndex":r.get::<_,usize>(1)?,"chapterKey":r.get::<_,String>(2)?,"chapterTitle":r.get::<_,String>(3)?,"excerpt":r.get::<_,String>(4)?,"createdAt":r.get::<_,String>(5)?})))?{out.push(row?)}
+            let mut statement = p.db.prepare(
+                "SELECT id,chapter_index,chapter_key,chapter_title,excerpt,
+                 strftime('%Y-%m-%dT%H:%M:%fZ',created_at/1000.0,'unixepoch')
+                 FROM bookmarks WHERE book_id=? ORDER BY chapter_index",
+            )?;
+            for row in statement.query_map([book], |r| {
+                let id: String = r.get(0)?;
+                let (paragraph, offset) = bookmark_position(&id).unwrap_or_default();
+                Ok(json!({
+                    "id": id, "bookmarkId": id, "bookId": book, "chapterIndex": r.get::<_, usize>(1)?,
+                    "chapterKey": r.get::<_, String>(2)?, "chapterTitle": r.get::<_, String>(3)?,
+                    "paragraphIndex": paragraph, "offsetUtf16": offset,
+                    "excerpt": r.get::<_, String>(4)?, "createdAt": r.get::<_, String>(5)?
+                }))
+            })? {
+                out.push(row?);
+            }
             c.ensure_readable(p, book.context("book")?)?;
         }
         "reader_toggle_bookmark" => {
@@ -802,26 +757,7 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 reading_sync::schedule(c, Some(b));
                 return Ok(json!(added));
             }
-            let key = text(i, "chapterKey")?;
-            if p.db.execute(
-                "DELETE FROM bookmarks WHERE book_id=? AND chapter_key=?",
-                [b, key],
-            )? > 0
-            {
-                return Ok(json!(false));
-            }
-            p.db.execute(
-                "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,unixepoch()*1000)",
-                params![
-                    id(),
-                    b,
-                    i["chapterIndex"].as_u64(),
-                    key,
-                    text(i, "chapterTitle")?,
-                    text(i, "excerpt")?
-                ],
-            )?;
-            return Ok(json!(true));
+            return Ok(json!(toggle_device_bookmark(p, b, i)?));
         }
         "stats_get_summary" => {
             let mut days = BTreeMap::<String, (u64, BTreeSet<String>)>::new();
@@ -884,10 +820,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bookmark_positions_accept_local_and_synced_ids() {
+        assert_eq!(bookmark_position("rb:3:8:local"), Some((3, 8)));
+        assert_eq!(bookmark_position("rb:12:4:g:ref"), Some((12, 4)));
+        for legacy in ["old-id", "rb:2:5", "rb:2:bad:id", "rb:-1:0:id"] {
+            assert_eq!(bookmark_position(legacy), None);
+        }
+    }
+
+    #[test]
+    fn device_bookmarks_keep_siblings_on_retries_and_stale_deletes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let p = Partition::open(root.path(), "device")?;
+        p.db.execute(
+            "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at)
+             VALUES('book','local','book','Book','TXT',0)",
+            [],
+        )?;
+        let legacy =
+            json!({"chapterIndex":0,"chapterKey":"ch-0","chapterTitle":"A","excerpt":"same"});
+        let mut positioned = legacy.clone();
+        positioned["paragraphIndex"] = json!(2);
+        positioned["offsetUtf16"] = json!(9);
+        assert!(toggle_device_bookmark(&p, "book", &legacy)?);
+        assert!(toggle_device_bookmark(&p, "book", &positioned)?);
+        assert!(toggle_device_bookmark(&p, "book", &positioned)?);
+        let selected: String = p.db.query_row(
+            "SELECT id FROM bookmarks WHERE instr(id,'rb:2:9:')=1",
+            [],
+            |r| r.get(0),
+        )?;
+        let count = || {
+            p.db.query_row("SELECT count(*) FROM bookmarks", [], |r| {
+                r.get::<_, usize>(0)
+            })
+        };
+        let mut remove = json!({"chapterIndex":1,"chapterKey":"ch-0","bookmarkId":selected});
+        assert!(!toggle_device_bookmark(&p, "book", &remove)?);
+        assert_eq!(count()?, 2);
+        remove["chapterIndex"] = json!(0);
+        assert!(!toggle_device_bookmark(&p, "book", &remove)?);
+        assert!(!toggle_device_bookmark(&p, "book", &remove)?);
+        assert_eq!(count()?, 1);
+        assert!(!toggle_device_bookmark(&p, "book", &legacy)?);
+        assert_eq!(count()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn text_chapters_fall_back_only_when_the_cache_has_no_readable_text() {
+        for stored in ["[]", "null", r#"[" "]"#] {
+            assert_eq!(text_lines(stored, "<p>正文</p>"), ["正文"]);
+        }
+        assert_eq!(text_lines(r#"["", "正文"]"#, "<p>旧文</p>"), ["", "正文"]);
+    }
+
+    #[test]
     fn untrusted_image_headers_are_bounded() {
-        assert!(pixels(5000, 5000).is_ok());
-        assert!(pixels(5000, 5001).is_err());
-        assert!(pixels(0, 16).is_err());
+        use ps_reader_host::image_pixels;
+        assert!(image_pixels(5000, 5000).is_ok());
+        assert!(image_pixels(5000, 5001).is_err());
+        assert!(image_pixels(0, 16).is_err());
         assert!(checked_image(b"<svg/>".to_vec()).is_err());
         assert!(checked_image(b"GIF89a\xff\xff\xff\xff\0\0\0".to_vec()).is_err());
         assert!(checked_image(b"\xff\xd8\xff\xc0\0\x08\x08\xff\xff\xff\xff\x01".to_vec()).is_err());

@@ -313,43 +313,55 @@ fn toggle_with_access(
     let tx = p.db.unchecked_transaction()?;
     let idx = b.chapter(p, input)?;
     let chapter = text(input, "chapterKey")?;
-    let excerpt = text(input, "excerpt")?;
-    // The drawer passes the selected excerpt. Preserve other paragraph
-    // bookmarks in this chapter even though the HUD is chapter-based.
-    let prior = tx
-        .query_row(
-            "SELECT id FROM bookmarks WHERE book_id=? AND chapter_key=?
-        ORDER BY (excerpt=?) DESC,created_at DESC,id LIMIT 1",
-            params![key, chapter, excerpt],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?;
-    let add = prior.is_none();
-    let (paragraph, offset) = if let Some(old) = prior {
-        tx.execute(
-            "DELETE FROM bookmarks WHERE id=? AND book_id=?",
-            params![old, key],
-        )?;
-        let mut fields = old.strip_prefix("rb:").unwrap_or("").split(':');
-        (
-            fields.next().and_then(|v| v.parse().ok()).unwrap_or(0),
-            fields.next().and_then(|v| v.parse().ok()).unwrap_or(0),
-        )
+    let (add, paragraph, offset) = if let Some(requested) = input.get("bookmarkId") {
+        // A stale drawer selection must not become an add or target a sibling.
+        let Some(old) = requested.as_str().filter(|id| !id.is_empty()) else {
+            return Ok(false);
+        };
+        if tx.execute(
+            "DELETE FROM bookmarks WHERE id=? AND book_id=? AND chapter_index=? AND chapter_key=?",
+            params![old, key, idx, chapter],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        // Both local and imported IDs carry the original sync locator. Only
+        // pre-sync chapter bookmarks lack the prefix and represent paragraph 0.
+        let (par, off) = if let Some(encoded) = old.strip_prefix("rb:") {
+            let (par, rest) = encoded.split_once(':').context("bookmark paragraph")?;
+            let (off, suffix) = rest.split_once(':').context("bookmark offset")?;
+            ensure!(!suffix.is_empty(), "bookmark id");
+            (par.parse::<u64>()?, off.parse::<u64>()?)
+        } else {
+            (0, 0)
+        };
+        (false, par, off)
     } else {
-        let par = input["paragraphIndex"].as_u64().unwrap_or(0);
-        let off = input["offsetUtf16"].as_u64().unwrap_or(0);
+        let coordinate = |key| input.get(key).map_or(Ok(0), |_| number(input, key));
+        let par = coordinate("paragraphIndex")?;
+        let off = coordinate("offsetUtf16")?;
+        // The server stores one bookmark per paragraph. A repeated add is idempotent.
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE book_id=? AND chapter_index=?
+             AND (instr(id,?)=1 OR (?=0 AND instr(id,'rb:')<>1)))",
+            params![key, idx, format!("rb:{par}:"), par],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(true);
+        }
         tx.execute(
-            "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,unixepoch()*1000)",
+            "INSERT INTO bookmarks(id,book_id,chapter_index,chapter_key,chapter_title,excerpt,created_at)
+             VALUES(?,?,?,?,?,?,unixepoch()*1000)",
             params![
                 format!("rb:{par}:{off}:{}", id()),
                 key,
                 idx,
                 chapter,
                 text(input, "chapterTitle")?,
-                excerpt
+                text(input, "excerpt")?
             ],
         )?;
-        (par, off)
+        (true, par, off)
     };
     b.queue(
         p,
@@ -1201,6 +1213,71 @@ mod tests {
     }
 
     #[test]
+    fn account_bookmarks_require_exact_scoped_ids_and_keep_locators() -> Result<()> {
+        let (_dir, p, b) = fixture()?;
+        let mut first = input();
+        first["paragraphIndex"] = json!(0);
+        assert!(toggle(&p, &b.key, &first)?);
+        assert!(toggle(&p, &b.key, &input())?);
+        let selected: String = p.db.query_row(
+            "SELECT id FROM bookmarks WHERE instr(id,'rb:2:9:')=1",
+            [],
+            |r| r.get(0),
+        )?;
+        let queued = pending(&p, &b, MARK, 10)?;
+        assert_eq!(queued.len(), 2);
+        assert!(toggle(&p, &b.key, &input())?);
+        let wrong_chapter = json!({"chapterIndex":0,"chapterKey":"key0","bookmarkId":selected});
+        assert!(!toggle(&p, &b.key, &wrong_chapter)?);
+        assert_eq!(pending(&p, &b, MARK, 10)?, queued);
+        // Both excerpts are identical. The stale input locator must not win.
+        first["bookmarkId"] = json!(selected);
+        assert!(!toggle(&p, &b.key, &first)?);
+        let after = pending(&p, &b, MARK, 10)?;
+        assert_eq!(after.len(), 2);
+        assert!(
+            after
+                .iter()
+                .any(|op| op["desiredState"] == false && op["locator"] == locator(1, 2, 9))
+        );
+        assert!(!toggle(&p, &b.key, &first)?);
+        assert_eq!(pending(&p, &b, MARK, 10)?, after);
+        let remaining: String =
+            p.db.query_row("SELECT id FROM bookmarks", [], |r| r.get(0))?;
+        assert!(remaining.starts_with("rb:0:9:"));
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_bookmark_delete_targets_only_the_selected_chapter_mark() -> Result<()> {
+        let (_dir, p, b) = fixture()?;
+        p.db.execute_batch(
+            "INSERT INTO bookmarks(id,book_id,chapter_index,chapter_key,chapter_title,excerpt,created_at)
+             VALUES('legacy-id','local',0,'key0','A','same',1),
+                   ('rb:1:3:sibling','local',0,'key0','A','same',2);",
+        )?;
+        let remove = json!({"bookmarkId":"legacy-id","chapterIndex":0,"chapterKey":"key0",
+            "paragraphIndex":1,"offsetUtf16":3,"excerpt":"same"});
+        assert!(!toggle(&p, &b.key, &remove)?);
+        let queued = pending(&p, &b, MARK, 2)?;
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["locator"], locator(0, 0, 0));
+        assert_eq!(queued[0]["desiredState"], false);
+        assert!(!toggle(&p, &b.key, &remove)?);
+        assert_eq!(pending(&p, &b, MARK, 2)?, queued);
+        let remaining =
+            p.db.query_row("SELECT group_concat(id) FROM bookmarks", [], |r| {
+                r.get::<_, String>(0)
+            })?;
+        assert_eq!(remaining, "rb:1:3:sibling");
+        Ok(())
+    }
+
+    #[test]
     fn bookmark_pages_preserve_siblings_and_pending_deletes() -> Result<()> {
         let (_dir, p, b) = fixture()?;
         let mark = |par| {
@@ -1217,20 +1294,28 @@ mod tests {
             p.db.query_row("SELECT count(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))
         };
         assert_eq!(count()?, 2);
-        assert!(!toggle(
-            &p,
-            &b.key,
-            &json!({"chapterIndex":0,"chapterKey":"key0","excerpt":"two"})
-        )?);
+        let selected = format!("rb:1:3:{}:m1", text(&state, "generation")?);
+        let removal =
+            json!({"chapterIndex":0,"chapterKey":"key0","bookmarkId":selected,"excerpt":"one"});
+        assert!(!toggle(&p, &b.key, &removal)?);
         let deletion = pending(&p, &b, MARK, 1)?.pop().unwrap();
         assert_eq!(deletion["locator"], locator(0, 1, 3));
         assert_eq!(deletion["desiredState"], false);
         import_marks(&p, &b, &state, &last)?;
         assert_eq!(count()?, 1);
         ack(&p, &b, MARK, &deletion, &json!({"bookmarked":false}))?;
+        assert!(!toggle(&p, &b.key, &removal)?);
+        assert_eq!(count()?, 1);
+        assert!(pending(&p, &b, MARK, 1)?.is_empty());
         assert!(toggle(&p, &b.key, &input())?);
         let add = pending(&p, &b, MARK, 1)?.pop().unwrap();
-        assert!(!toggle(&p, &b.key, &input())?);
+        let mut remove = input();
+        remove["bookmarkId"] = json!(p.db.query_row(
+            "SELECT id FROM bookmarks WHERE chapter_index=1",
+            [],
+            |r| r.get::<_, String>(0),
+        )?);
+        assert!(!toggle(&p, &b.key, &remove)?);
         ack(&p, &b, MARK, &add, &json!({"bookmarked":true}))?;
         assert_eq!(pending(&p, &b, MARK, 1)?[0]["desiredState"], false);
         sync_book(&p, &b, &SyncAccess::default(), respond)?;

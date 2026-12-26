@@ -37,11 +37,19 @@ impl ApiClient {
                 .user_agent(format!("PowlShawClient/{version}"))
                 .redirect(Policy::none())
                 .https_only(true)
+                .connect_timeout(Duration::from_secs(12))
                 .timeout(Duration::from_secs(30))
+                .tcp_keepalive(Duration::from_secs(30))
+                .pool_idle_timeout(Duration::from_secs(45))
                 .build()?,
             bearer: token,
         })
     }
+
+    pub fn base_url(&self) -> &str {
+        "https://powlshaw.com"
+    }
+
     pub fn request(&self, method: &str, path: &str) -> Result<RequestBuilder> {
         let (_, _, auth) = ROUTES
             .iter()
@@ -51,7 +59,7 @@ impl ApiClient {
             .client
             .request(
                 Method::from_bytes(method.as_bytes())?,
-                format!("https://powlshaw.com{path}"),
+                format!("{}{path}", self.base_url()),
             )
             .header("Cache-Control", "no-store");
         if *auth != "none" {
@@ -611,10 +619,26 @@ mod tests {
 
     #[test]
     fn allowlist() -> Result<()> {
-        assert_eq!(ROUTES.len(), 50);
-        ApiClient::with_client_version(None, "3.0.1")?;
+        assert_eq!(ROUTES.len(), 52);
+        let guest = ApiClient::with_client_version(None, "3.0.1")?;
+        assert_eq!(guest.base_url(), "https://powlshaw.com");
         assert!(ApiClient::with_client_version(None, "3.0.1\r\n").is_err());
         let c = ApiClient::new(Some("test".into()))?;
+        let start = "/api/mobile/byos/gdrive/start";
+        let token = "/api/mobile/byos/gdrive/token";
+        for (method, path) in [("GET", start), ("POST", token)] {
+            for client in [&guest, &c] {
+                let req = client.request(method, path)?.build()?;
+                assert!(!req.headers().contains_key("authorization"));
+            }
+        }
+        assert!(c.request("POST", start).is_err());
+        assert!(c.request("GET", token).is_err());
+        assert!(
+            c.request("GET", "/api/mobile/byos/gdrive/callback")
+                .is_err()
+        );
+        assert!(guest.request("POST", "/api/mobile/reading/status").is_err());
         assert!(
             c.request("POST", "/api/mobile/reading/status")?
                 .build()?

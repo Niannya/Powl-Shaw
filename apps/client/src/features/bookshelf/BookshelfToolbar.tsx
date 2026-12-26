@@ -169,7 +169,7 @@ export function BookshelfToolbar({
   if (selecting) {
     return (
       <>
-        <header className="mb-4 flex min-h-[52px] flex-wrap items-center justify-between gap-x-2 rounded-[14px] border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] px-4">
+        <header className="mb-4 grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-[2px] border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -192,7 +192,7 @@ export function BookshelfToolbar({
             {allVisibleSelected ? "取消全选" : `全选这 ${visibleCount} 本`}
           </button>
         </header>
-        <div className="fixed inset-x-4 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+10px)] z-40 mx-auto flex max-w-[440px] items-center justify-around rounded-2xl border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3 py-2 shadow-[var(--ps-shadow-float)] sm:bottom-6">
+        <div className="fixed inset-x-4 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+10px)] z-40 mx-auto flex max-w-[440px] items-center justify-around rounded-[2px] border border-[var(--border-control)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-3 py-2 shadow-[var(--ps-shadow-float)] sm:bottom-6">
           <button
             type="button"
             disabled={batchBusy || selectedCount === 0}
@@ -227,10 +227,10 @@ export function BookshelfToolbar({
 
   return (
     <>
-      <header className="mb-0 flex min-h-[58px] items-center justify-between gap-2 border-b border-[var(--border-hair)]">
+      <header className="mb-0 grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-[var(--border-hair)]">
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-            <h1 className="ps-display-title m-0 text-[24px] leading-tight text-[var(--ink-primary)]">
+            <h1 className="ps-display-title m-0 text-[22px] leading-none text-[var(--ink-primary)]">
               书架
             </h1>
             {summary}
@@ -267,16 +267,16 @@ export function BookshelfToolbar({
               <Icon name="sort-asc" size={18} />
             </button>
             {viewMenuOpen ? (
-              <div className="absolute right-0 top-[50px] z-40 w-[232px] rounded-[14px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] p-3 shadow-[var(--ps-shadow-float)]">
+              <div className="absolute right-0 top-[50px] z-40 w-[232px] rounded-[2px] border border-[var(--border-control)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-3 shadow-[var(--ps-shadow-float)]">
                 <div className="ps-ui-label mb-2 text-[12px] text-[var(--ink-muted)]">显示视图</div>
-                <div className="mb-3 grid grid-cols-3 gap-1 rounded-[10px] bg-[var(--bg-whisper)] p-1">
+                <div className="mb-3 grid grid-cols-3 gap-1 rounded-[2px] border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-1">
                   {VIEW_MODES.map((mode) => (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => onViewModeChange(mode)}
                       aria-pressed={viewMode === mode}
-                      className={`ps-ui-label min-h-[44px] rounded-[8px] border-0 text-[12px] cursor-pointer ${viewMode === mode ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-sm" : "bg-transparent text-[var(--ink-muted)]"}`}
+                      className={`ps-ui-label min-h-[44px] rounded-[2px] border border-[var(--border-hair)] text-[12px] cursor-pointer ${viewMode === mode ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-sm" : "bg-transparent text-[var(--ink-muted)]"}`}
                     >
                       {mode === "grid" ? "网格" : mode === "large" ? "大封面" : "列表"}
                     </button>
@@ -291,7 +291,7 @@ export function BookshelfToolbar({
                     type="button"
                     onClick={() => onSortChange(sort)}
                     aria-pressed={sortBy === sort}
-                    className="ps-ui-label flex min-h-[44px] w-full items-center justify-between rounded-[9px] border-0 bg-transparent px-2.5 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+                    className="ps-ui-label flex min-h-[44px] w-full items-center justify-between rounded-[2px] border border-[var(--border-hair)] bg-transparent px-2.5 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
                   >
                     <span>
                       {sort === "recent"
@@ -327,11 +327,11 @@ export function BookshelfToolbar({
               <span>导入</span>
             </ArictiaButton>
             {importMenuOpen ? (
-              <div className="absolute right-0 top-[48px] z-40 w-[240px] rounded-[14px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--ps-shadow-float)]">
+              <div className="absolute right-0 top-[48px] z-40 w-[240px] rounded-[2px] border border-[var(--border-control)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--ps-shadow-float)]">
                 <button
                   type="button"
                   onClick={onImportCopy}
-                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[2px] border border-[var(--border-hair)] bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
                 >
                   <Icon name="file-text" size={16} />
                   <span>
@@ -346,7 +346,7 @@ export function BookshelfToolbar({
                 <button
                   type="button"
                   onClick={onImportLink}
-                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[2px] border border-[var(--border-hair)] bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
                 >
                   <Icon name="link" size={16} />
                   <span>
@@ -361,7 +361,7 @@ export function BookshelfToolbar({
                 <button
                   type="button"
                   onClick={onImportFolder}
-                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[2px] border border-[var(--border-hair)] bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
                 >
                   <Icon name="folder-open" size={16} />
                   <span>

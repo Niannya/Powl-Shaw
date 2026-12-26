@@ -1,5 +1,6 @@
-import { useRef, useState, type CSSProperties } from "react";
-import { Icon, type ClientIconName } from "@/components/primitives";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Icon } from "@/components/primitives";
+import type { ReaderViewport } from "./ReaderNavigation";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { ComicThumbnail } from "./ReaderComicView";
 import type { ReadingRestMinutes } from "./readingClock";
@@ -23,8 +24,27 @@ export function excerptPrefix(text: string, limit: number) {
   return text.slice(0, end);
 }
 
+const hudEdges =
+  "[&_button]:rounded-[2px]! [&_.reader-float]:rounded-[2px]! [&_select]:rounded-[2px]!";
+
+export function bookmarkAtPosition(
+  { bookmarks, book }: Pick<UnifiedReaderViewProps, "bookmarks" | "book">,
+  chapterIndex: number,
+  paragraphIndex: number | undefined,
+) {
+  // Native storage maps legacy chapter bookmarks and comic pages to paragraph zero.
+  const paragraph = Math.max(0, paragraphIndex ?? 0);
+  return bookmarks.find(
+    (b) =>
+      b.bookId === book.id &&
+      b.chapterIndex === chapterIndex &&
+      (b.paragraphIndex ?? 0) === paragraph,
+  );
+}
+
 interface HudProps {
   reader: UnifiedReaderViewProps;
+  viewport: RefObject<ReaderViewport | null>;
   ordinal: number;
   comic: boolean;
   comicGroup?: (page: number) => readonly number[];
@@ -99,12 +119,11 @@ function ReaderScrubber({
         disabled={!canStep[0]}
         onClick={() => step(-1)}
       >
-        <Icon name="chevron-left" size={16} />
         {comic ? "上一页" : "上一章"}
       </button>
       <input
         type="range"
-        className="ps-range min-w-0 flex-1"
+        className="ps-range min-w-[44px] flex-1"
         min={0}
         max={last}
         value={value}
@@ -135,7 +154,6 @@ function ReaderScrubber({
         onClick={() => step(1)}
       >
         {comic ? "下一页" : "下一章"}
-        <Icon name="chevron-right" size={16} />
       </button>
     </div>
   );
@@ -181,7 +199,6 @@ export function ReaderHud(props: HudProps) {
   const {
     book,
     chapters,
-    bookmarks,
     prefs,
     onUpdatePrefs,
     onToggleHideAnnotations,
@@ -191,35 +208,38 @@ export function ReaderHud(props: HudProps) {
   const chapter = chapters[ordinal]!;
   const isCoReading = book.origin === "coreading";
   const showChapterSubtitle = chapter.title.trim() !== book.title.trim();
-  const bookmarked = bookmarks.some((b) => b.chapterIndex === chapter.index);
+  const { viewport, overallPercent } = props;
+  const [paragraphIndex, setParagraphIndex] = useState<number>();
+  useLayoutEffect(() => {
+    if (!reader.bookmarks.some((b) => b.chapterIndex === chapter.index)) return;
+    setParagraphIndex(viewport.current?.snapshot().paragraphIndex);
+  }, [viewport, reader.bookmarks, chapter.index, overallPercent]);
+  const bookmarked = !!bookmarkAtPosition(reader, chapter.index, paragraphIndex);
   const toggleLabel = book.hideAnnotations ? "显示批注" : "隐藏批注";
   const quote = excerptPrefix(
     chapter.paragraphs.find((p) => !p.hasHeimu && p.text.trim())?.text ?? "",
     140,
   );
-  const actions: { icon: ClientIconName; label: string; run: () => void }[] = [
-    { icon: "file-text", label: "全书备忘", run: openMemo },
-    { icon: "book-open", label: "生成 3:4 读完藏书票", run: openFinis },
+  const actions: { label: string; run: () => void }[] = [
+    { label: "全书备忘", run: openMemo },
+    { label: "读完藏书票", run: openFinis },
   ];
   if (book.format === "TXT") {
-    actions.push({ icon: "type", label: "文本编码", run: () => openDrawer("encoding") });
+    actions.push({ label: "文本编码", run: () => openDrawer("encoding") });
   }
   if (quote && !isCoReading) {
     actions.push({
-      icon: "share",
-      label: "分享摘句到书友圈",
+      label: "分享书摘到书友圈",
       run: () => onShareExcerptToCircle(quote, chapter.title),
     });
     if (onSendExcerptToSalon && reader.isLoggedIn)
       actions.push({
-        icon: "pen-line",
         label: "发到展厅随笔",
         run: () => onSendExcerptToSalon(quote),
       });
   }
   actions.push({
-    icon: "maximize",
-    label: prefs.immersiveHideStatusBar ? "退出沉浸，显示状态栏" : "全屏沉浸，隐藏状态栏",
+    label: prefs.immersiveHideStatusBar ? "显示状态栏" : "隐藏状态栏",
     run: () => onUpdatePrefs({ immersiveHideStatusBar: !prefs.immersiveHideStatusBar }),
   });
   return (
@@ -232,7 +252,7 @@ export function ReaderHud(props: HudProps) {
           onClick={() => setMenu(false)}
         />
       )}
-      <header className="reader-hud reader-top ps-hud-top">
+      <header className={`reader-hud reader-top ps-hud-top ${hudEdges}`}>
         <button type="button" aria-label="返回书架" onClick={leave}>
           <Icon name="arrow-left" size={20} />
         </button>
@@ -244,7 +264,7 @@ export function ReaderHud(props: HudProps) {
         </div>
         <button
           type="button"
-          aria-label={bookmarked ? "取消本章书签" : "添加书签"}
+          aria-label={bookmarked ? "移除书签" : "添加书签"}
           aria-pressed={bookmarked}
           onClick={bookmark}
         >
@@ -286,7 +306,7 @@ export function ReaderHud(props: HudProps) {
                 <option value={45}>45 分钟</option>
               </select>
             </label>
-            {actions.map(({ label, icon, run }) => (
+            {actions.map(({ label, run }) => (
               <button
                 type="button"
                 key={label}
@@ -295,7 +315,6 @@ export function ReaderHud(props: HudProps) {
                   run();
                 }}
               >
-                <Icon name={icon} size={16} />
                 {label}
               </button>
             ))}
@@ -305,7 +324,7 @@ export function ReaderHud(props: HudProps) {
           overallPercent={props.overallPercent ?? ((ordinal + 1) * 100) / chapters.length}
         />
       </header>
-      <footer className="reader-hud reader-bottom ps-hud-bottom">
+      <footer className={`reader-hud reader-bottom ps-hud-bottom ${hudEdges}`}>
         <div className="relative mx-auto max-w-[760px]">
           {backTitle !== undefined && (
             <button
@@ -354,7 +373,7 @@ export function ReadingRestBanner({
   return (
     <aside
       aria-label="休息提醒"
-      className="reader-rest-banner reader-float"
+      className={`reader-rest-banner reader-float rounded-[2px]! ${hudEdges}`}
       data-reader-interactive="true"
     >
       <span role="status">{message}</span>

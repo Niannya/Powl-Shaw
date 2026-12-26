@@ -5,15 +5,95 @@ import {
   useState,
   type ComponentProps,
   type Dispatch,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import { mergeHighlightSlices, solveSelectionDockPosition } from "@powlshaw/reader-core";
 import type { ReaderChapter, ReaderHighlightMark, ReaderParagraph } from "@/ports/types";
 import { getClientPort, isTauriRuntime } from "@/ports/client-port";
 import { segmentInlineFootnotes, verifiedFootnotes } from "./InlineNote";
+import type { ExcerptSourceAccess } from "./ExcerptAndLightbox";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { SelectionDock, type SelectionDockPosition } from "./SelectionDock";
-import { NoteQuickEditor } from "./NoteQuickEditor";
+import {
+  BUBBLE_BODY_MAX_LENGTH,
+  NoteQuickEditor,
+  PERSONAL_NOTE_MAX_LENGTH,
+} from "./NoteQuickEditor";
+
+// Android exposes one switch for the whole WebView. Only its current owner
+// may restore ActionMode, even if a previous reader unmounts after a handoff.
+let selectionMenuOwner: HTMLElement | null = null;
+
+export function useReaderSelectionMenu(
+  root: RefObject<HTMLElement | null>,
+  report: UnifiedReaderViewProps["onSelectionMenuSuppressed"],
+  overlayOpen: boolean,
+) {
+  useLayoutEffect(() => {
+    const reader = root.current;
+    if (!reader || !report || overlayOpen) return;
+    let foreground = !document.hidden && document.hasFocus();
+    let disposed = false;
+    const release = () => {
+      if (selectionMenuOwner !== reader) return;
+      selectionMenuOwner = null;
+      report(false);
+    };
+    const sync = () => {
+      if (disposed) return;
+      const focused = document.activeElement;
+      const editableFocused = !!focused?.closest(
+        'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])',
+      );
+      const library = document.querySelector('dialog[data-ps-library-reader="true"][open]');
+      const modal = 'dialog[open], [aria-modal="true"]';
+      const focusedModal = focused?.closest(modal);
+      // A Salon dialog can remain underneath the modal library reader.
+      const ownsReader = reader.matches("dialog")
+        ? library === reader && (!focusedModal || focusedModal === reader)
+        : !library && !document.querySelector(modal);
+      const suppressSelectionMenu = foreground && ownsReader && !editableFocused;
+      if (!suppressSelectionMenu) release();
+      else if (selectionMenuOwner !== reader) {
+        selectionMenuOwner = reader;
+        report(true);
+      }
+    };
+    const suspend = () => {
+      foreground = false;
+      release();
+    };
+    const resume = () => {
+      foreground = !document.hidden && document.hasFocus();
+      sync();
+    };
+    const afterFocusOut = () => queueMicrotask(sync);
+    sync();
+    document.addEventListener("focusin", sync, true);
+    document.addEventListener("focusout", afterFocusOut, true);
+    document.addEventListener("visibilitychange", resume);
+    document.addEventListener("toggle", sync, true);
+    document.addEventListener("close", sync, true);
+    window.addEventListener("blur", suspend);
+    window.addEventListener("pagehide", suspend);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      disposed = true;
+      document.removeEventListener("focusin", sync, true);
+      document.removeEventListener("focusout", afterFocusOut, true);
+      document.removeEventListener("visibilitychange", resume);
+      document.removeEventListener("toggle", sync, true);
+      document.removeEventListener("close", sync, true);
+      window.removeEventListener("blur", suspend);
+      window.removeEventListener("pagehide", suspend);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", resume);
+      release();
+    };
+  }, [root, report, overlayOpen]);
+}
 
 export interface PendingSelectionState {
   readonly paragraphIndex: number;
@@ -35,7 +115,9 @@ export function editableMark(mark: ReaderHighlightMark): NoteTarget {
   return draft;
 }
 
-function validMarkRange(mark: ReaderHighlightMark, text: string) {
+type QuoteRange = Pick<PendingSelectionState, "startUtf16" | "endUtf16" | "exact">;
+
+function validMarkRange(mark: QuoteRange, text: string) {
   const { startUtf16: start, endUtf16: end, exact } = mark;
   return (
     Number.isInteger(start) &&
@@ -59,6 +141,61 @@ export function markMatchesParagraph(
     mark.paragraphIndex === para.index &&
     validMarkRange(mark, para.text)
   );
+}
+
+export type ReaderExcerptTarget = QuoteRange & {
+  readonly chapterKey: string;
+  readonly paragraphIndex: number;
+  readonly revealed: boolean;
+  readonly mark: Pick<ReaderHighlightMark, "id" | "partition"> | null;
+};
+
+// Resolve against the live book on every preview render. A missing saved
+// highlight must never fall back to an unmarked selection.
+export function readerExcerptProps(
+  { book, chapters, marks, isLoggedIn }: UnifiedReaderViewProps,
+  target: ReaderExcerptTarget,
+) {
+  const chapter = chapters.find((item) => item.key === target.chapterKey);
+  const paragraph = chapter?.paragraphs.find((item) => item.index === target.paragraphIndex);
+  const ref = target.mark;
+  const mark =
+    ref &&
+    marks.find(
+      (item) => item.id === ref.id && item.partition === ref.partition && item.bookId === book.id,
+    );
+  const available =
+    !!book.id.trim() &&
+    book.bindingStatus === "ready" &&
+    !book.coReadingTakenDown &&
+    (book.origin === "local" || (book.origin === "coreading" && isLoggedIn)) &&
+    !!chapter &&
+    !!paragraph &&
+    validMarkRange(target, paragraph.text) &&
+    (!ref ||
+      (!!mark &&
+        mark.startUtf16 === target.startUtf16 &&
+        mark.endUtf16 === target.endUtf16 &&
+        markMatchesParagraph(mark, chapter, paragraph)));
+  const heimuLocked = !!paragraph?.hasHeimu && !target.revealed;
+  // The quote and the author's note have independent sharing permissions.
+  const canShareNote = available && !heimuLocked && mark?.visibility === "public";
+  const source: ExcerptSourceAccess = {
+    visibility: book.origin === "coreading" ? "circle" : "public",
+    available,
+    revoked: !!book.coReadingTakenDown,
+    heimuLocked,
+    canShareNote,
+    ...(mark && {
+      mark: { bookId: mark.bookId, exact: mark.exact, anchorState: mark.anchorState },
+    }),
+  };
+  return {
+    source,
+    quote: target.exact,
+    chapterTitle: chapter?.title ?? "",
+    ...(canShareNote && mark.note ? { note: mark.note } : {}),
+  };
 }
 
 export function selectionClipboardText(
@@ -166,6 +303,19 @@ function computeDockPosition(
   );
   const width = Math.max(0, right - left);
   const available = Math.max(0, bottom - top);
+  const stripWidth = Math.max(0, Math.min(width - 16, 400));
+  const stripStyle = {
+    left: left + (width - stripWidth) / 2,
+    bottom: window.innerHeight - bottom + 8,
+    width: stripWidth,
+    maxHeight: Math.max(0, available - 16),
+  };
+  // Android positions its own selection menu near the range. Keep touch actions
+  // anchored to the visible safe area even as the selection handles move.
+  if (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches) {
+    return { position: initialPosition, strip: true, style: stripStyle };
+  }
+
   const dockW = Math.min(332, Math.max(268, width - 24));
   const toDockRect = (r: DOMRect) => ({ x: r.left, y: r.top, width: r.width, height: r.height });
   const rects = "range" in anchor ? Array.from(anchor.range.getClientRects()) : [anchor];
@@ -194,18 +344,10 @@ function computeDockPosition(
     available < 320 ||
     y < top + 8 ||
     y + height > bottom - 8;
-  const stripWidth = Math.min(width, 356);
   return {
     position,
     strip,
-    style: strip
-      ? {
-          left: left + (width - stripWidth) / 2,
-          bottom: window.innerHeight - bottom,
-          width: stripWidth,
-          maxHeight: available,
-        }
-      : { left: position.x, top: y, width: dockW },
+    style: strip ? stripStyle : { left: position.x, top: y, width: dockW },
   };
 }
 
@@ -237,11 +379,14 @@ function PositionedSelectionDock({
     const observer = new ResizeObserver(measure);
     observer.observe(safe);
     observer.observe(toolbar);
+    const coarse = window.matchMedia?.("(pointer: coarse)");
+    coarse?.addEventListener?.("change", measure);
     window.addEventListener("resize", measure);
     visual?.addEventListener("resize", measure);
     visual?.addEventListener("scroll", measure);
     return () => {
       observer.disconnect();
+      coarse?.removeEventListener?.("change", measure);
       window.removeEventListener("resize", measure);
       visual?.removeEventListener("resize", measure);
       visual?.removeEventListener("scroll", measure);
@@ -265,7 +410,7 @@ function PositionedSelectionDock({
         data-coreading-selection={props.isCoReading || undefined}
         className={`fixed z-50 [&>.reader-selection]:static [&>.reader-selection]:w-full ${
           layout?.strip
-            ? "overflow-auto overscroll-contain rounded-t-[14px] bg-[var(--ps-surface-mist)] [&>.reader-selection]:min-w-[320px] [&_.ps-dock-capsule>span]:hidden"
+            ? "overflow-auto overscroll-contain rounded-[2px] bg-[var(--bg-sheet)] [&_.ps-dock-capsule>span]:hidden"
             : ""
         }`}
         style={layout?.style ?? { visibility: "hidden" }}
@@ -445,7 +590,7 @@ type SelectionProps = {
   selection: PendingSelectionState;
   setSelection: Dispatch<SetStateAction<PendingSelectionState | null>>;
   edit: (note: NoteTarget) => void;
-  excerpt: (quote: string, note?: string) => void;
+  excerpt: (selection: PendingSelectionState) => void;
   lookup: (term: string) => void;
 };
 
@@ -696,7 +841,7 @@ export function ReaderSelection({
         close(selectionToken);
       }}
       onOpenExcerptCard={() => {
-        excerpt(exact, activeMark?.note);
+        excerpt(selection);
         close();
       }}
       onOpenDictionary={() => {
@@ -821,6 +966,8 @@ export function ReaderNoteEditor({
         const { bookId, chapterIndex } = mark;
         const current = () => !!editorInstanceId && instance.current === editorInstanceId;
         if (!current() || bookId !== reader.book.id) return "书目已切换，请重新打开笔记。";
+        const limit = isCoReading ? BUBBLE_BODY_MAX_LENGTH : PERSONAL_NOTE_MAX_LENGTH;
+        if (note.length > limit) return `内容超过 ${limit} 个字符，请缩短后再保存。`;
         if (!isCoReading) {
           await reader.onUpsertMark(mark);
           if (current()) reader.onNotify("笔记已保存", "success");
@@ -857,23 +1004,16 @@ export function ReaderNoteEditor({
           if (!current()) return;
         }
         const overQuoteLimit = mark.exact.length > 1000;
-        const overBodyLimit = mark.note.length > 2000;
-        if (publishing && (overQuoteLimit || overBodyLimit) && !bubbleId && link !== "unlinked") {
-          if (!sameChapter()) return "笔记已保存到本机。章节已切换，请回到原章节重试发布。";
+        if (publishing && overQuoteLimit && !bubbleId && link !== "unlinked") {
+          if (!sameChapter()) return "章节已切换，请回到原章节重试发布。";
           try {
             await reader.onUpsertMark(mark);
           } catch {
             return "本机笔记保存失败，请重试。";
           }
           if (!current()) return;
-          reader.onNotify(
-            overQuoteLimit
-              ? "已保存本机笔记。引文超过 1000 字，请缩短选区后再发布。"
-              : "已保存本机笔记。批注正文超过 2000 字，请缩短后再发布。",
-          );
-          return overQuoteLimit
-            ? "引文过长，请缩短选区或仅保存本机笔记"
-            : "批注正文过长，请缩短至 2000 字以内或仅保存本机笔记";
+          reader.onNotify("已保存本机笔记。引文超过 1000 字，请缩短选区后再发布。");
+          return "引文过长，请缩短选区或仅保存本机笔记";
         }
         const saved = await reader.onUpsertMark(mark);
         const savedKey = receiptKey(saved);

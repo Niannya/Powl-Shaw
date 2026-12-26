@@ -47,7 +47,7 @@ export interface CommandPaletteProps {
 }
 
 const fieldClass =
-  "min-h-[44px] w-full rounded-[10px] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] placeholder:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ink-primary)]";
+  "min-h-[44px] w-full rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)] placeholder:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ink-primary)]";
 
 function HighlightedText({ text, term }: Readonly<{ text: string; term: string }>) {
   const cleanTerm = term.trim();
@@ -139,11 +139,18 @@ export function CommandPalette({
   const returnFocus = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim();
+  // The shell replaces the immutable shelf snapshot even for same-size refreshes.
+  const bookCount = books?.length ?? 0;
   const [completed, setCompleted] = useState<{
     query: string;
+    shelf: typeof books;
+    bookCount: number;
     hits: readonly SearchHit[] | null;
   } | null>(null);
-  const hasSearched = completed?.query === normalizedQuery;
+  const hasSearched =
+    completed?.query === normalizedQuery &&
+    completed.shelf === books &&
+    completed.bookCount === bookCount;
   const hits = hasSearched ? completed.hits : undefined;
   const searchFailed = hits === null;
   const busy = !!normalizedQuery && !hasSearched;
@@ -235,14 +242,14 @@ export function CommandPalette({
         nextHits = null;
       }
       if (sequence.current.isCurrent(request)) {
-        setCompleted({ query: normalizedQuery, hits: nextHits });
+        setCompleted({ query: normalizedQuery, shelf: books, bookCount, hits: nextHits });
       }
     }, 220);
     return () => {
       window.clearTimeout(timer);
       sequence.current.begin();
     };
-  }, [open, showShortcuts, normalizedQuery, hasSearched]);
+  }, [open, showShortcuts, normalizedQuery, books, bookCount, hasSearched]);
 
   const sections = useMemo(() => {
     if (showShortcuts) return [];
@@ -261,6 +268,7 @@ export function CommandPalette({
     showShortcuts,
     query,
     books,
+    bookCount,
     activeChapters,
     marks,
     hits,
@@ -275,16 +283,19 @@ export function CommandPalette({
     (sum, section) => sum + (section.hiddenCount ?? 0),
     visibleCount,
   );
-  const selectedIndex =
-    selectedId === null ? 0 : flatResults.findIndex((result) => result.id === selectedId);
+  const selectedIndex = Math.max(
+    0,
+    flatResults.findIndex((result) => result.id === selectedId),
+  );
   const activeResult = flatResults[selectedIndex];
   const activeId = activeResult?.id;
   const activeOption = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
-    if (!open || showShortcuts || !activeId) return;
-    // Pin even the default selection before delayed full-text hits can move it.
-    if (selectedId === null) setSelectedId(activeId);
+    if (!open || showShortcuts) return;
+    // Pin the fallback too, so a removed row cannot reclaim focus if it returns.
+    if (selectedId !== (activeId ?? null)) setSelectedId(activeId ?? null);
+    if (!activeId) return;
     activeOption.current?.scrollIntoView?.({ block: "nearest" });
   }, [open, showShortcuts, activeId, selectedId, selectedIndex]);
 
@@ -399,7 +410,7 @@ export function CommandPalette({
         <div role="alert" className="mb-2">
           <button
             type="button"
-            className="ps-touch-btn ps-ui-label min-h-[44px] border-0 bg-transparent text-[13px] text-[var(--ink-primary)] underline underline-offset-4 cursor-pointer"
+            className="ps-touch-btn ps-ui-label min-h-[44px] rounded-[2px] border border-[var(--border-control)] bg-transparent px-3 text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
             onClick={() => {
               setCompleted(null);
               inputRef.current?.focus({ preventScroll: true });
@@ -438,10 +449,10 @@ export function CommandPalette({
                     aria-selected={selected}
                     onMouseMove={() => setSelectedId(result.id)}
                     onClick={() => activate(result)}
-                    className={`ps-touch-btn flex min-h-[44px] items-center justify-between gap-3 rounded-[10px] border bg-[var(--bg-page)] px-3 py-2.5 text-left cursor-pointer ${
+                    className={`ps-touch-btn flex min-h-[44px] items-center justify-between gap-3 rounded-[2px] border px-3 py-2.5 text-left cursor-pointer ${
                       selected
-                        ? "border-[var(--accent-vermilion)] shadow-[var(--ps-shadow-card)]"
-                        : "border-[var(--ps-border-card)] hover:border-[var(--accent-vermilion)]"
+                        ? "border-[var(--border-control)] bg-[var(--bg-whisper)]"
+                        : "border-[var(--border-hair)] bg-[var(--bg-page)] hover:border-[var(--border-control)]"
                     }`}
                   >
                     <span className="min-w-0">
@@ -482,7 +493,7 @@ export function CommandPalette({
       subtitle={showShortcuts ? "" : "搜索章节、书架、笔记与常用操作"}
       widthClass="w-[min(620px,calc(100vw-24px))]"
     >
-      <div className="ps-ui-label flex items-center justify-between gap-3 text-[13px] text-[var(--ink-secondary)]">
+      <div className="ps-ui-label mb-2 flex items-center justify-between gap-3 text-[13px] text-[var(--ink-secondary)]">
         {showShortcuts ? (
           <h3 className="ps-ui-label m-0 text-[13px]">通用</h3>
         ) : (
@@ -491,7 +502,7 @@ export function CommandPalette({
         <button
           type="button"
           ref={toggleRef}
-          className="ps-touch-btn ps-ui-label -mr-2 cursor-pointer rounded-[10px] border-0 bg-transparent px-2 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)]"
+          className="ps-touch-btn ps-ui-label cursor-pointer rounded-[2px] border border-[var(--border-control)] bg-transparent px-2 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)]"
           onClick={() => {
             if (!composing.current) setShowShortcuts((visible) => !visible);
           }}

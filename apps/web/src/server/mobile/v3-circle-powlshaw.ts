@@ -92,6 +92,39 @@ function queryInput(request: Request) {
   return raw;
 }
 
+const MAX_JSON_BODY_BYTES = 5 * 1024 * 1024 + 16 * 1024;
+
+async function readBoundedJson(request: Request): Promise<unknown> {
+  if (Number(request.headers.get("content-length")) > MAX_JSON_BODY_BYTES) {
+    void request.body?.cancel().catch(() => undefined);
+    fail(413, "payload_too_large");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) fail(400, "invalid_input");
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      // Count bytes before decoding, even when Content-Length is absent or inaccurate.
+      size += value.byteLength;
+      if (size > MAX_JSON_BODY_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        fail(413, "payload_too_large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    fail(400, "invalid_input");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // The registry owns authentication policy, input parsing and the final strict DTO boundary.
 function endpoint<I extends MobileV3EndpointId>(
   id: I,
@@ -100,8 +133,7 @@ function endpoint<I extends MobileV3EndpointId>(
   const spec = MOBILE_V3_ENDPOINTS.find((entry) => entry.id === id)!;
   return async (request: Request) => {
     async function dispatch(ctx: Viewer) {
-      const raw =
-        spec.method === "GET" ? queryInput(request) : await request.json().catch(() => null);
+      const raw = spec.method === "GET" ? queryInput(request) : await readBoundedJson(request);
       const parsed = spec.input.safeParse(raw);
       if (!parsed.success) fail(400, "invalid_input");
       const data = await run(ctx, parsed.data as MobileV3Request<I>, request);
@@ -116,7 +148,12 @@ function endpoint<I extends MobileV3EndpointId>(
       );
       return response.status === 401 ? failure(new ApiError(401, "unauthorized")) : response;
     } catch (error) {
-      return failure(error instanceof ApiError ? error : new ApiError(500, "internal_error"));
+      const apiError = error instanceof ApiError ? error : new ApiError(500, "internal_error");
+      if (apiError.status === 500) {
+        // Only log registry constants. Exception text can contain request or account data.
+        console.error("Mobile V3 request failed", id, apiError.code);
+      }
+      return failure(apiError);
     }
   };
 }
@@ -1060,7 +1097,8 @@ export const workV3 = endpoint("GET powlshaw/library/work", async ({ db }, input
   };
 });
 
-const collectionKind = `CASE WHEN p.prefix_tag='${PERSONAL_COLLECTION_TAG}' OR p.channel='folios' THEN 'folio' WHEN p.channel='notes' THEN 'note' ELSE 'thread' END`;
+const collectionPost = `p.prefix_tag='${PERSONAL_COLLECTION_TAG}' OR p.channel='folios'`;
+const collectionKind = `CASE WHEN ${collectionPost} THEN 'folio' WHEN p.channel='notes' THEN 'note' ELSE 'thread' END`;
 
 function salonSource(user: string | null, detail = false) {
   const works = user ? "IN ('published','members_only')" : "='published'";
@@ -1078,7 +1116,8 @@ function salonSource(user: string | null, detail = false) {
     ${detail ? "p.body_markdown" : "substr(p.body_markdown,1,160)"} summary,
     p.body_markdown,p.body_html,p.source_ref_json,p.source_work_id,p.referenced_work_ids_json,p.collection_notes_json,
     p.user_id,p.prefix_tag,p.channel,p.replies_count reply_count,p.is_pinned pinned,
-    CASE WHEN p.channel='threads' THEN '\u8BA8\u8BBA' ELSE '\u968F\u7B14' END category_label
+    CASE WHEN ${collectionPost} THEN '${PERSONAL_COLLECTION_TAG}'
+         WHEN p.channel='threads' THEN '讨论' ELSE '随笔' END category_label
     FROM salon_posts p WHERE p.deleted_at IS NULL AND p.is_collapsed=0 AND p.channel IN ('notes','threads','folios') AND p.visibility ${posts}
     AND (p.source_ref_json IS NULL OR json_valid(p.source_ref_json))
     AND CASE
@@ -1100,7 +1139,7 @@ function salonSource(user: string | null, detail = false) {
       ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),w.content_html)" : "NULL"} body,
       ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,2000))" : "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,160))"} summary,
       COALESCE(NULLIF(w.subtitle_hook,''),w.content_html),w.content_html,NULL,NULL,NULL,NULL,
-      NULL,NULL,NULL,0,w.folio_pinned,'\u5408\u96C6' category_label
+      NULL,NULL,NULL,0,w.folio_pinned,'个人发布' category_label
       FROM works w WHERE w.folio_listed=1 AND w.visibility ${works}`;
 }
 

@@ -2,14 +2,14 @@ import type { ByosStatus } from "@/ports/types";
 import type { CloudConnection } from "./ProfileDashboardView";
 
 export const presets = [
+  ["gdrive", "Google Drive", "授权后立即同步"],
   ["jianguoyun", "坚果云", "邮箱与应用密码"],
   ["s3", "Cloudflare R2 / S3", "对象存储"],
   ["webdav", "自建 WebDAV / NAS", "个人服务器"],
-  ["linked", "Google Drive / OneDrive", "暂不支持同步"],
 ] as const;
 
 export type CloudPreset = (typeof presets)[number][0];
-export type DirectPreset = Exclude<CloudPreset, "linked">;
+export type DirectPreset = Exclude<CloudPreset, "gdrive">;
 export const defaultJianGuoYunUrl = "https://dav.jianguoyun.com/dav/PowlShaw/";
 const nutCloud = new URL(defaultJianGuoYunUrl);
 
@@ -24,10 +24,18 @@ function hostName(label: string) {
 type CloudIdentity = Pick<ByosStatus, "connected" | "provider" | "endpointLabel">;
 
 export function canSync(byos: CloudIdentity) {
-  return byos.connected && (byos.provider === "webdav" || byos.provider === "s3");
+  return (
+    byos.connected &&
+    (byos.provider === "gdrive" || byos.provider === "webdav" || byos.provider === "s3")
+  );
 }
 
 export function connectionStatus(byos: CloudIdentity) {
+  if (byos.connected && byos.provider === "gdrive") {
+    return byos.endpointLabel && byos.endpointLabel !== "Google Drive"
+      ? `已连接 · Google Drive（${byos.endpointLabel}）`
+      : "已连接 · Google Drive";
+  }
   const name = connectionName(byos);
   return canSync(byos) ? `已配置 · ${name}` : `${name} 已关联，暂不支持同步`;
 }
@@ -49,9 +57,9 @@ export function connectionName({ provider, endpointLabel }: CloudIdentity) {
 }
 
 export function currentPreset(byos: CloudIdentity): CloudPreset {
-  if (!byos.connected) return "jianguoyun";
+  if (!byos.connected || byos.provider === "gdrive") return "gdrive";
   if (byos.provider === "s3") return "s3";
-  if (byos.provider === "gdrive" || byos.provider === "onedrive") return "linked";
+  if (byos.provider === "onedrive") return "gdrive";
   return hostName(byos.endpointLabel) === nutCloud.hostname ? "jianguoyun" : "webdav";
 }
 

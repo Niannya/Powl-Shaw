@@ -348,7 +348,7 @@ export function resolveReadingPaperPalette(params: {
   readonly extraDim: ExtraDimLevel;
 }): ReadingPaperSpec & { readonly grayMark: string } {
   if (!params.isDark) {
-    const day = DAY_READING_PAPERS.find((p) => p.key === params.dayPaper) ?? DAY_READING_PAPERS[1]!;
+    const day = DAY_READING_PAPERS.find((p) => p.key === params.dayPaper) ?? DAY_READING_PAPERS[0]!;
     return { ...day, grayMark: day.ink2 };
   }
   const night =
@@ -384,7 +384,7 @@ export function deriveEffectiveTheme(params: {
   return deriveContractEffectiveTheme(
     {
       themePreference: params.themePreference,
-      dayPaper: "warm",
+      dayPaper: "default",
       nightPaper: "obsidian",
       extraDim: params.extraDim,
       appearanceRevision: 0,

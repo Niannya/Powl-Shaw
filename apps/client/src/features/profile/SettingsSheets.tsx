@@ -2,189 +2,30 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArictiaButton,
   EmptyPlate,
-  Fleuron,
   Icon,
-  LiteraryIllustration,
   MoonWindowAvatar,
   Stamp,
   WarmDrawer,
 } from "@/components/primitives";
-import { INTERFACE_PAPERS } from "@/lib/v3-tokens";
 import { getClientPort, isTauriRuntime, useBackHandler } from "@/ports/client-port";
 import type { AppLockConfig, CustomReadingFont } from "@/ports/types";
 import type {
   ProfileDashboardViewProps as Dashboard,
   ProfileUpdateInfo,
 } from "./ProfileDashboardView";
-import { canSync, connectionStatus } from "./cloudPresets";
+import { currentVersion, newRelease, version } from "./ProfileDashboardView";
 import { prepareAvatar } from "./avatar";
 import {
-  Choices,
   formatBytes,
   formatTime,
-  ProfileRow,
   ProfileSwitch,
   ProgressLabel,
   readerCopy,
-  SettingsGroup,
   useProfileAction,
 } from "./ProfileShared";
 
 export type SettingsPage =
-  "fonts" | "backup" | "storage" | "privacy" | "about" | "account" | "inbox";
-type Open = (page: SettingsPage | "sync") => void;
-
-function AppearanceCard({
-  appearance,
-  isDark,
-  onUpdateAppearance,
-  onOpen,
-  customFonts,
-}: Pick<Dashboard, "appearance" | "isDark" | "onUpdateAppearance" | "customFonts"> & {
-  onOpen: Open;
-}) {
-  return (
-    <SettingsGroup
-      eyebrow="01 / APPEARANCE"
-      title="外观与阅读"
-      action={
-        <Choices
-          label="显示模式"
-          value={appearance.themePreference}
-          onChange={(themePreference) => onUpdateAppearance({ themePreference })}
-          options={[
-            ["system", "跟随系统"],
-            ["light", "日间"],
-            ["dark", "夜间"],
-          ]}
-        />
-      }
-    >
-      <div className="profile-papers" role="group" aria-label="界面纸色">
-        {INTERFACE_PAPERS.map((paper) => {
-          const tone = isDark ? paper.night : paper.day;
-          const selected = appearance.interfacePaper === paper.key;
-          return (
-            <button
-              type="button"
-              key={paper.key}
-              aria-pressed={selected}
-              style={{ backgroundColor: tone.page, color: tone.ink }}
-              onClick={() => onUpdateAppearance({ interfacePaper: paper.key })}
-            >
-              <span
-                className="profile-stationery"
-                aria-hidden
-                style={{ backgroundColor: tone.sheet, borderColor: tone.whisper }}
-              >
-                <span style={{ backgroundColor: tone.whisper }} />
-                <i />
-                <i />
-              </span>
-              <span className="flex items-center justify-center gap-1">
-                {isDark ? paper.nightLabel : paper.dayLabel}
-                {selected && <Icon name="check" size={12} />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <ProfileSwitch
-        label="轻透纸雾效果"
-        hint="关闭后底栏与面板使用纯实色纸面"
-        checked={appearance.paperMist}
-        onChange={(paperMist) => onUpdateAppearance({ paperMist })}
-      />
-      <ProfileSwitch
-        label="大字书架模式"
-        hint="放大书架封面，留出更宽的间距"
-        checked={appearance.largeText}
-        onChange={(largeText) => onUpdateAppearance({ largeText })}
-      />
-      <ProfileRow
-        title="本地阅读字体"
-        hint={
-          customFonts?.length ? `已导入 ${customFonts.length} 款字体` : "导入或管理这台设备上的字体"
-        }
-        onClick={() => onOpen("fonts")}
-      />
-    </SettingsGroup>
-  );
-}
-
-function version(value: string) {
-  return "v" + value.trim().replace(/^v/i, "");
-}
-
-function currentVersion(info?: ProfileUpdateInfo | null) {
-  return "破晓 · " + version(info?.currentVersion || "3.0.2");
-}
-
-function newRelease(info?: ProfileUpdateInfo | null, ignored?: string | null) {
-  return info?.hasUpdate && info.latestVersion !== ignored ? info : null;
-}
-
-export function SettingsCards(props: Dashboard & { onOpen: Open }) {
-  const { storage, byos, appLock, onOpen } = props;
-  const release = newRelease(props.updateInfo, props.updateIgnoredVersion);
-  const used =
-    storage.localBooksBytes +
-    storage.coReadingCacheBytes +
-    storage.ftsIndexBytes +
-    storage.coverThumbnailsBytes;
-  const syncHint = byos.conflicts.length
-    ? `有 ${byos.conflicts.length} 处不同版本待处理`
-    : byos.connected
-      ? connectionStatus(byos)
-      : "使用个人云盘同步阅读进度、划线与笔记";
-  return (
-    <>
-      <AppearanceCard {...props} />
-      <SettingsGroup eyebrow="02 / SYNC & STORAGE" title="同步、备份与存储">
-        <ProfileRow
-          title="跨设备云同步"
-          hint={syncHint}
-          icon={canSync(byos) ? "cloud" : "cloud-off"}
-          onClick={() => onOpen("sync")}
-        />
-        <ProfileRow
-          title="导出本地完整备份"
-          hint="保存书架、阅读进度、笔记和统计，可包含原书"
-          icon="download"
-          onClick={() => onOpen("backup")}
-        />
-        <RestoreBackup {...props} />
-        <ProfileRow
-          title="本机存储与文件夹"
-          hint={`已用 ${formatBytes(used)} · 管理监听文件夹和缓存`}
-          onClick={() => onOpen("storage")}
-        />
-      </SettingsGroup>
-      <SettingsGroup eyebrow="03 / PRIVACY & ABOUT" title="隐私、安全与关于">
-        <ProfileRow
-          title="隐私防窥与应用锁"
-          hint={`应用锁${appLock.enabled ? "已开启" : "未开启"} · 后台防窥${appLock.privacyMaskOnBackground ? "已开启" : "未开启"}`}
-          icon="shield"
-          onClick={() => onOpen("privacy")}
-        />
-        <ProfileRow
-          title="版本与关于"
-          hint={
-            release ? (
-              <span className="profile-pill" data-tone="update">
-                发现新版本 {version(release.latestVersion)}
-              </span>
-            ) : (
-              currentVersion(props.updateInfo)
-            )
-          }
-          icon="info"
-          onClick={() => onOpen("about")}
-        />
-      </SettingsGroup>
-    </>
-  );
-}
+  "fonts" | "backup" | "restore" | "storage" | "privacy" | "about" | "account" | "inbox";
 
 type UpdateProps = Pick<
   Dashboard,
@@ -277,7 +118,6 @@ function About({
   return (
     <div className="profile-stack">
       <div className="profile-version">
-        <LiteraryIllustration variant="library" className="mx-auto w-28" />
         <h3 className="ps-display-title text-[19px]">{currentVersion(updateInfo)}</h3>
         <button
           className="profile-button"
@@ -306,12 +146,9 @@ function About({
           }}
         />
       )}
-      <Fleuron className="mx-auto" />
-      <p className="ps-prose text-left">
-        破晓阅读器，专注于安静阅读、共读批注与个人藏书整理。你的本地书库与笔记始终保存在本机，可自由导出或同步至个人云盘。
-      </p>
+      <p>书库和笔记保存在本机。你可以导出备份，也可以用个人云盘同步阅读进度和笔记。</p>
       <details className="profile-hint text-left">
-        <summary className="min-h-11 cursor-pointer py-3">开源许可与字体致谢</summary>
+        <summary className="min-h-[44px] cursor-pointer py-3">开源许可与字体致谢</summary>
         <p>阅读排版使用 foliate-js，遵循 MIT 许可。</p>
         <p>
           感谢思源宋体、源流明体、朱雀仿宋、霞鹜文楷、Newsreader 和 JetBrains Mono
@@ -322,18 +159,36 @@ function About({
   );
 }
 
-function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
-  const [confirming, setConfirming] = useState(false);
-  const { run, busy, status, clear } = useProfileAction();
+function RestoreBackup({
+  onImportBackup,
+  restoreAction,
+}: Pick<Dashboard, "onImportBackup"> & Pick<BackupState, "restoreAction">) {
+  const { run, busy, status } = restoreAction;
   const failed = "恢复未完成，部分内容可能已合并。请先核对本机书架和笔记，再检查备份文件并重试。";
 
   function restore() {
     if (!onImportBackup) return;
-    setConfirming(false);
     void run(
       "正在读取并合并备份…",
-      ({ restored, cancelled, booksRestored, marksRestored, groupsRestored }) => {
+      ({
+        restored,
+        cancelled,
+        partial,
+        booksFailed = 0,
+        booksRestored,
+        marksRestored,
+        groupsRestored,
+      }) => {
         if (cancelled) return { state: "neutral", message: "已取消恢复。" };
+        if (partial || booksFailed > 0) {
+          return {
+            state: "error",
+            message:
+              booksFailed > 0 && booksRestored != null
+                ? `已恢复 ${booksRestored} 本书，另有 ${booksFailed} 本恢复失败，请检查备份后重试。`
+                : "部分书籍恢复失败，请核对书架，检查备份后重试。",
+          };
+        }
         if (!restored) return { state: "error", message: failed };
         const counts = [
           booksRestored != null && `${booksRestored} 本书`,
@@ -353,38 +208,22 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
   }
 
   return (
-    <>
-      <ProfileRow
-        title="从本地备份恢复"
-        hint={onImportBackup ? "将备份中的书籍和笔记合并到本机" : "请在破晓客户端中恢复备份"}
-        icon="file-up"
-        disabled={!onImportBackup || busy}
-        expanded={confirming}
-        onClick={() => {
-          clear();
-          setConfirming(!confirming);
-        }}
-      />
-      {confirming && (
-        <div className="profile-stack pb-4">
-          <p>
-            将把书籍、笔记和分组合并到本机。若两边都有修改，可能只保留一版。建议先导出本机备份。
-          </p>
-          <div className="flex flex-wrap items-center justify-end gap-4">
-            <button type="button" className="profile-link" onClick={() => setConfirming(false)}>
-              取消
-            </button>
-            <ArictiaButton onClick={restore}>选择备份并恢复</ArictiaButton>
-          </div>
-        </div>
-      )}
+    <div className="profile-stack">
+      <p>请选择破晓导出的 .psv3 文件或 ZIP 备份包，无需解压。普通 ZIP 书籍请从书架导入。</p>
+      <p className="profile-hint">
+        恢复会将书籍、笔记和分组合并到本机。若两边都有修改，可能只保留一版。建议先导出本机备份。
+      </p>
       {status}
-    </>
+      <ArictiaButton disabled={!onImportBackup || busy} onClick={restore}>
+        选择备份并恢复
+      </ArictiaButton>
+    </div>
   );
 }
 
 type BackupState = {
   action: ReturnType<typeof useProfileAction>;
+  restoreAction: ReturnType<typeof useProfileAction>;
   originals: boolean;
   setOriginals: (value: boolean) => void;
 };
@@ -398,7 +237,10 @@ function Backup({
   const { run, status, busy } = action;
   return (
     <div className="profile-stack">
-      <p>包含书架记录、阅读进度、笔记和阅读统计。</p>
+      <p>
+        导出的 .psv3
+        备份包含书架记录、阅读进度、笔记和阅读统计。换设备后，请在「从本地备份恢复」中选择这个文件。
+      </p>
       <ProfileSwitch
         label="包含原书文件"
         hint="备份会占用更多空间"
@@ -465,7 +307,7 @@ function Storage({
       </button>
       {status}
       <div className="flex items-center justify-between gap-3">
-        <h3 className="ps-display-title">监听文件夹</h3>
+        <h3 className="ps-display-title">书库文件夹</h3>
         <button
           className="profile-link"
           disabled={busy}
@@ -477,7 +319,7 @@ function Storage({
         </button>
       </div>
       {!watchRoots.length && (
-        <p className="profile-hint">在电脑上添加书库文件夹后，破晓会自动发现新书。</p>
+        <p className="profile-hint">还没有添加文件夹。在电脑上添加后，破晓会自动扫描新书。</p>
       )}
       {watchRoots.map((root) => (
         <div key={root.id} className="profile-inset">
@@ -489,14 +331,14 @@ function Storage({
             <button
               className="profile-link"
               disabled={busy}
-              aria-label={"停止监听 " + root.path}
+              aria-label={"停止自动扫描 " + root.path}
               onClick={() =>
-                void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
+                void run("正在停止扫描…", "已停止自动扫描", "停止扫描失败，请重试。", () =>
                   onRemoveWatchRoot(root.id),
                 )
               }
             >
-              停止监听
+              停止自动扫描
             </button>
           </div>
         </div>
@@ -532,7 +374,7 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
       <ProfileSwitch
         label="启用应用锁"
         disabled={!appLock.hasPin}
-        hint={appLock.hasPin ? "打开破晓时验证身份" : "先设置数字密码即可开启"}
+        hint={appLock.hasPin ? "打开破晓时需要解锁" : "请先设置数字密码"}
         checked={appLock.enabled}
         onChange={(enabled) => void save({ enabled })}
       />
@@ -564,22 +406,24 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
       <ProfileSwitch
         label="生物识别解锁"
         hint={
-          biometricSupported
-            ? "使用设备支持的指纹或面容解锁"
-            : "当前版本暂未接入系统生物识别，请使用应用锁 PIN 码"
+          !biometricSupported
+            ? "暂不支持生物识别，请使用数字密码"
+            : appLock.enabled
+              ? "使用指纹或面容解锁"
+              : "请先启用应用锁"
         }
         disabled={!biometricSupported || !appLock.enabled}
         checked={biometricSupported && appLock.enabled && appLock.biometricEnabled}
         onChange={(biometricEnabled) => void save({ biometricEnabled })}
       />
       <ProfileSwitch
-        label="后台防窥遮罩"
-        hint="切换应用时遮住正在阅读的内容"
+        label="在后台隐藏阅读内容"
+        hint="切换应用时，预览中不显示正文"
         checked={appLock.privacyMaskOnBackground}
         onChange={(privacyMaskOnBackground) => void save({ privacyMaskOnBackground })}
       />
       <ProfileSwitch
-        label="快捷方式隐藏书名"
+        label="在快捷方式中隐藏书名"
         checked={appLock.hideTitleInShortcuts}
         onChange={(hideTitleInShortcuts) => void save({ hideTitleInShortcuts })}
       />
@@ -590,13 +434,7 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
 function Inbox({ inbox, onMarkAllInboxRead }: Pick<Dashboard, "inbox" | "onMarkAllInboxRead">) {
   const { run, busy, status } = useProfileAction();
   if (!inbox.length)
-    return (
-      <EmptyPlate
-        icon="bell"
-        title="还没有消息"
-        description="共读回复、点赞和展厅消息会出现在这里。"
-      />
-    );
+    return <EmptyPlate title="暂无消息" description="这里会显示共读回复、点赞和展厅消息。" />;
   return (
     <div className="profile-stack">
       {inbox.some((item) => !item.read) && (
@@ -731,7 +569,7 @@ function Account({
           </div>
         </div>
         <label className="profile-field">
-          显示昵称
+          昵称
           <input
             required
             autoComplete="nickname"
@@ -890,22 +728,21 @@ function FontManager({
     <div className="profile-stack">
       <p className="profile-hint">支持 TTF、OTF 和 WOFF2 字体，每个文件不超过 32 MB。</p>
       {native && !onImportCustomFont && (
-        <label className="sr-only">
-          选择字体文件
-          <input
-            type="file"
-            ref={file}
-            accept=".ttf,.otf,.woff2"
-            onChange={(e) => {
-              const input = e.target.files?.[0];
-              e.target.value = "";
-              if (input)
-                void run("正在导入…", "字体已导入", "无法导入，请检查字体格式和文件大小。", () =>
-                  importFile(input),
-                );
-            }}
-          />
-        </label>
+        <input
+          hidden
+          type="file"
+          ref={file}
+          aria-label="选择字体文件"
+          accept=".ttf,.otf,.woff2"
+          onChange={(e) => {
+            const input = e.target.files?.[0];
+            e.target.value = "";
+            if (input)
+              void run("正在导入…", "字体已导入", "无法导入，请检查字体格式和文件大小。", () =>
+                importFile(input),
+              );
+          }}
+        />
       )}
       {native || onImportCustomFont ? (
         <ArictiaButton
@@ -922,8 +759,8 @@ function FontManager({
         <p>请在破晓客户端中导入本地字体。</p>
       )}
       {status}
-      {failed && <p role="alert">字体列表加载失败，请重新打开面板。</p>}
-      {!failed && !fonts.length && <p className="profile-hint">还没有导入字体</p>}
+      {failed && <p role="alert">字体列表加载失败，请重新打开字体设置。</p>}
+      {!failed && !fonts.length && <p className="profile-hint">尚未导入字体</p>}
       {fonts.map((font) => (
         <div className="profile-inset" key={font.id}>
           <div className="flex items-center justify-between gap-2">
@@ -951,7 +788,7 @@ function FontManager({
                 )
               }
             >
-              确认移除这款字体
+              确认移除字体
             </button>
           )}
         </div>
@@ -962,10 +799,11 @@ function FontManager({
 
 const titles: Record<SettingsPage, string> = {
   fonts: "本地阅读字体",
-  backup: "导出本地完整备份",
+  backup: "导出本地备份",
+  restore: "从本地备份恢复",
   storage: "本机存储与文件夹",
-  privacy: "隐私防窥与应用锁",
-  about: "版本与关于",
+  privacy: "应用锁与隐私",
+  about: "关于破晓",
   account: "账号与资料",
   inbox: "站内消息",
 };
@@ -977,13 +815,19 @@ export function SettingsSheets({
 }: Dashboard & { page: SettingsPage; onClose: () => void; backup: BackupState }) {
   useBackHandler(true, onClose);
   return (
-    <WarmDrawer open title={titles[page]} onClose={onClose} maxHeightClass="max-h-[90dvh]">
+    <WarmDrawer
+      open
+      title={titles[page]}
+      onClose={onClose}
+      maxHeightClass="profile-settings-drawer [--ps-radius-drawer:2px]"
+    >
       {page === "about" && <About {...props} />}
       {page === "account" && <Account {...props} onClose={onClose} />}
       {page === "inbox" && <Inbox {...props} />}
       {page === "privacy" && <Privacy {...props} />}
       {page === "storage" && <Storage {...props} />}
       {page === "backup" && <Backup {...props} {...backup} />}
+      {page === "restore" && <RestoreBackup {...props} restoreAction={backup.restoreAction} />}
       {page === "fonts" && <FontManager {...props} />}
     </WarmDrawer>
   );

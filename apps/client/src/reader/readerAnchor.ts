@@ -6,6 +6,7 @@ export interface ReaderPosition {
   viewportRatio?: number;
   page?: number;
   scrollOffset?: number;
+  landing?: "chapter-end";
   followStrip?: boolean;
 }
 

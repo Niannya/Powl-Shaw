@@ -64,10 +64,45 @@ fn keep_both_materializes_a_readable_private_copy() -> Result<()> {
     assert_eq!(notes[0].1, "local");
     assert_ne!(notes[1].0, "m");
     assert_eq!(notes[1].1, "remote");
-    assert!(notes[1].2.contains("冲突副本"));
+    assert_eq!(notes[1].2, "同步冲突副本：阅读记录已更新，更新时间 1");
     assert_eq!(notes[1].0, notes[1].3);
     Ok(())
 }
+
+#[test]
+fn keep_both_summarizes_conflicting_book_settings_without_json() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut local = Partition::open(&root.path().join("local"), "device")?;
+    let mut remote = Partition::open(&root.path().join("remote"), "device")?;
+    local.db.execute_batch(
+        "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at)
+         VALUES('b','local','personal-book','山海经','TXT',1);
+         CREATE TABLE client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+         INSERT INTO client_settings VALUES('memo:b',json_quote('原备注'));",
+    )?;
+    restore_library(&mut remote, snapshot(&local)?.as_slice())?;
+    for (device, memo) in [(&local, "本机备注"), (&remote, "另一台设备的备注")] {
+        device.db.execute(
+            "UPDATE client_settings SET value=json_quote(?) WHERE key='memo:b'",
+            [memo],
+        )?;
+    }
+
+    let conflicts = restore_library(&mut local, snapshot(&remote)?.as_slice())?;
+    assert_eq!(conflicts.len(), 1);
+    Journal::open(&local.db)?.keep_both(&conflicts[0].id)?;
+    let (note, label) = local.db.query_row(
+        "SELECT note,origin_label FROM marks WHERE kind='note' AND anchor_state='detached'",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    for summary in [note, label] {
+        assert!(summary.starts_with("同步冲突副本：《山海经》的阅读设置已更新"));
+        assert!(!summary.contains(['{', '}']));
+    }
+    Ok(())
+}
+
 #[test]
 fn two_devices_never_restore_a_deleted_mark() -> Result<()> {
     let t = tempfile::tempdir()?;

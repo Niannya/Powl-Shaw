@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 type BookIds = HashMap<String, (String, Option<String>)>;
 
 #[derive(Debug)]
-pub struct ApiError(String);
+pub struct ApiError(pub(crate) String);
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -40,7 +40,9 @@ fn session_transient(error: &anyhow::Error) -> bool {
         || error.downcast_ref::<ApiError>().is_some_and(|e| {
             matches!(
                 e.0.split(':').next(),
-                Some("unavailable" | "internal_error" | "rate_limited")
+                Some(
+                    "unavailable" | "internal_error" | "rate_limited" | "network_error" | "timeout"
+                )
             )
         })
 }
@@ -65,22 +67,53 @@ fn session_response(reply: reqwest::blocking::Response) -> Result<V> {
     // A gateway may return an empty or non-JSON error page.
     match reply.status().as_u16() {
         401 | 403 => Err(ApiError("unauthorized".into()).into()),
-        408 | 429 | 500..=599 => Err(ApiError("unavailable".into()).into()),
+        // A conflicting body on a throttled profile/renewal must never revoke the session.
+        429 => match response(reply) {
+            Err(error) if session_transient(&error) => Err(error),
+            _ => Err(ApiError("rate_limited".into()).into()),
+        },
+        408 | 500..=599 => Err(ApiError("unavailable".into()).into()),
         _ => response(reply.error_for_status()?),
     }
 }
 
-fn response(r: reqwest::blocking::Response) -> Result<V> {
+pub(crate) fn response(mut r: reqwest::blocking::Response) -> Result<V> {
     let mut buf = vec![];
-    r.take((32 << 20) + 1).read_to_end(&mut buf)?;
+    r.by_ref()
+        .take((32 << 20) + 1)
+        .read_to_end(&mut buf)
+        .map_err(|err| {
+            let timed_out = err.kind() == std::io::ErrorKind::TimedOut
+                || err
+                    .get_ref()
+                    .and_then(|source| source.downcast_ref::<reqwest::Error>())
+                    .is_some_and(reqwest::Error::is_timeout);
+            let code = if timed_out {
+                "timeout"
+            } else {
+                "network_error"
+            };
+            ApiError(code.into())
+        })?;
     ensure!(buf.len() <= 32 << 20);
-    let mut v: V = serde_json::from_slice(&buf)?;
-    ensure!(v["version"] == "v3");
-    if v["ok"] != true {
-        let code = v["error"]["code"]
-            .as_str()
-            .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
-            .unwrap_or("request_failed");
+    let retry_after = r
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok());
+    response_data(r.status(), &buf, retry_after)
+}
+
+fn response_data(status: reqwest::StatusCode, buf: &[u8], retry_after: Option<&str>) -> Result<V> {
+    let mut v = serde_json::from_slice::<V>(buf)
+        .ok()
+        .filter(|value| value["version"] == "v3")
+        .unwrap_or(V::Null);
+    if status.is_success() && v["ok"] == true {
+        return Ok(v["data"].take());
+    }
+    if let Some(code) = v["error"]["code"].as_str().filter(|s| {
+        !s.is_empty() && s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    }) {
         if code == "rate_limited"
             && let Some(sec) = v["error"]["retryAfterSec"].as_u64()
         {
@@ -88,7 +121,23 @@ fn response(r: reqwest::blocking::Response) -> Result<V> {
         }
         return Err(ApiError(code.into()).into());
     }
-    Ok(v["data"].take())
+    // Gateways can send an empty body or an HTML page. Only accept delay-seconds.
+    let code = match status.as_u16() {
+        408 => "timeout",
+        429 => {
+            if let Some(sec) = retry_after
+                .map(str::trim)
+                .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                return Err(ApiError(format!("rate_limited:{sec}")).into());
+            }
+            "rate_limited"
+        }
+        500..=599 => "internal_error",
+        _ => "request_failed",
+    };
+    Err(ApiError(code.into()).into())
 }
 
 fn app_platform() -> &'static str {
@@ -380,6 +429,12 @@ fn start_cleanup(owner: &SharedAccess, p: &Partition) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn queue_cleanup_sweep(owner: &SharedAccess) {
+    if let Some(queue) = &owner.lock().unwrap().cleanup {
+        let _ = queue.send(Cleanup::Sweep);
+    }
+}
+
 fn process_cleanup(
     rx: std::sync::mpsc::Receiver<Cleanup>,
     mut run: impl FnMut(&Cleanup) -> Result<()>,
@@ -473,7 +528,10 @@ impl Client {
     }
     pub(crate) fn api(&self) -> Result<ApiClient> {
         let bearer = match self.scope() {
-            Some(s) => self.vault.get(&format!("device_token_{s}"))?,
+            Some(s) => self
+                .vault
+                .get(&format!("device_token_{s}"))
+                .context("vault_error")?,
             None => None,
         };
         client(bearer)
@@ -488,7 +546,9 @@ impl Client {
 
     fn remove_logged_out_device(&mut self, scope: &str) -> Result<()> {
         ensure!(ps_db::safe_key(scope) && self.scope() != Some(scope));
-        self.vault.remove(&format!("device_token_{scope}"))?;
+        self.vault
+            .remove(&format!("device_token_{scope}"))
+            .context("vault_error")?;
         self.clear_logout_marker(scope)
     }
 
@@ -1317,7 +1377,11 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM local_books WHERE id=? AND (source_kind<>'reading_book' OR remote_revision>?))",params![reference,revision],|r|r.get::<_,bool>(0))?,"book status changed");
     tx.execute("INSERT INTO local_books(id,source_kind,remote_ref,stable_identity,title,author,format,content_revision,remote_revision,created_at,slug,enrolled,status,file_size_bytes) VALUES(?1,'reading_book',?1,?2,?3,?4,'COREADING',?5,?5,unixepoch()*1000,?6,1,?7,?8) ON CONFLICT(id) DO UPDATE SET remote_ref=excluded.remote_ref,remote_revision=excluded.remote_revision,title=excluded.title,author=excluded.author,slug=excluded.slug,enrolled=1,status=excluded.status,availability='ready',content_revision=excluded.content_revision,file_size_bytes=excluded.file_size_bytes",params![reference,format!("reading:{slug}"),text(&info,"title")?,text(&info,"author")?,revision,slug,live.status,size])?;
     tx.execute("DELETE FROM spine_items WHERE book_id=?", [reference])?;
-    tx.execute("DELETE FROM chapter_fts WHERE book_id=?", [reference])?;
+    tx.execute(
+        "DELETE FROM chapter_fts WHERE rowid IN
+           (SELECT id FROM chapter_fts_content WHERE c0=?)",
+        [reference],
+    )?;
     tx.execute(
         "UPDATE local_books SET description=?,cover_asset_id=NULL WHERE id=?",
         params![info["description"].as_str(), reference],
@@ -1380,16 +1444,41 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     {
         retained = retained.and(path.keep().map(|_| ()));
     }
-    if let Some(queue) = &c.reconciler.lock().unwrap().cleanup {
-        let _ = queue.send(Cleanup::Sweep);
-    }
+    queue_cleanup_sweep(&c.reconciler);
     c.refresh_subscription(app);
     retained?;
     crate::reading_sync::schedule(c, Some(reference));
     Ok(V::Null)
 }
 fn bubble(b: &V, book: &str, index: u64) -> V {
-    json!({"id":b["bubbleRef"],"bookId":book,"chapterIndex":index,"paragraphIndex":b["paragraphIndex"],"quoteText":b["quoteExact"],"quotePrefix":b["quotePrefix"],"quoteSuffix":b["quoteSuffix"],"charOffsetStart":b["charOffsetStart"],"charOffsetEnd":b["charOffsetEnd"],"body":b["noteText"],"authorName":b["displayName"],"authorAvatarUrl":public_image(&b["authorAvatarUrl"]),"isMine":b["isMine"].as_bool().unwrap_or(false),"authorFilterKey":b["readerRef"],"visibility":if b["visibility"]=="private_self"{"private_self"}else{"public"},"likeCount":b.get("likeCount").unwrap_or(&b["agreeCount"]),"viewerLiked":b["viewerLiked"].as_bool().unwrap_or(false),"createdAt":b["createdAt"],"replies":[]})
+    let revision = b["revision"].as_u64();
+    let is_withdrawn_placeholder = revision == Some(2) || b["noteText"] == "[批注已撤回]";
+    let mut row = json!({
+        "id": b["bubbleRef"],
+        "bookId": book,
+        "chapterIndex": index,
+        "paragraphIndex": b["paragraphIndex"],
+        "quoteText": b["quoteExact"],
+        "quotePrefix": b["quotePrefix"],
+        "quoteSuffix": b["quoteSuffix"],
+        "charOffsetStart": b["charOffsetStart"],
+        "charOffsetEnd": b["charOffsetEnd"],
+        "body": b["noteText"],
+        "isWithdrawnPlaceholder": is_withdrawn_placeholder,
+        "authorName": b["displayName"],
+        "authorAvatarUrl": public_image(&b["authorAvatarUrl"]),
+        "isMine": b["isMine"].as_bool().unwrap_or(false),
+        "authorFilterKey": b["readerRef"],
+        "visibility": if b["visibility"] == "private_self" { "private_self" } else { "public" },
+        "likeCount": b.get("likeCount").unwrap_or(&b["agreeCount"]),
+        "viewerLiked": b["viewerLiked"].as_bool().unwrap_or(false),
+        "createdAt": b["createdAt"],
+        "replies": []
+    });
+    if let Some(revision) = revision {
+        row["revision"] = json!(revision);
+    }
+    row
 }
 
 fn bubble_input(input: &V, slug: &str, index: u64) -> Result<V> {
@@ -1824,7 +1913,8 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
         };
         let Some(bearer) = c
             .vault
-            .get(&format!("device_token_{scope}"))?
+            .get(&format!("device_token_{scope}"))
+            .context("vault_error")?
             .filter(|s| !s.is_empty())
         else {
             c.end_session(app)?;
@@ -1953,7 +2043,9 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
                     return Err(e);
                 }
             };
-            c.vault.set(&format!("device_token_{scope}"), token)?;
+            c.vault
+                .set(&format!("device_token_{scope}"), token)
+                .context("vault_error")?;
             c.clear_logout_marker(scope)?;
             c.activate(scope)?;
             set(
@@ -2045,6 +2137,7 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
             let mut row = bubble_input(i, &slug, index)?;
             let data = post("reading/bubbles/create", row.clone())?;
             row["bubbleRef"] = data["id"].clone();
+            row["revision"] = data["revision"].clone();
             row["displayName"] = user["displayName"].clone();
             row["authorAvatarUrl"] = user["avatarUrl"].clone();
             row["isMine"] = json!(true);
@@ -2457,6 +2550,45 @@ mod mapping_tests {
     }
 
     #[test]
+    #[cfg(desktop)]
+    fn committed_account_delete_queues_a_sweep_only_for_a_busy_checkpoint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let library = ps_db::Library::open(dir.path(), "reader")?;
+        let mut c = Client {
+            personal: library.personal,
+            account: Some(library.account),
+            vault: ps_keystore::native::SystemStore,
+            root: dir.path().to_owned(),
+            host: Default::default(),
+            sessions: Default::default(),
+            reconciler: Default::default(),
+            epoch: Default::default(),
+            verified: false,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        c.reconciler.lock().unwrap().cleanup = Some(tx);
+        let p = c.account.as_ref().unwrap();
+        p.db.execute_batch(
+            "PRAGMA busy_timeout=0;
+             INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at,enrolled)
+             VALUES('a','reading_book','a','A','COREADING',1,1),
+                   ('b','reading_book','b','B','COREADING',1,1);
+             CREATE TEMP TRIGGER stop_delete BEFORE DELETE ON local_books WHEN OLD.id='b'
+             BEGIN SELECT RAISE(ABORT,'blocked deletion'); END;",
+        )?;
+        let reader = rusqlite::Connection::open(p.dir.join("account.sqlite"))?;
+        reader.execute_batch("BEGIN; SELECT id FROM local_books;")?;
+        c.remove_library_book("a")?;
+        assert!(matches!(rx.try_recv(), Ok(Cleanup::Sweep)));
+        assert!(Client::book_reference(c.account.as_ref().unwrap(), "a")?.is_none());
+        reader.execute_batch("ROLLBACK")?;
+        assert!(c.remove_library_book("b").is_err());
+        assert!(c.part("b").is_ok());
+        assert!(rx.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
     fn legacy_and_purged_books_remain_in_authenticated_status_batches() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let p = Partition::open(dir.path(), "acct:reader")?;
@@ -2529,6 +2661,83 @@ mod mapping_tests {
     }
 
     #[test]
+    fn login_preserves_api_codes_and_handles_gateway_errors() {
+        use reqwest::StatusCode;
+        for (status, code) in [
+            (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+        ] {
+            let body = json!({"version":"v3", "ok":false, "error":{"code":code}});
+            let err = response_data(status, body.to_string().as_bytes(), None).unwrap_err();
+            assert_eq!(err.downcast_ref::<ApiError>().unwrap().to_string(), code);
+        }
+        let err = response_data(StatusCode::BAD_GATEWAY, b"", None).unwrap_err();
+        assert_eq!(err.to_string(), "internal_error");
+        let body = br#"{"version":"v3","ok":true,"data":{}}"#;
+        let err = response_data(StatusCode::REQUEST_TIMEOUT, body, None).unwrap_err();
+        assert_eq!(err.to_string(), "timeout");
+    }
+
+    #[test]
+    fn gateway_429_preserves_rate_limit_and_retry_after_seconds() -> Result<()> {
+        let status = reqwest::StatusCode::TOO_MANY_REQUESTS;
+        let huge = "9".repeat(8192);
+        for body in [
+            b"".as_slice(),
+            b"<html>Too many requests</html>",
+            br#"{"version":"v3","ok":false,"error":{}}"#,
+        ] {
+            for (header, expected) in [
+                (None, "rate_limited"),
+                (Some(" 42 "), "rate_limited:42"),
+                (Some("0"), "rate_limited:0"),
+                (Some("0007"), "rate_limited:7"),
+                (
+                    Some("18446744073709551615"),
+                    "rate_limited:18446744073709551615",
+                ),
+                (Some("18446744073709551616"), "rate_limited"),
+                (Some(huge.as_str()), "rate_limited"),
+                (Some("+1"), "rate_limited"),
+                (Some("-1"), "rate_limited"),
+                (Some("1.5"), "rate_limited"),
+                (Some("Wed, 21 Oct 2015 07:28:00 GMT"), "rate_limited"),
+            ] {
+                let mut reply = tauri::http::Response::builder().status(status);
+                if let Some(value) = header {
+                    reply = reply.header(reqwest::header::RETRY_AFTER, value);
+                }
+                let error = session_response(reply.body(body)?.into()).unwrap_err();
+                assert_eq!(error.to_string(), expected);
+                assert!(session_transient(&error));
+                assert!(!session_denied(&error));
+            }
+        }
+        for (code, expected) in [
+            ("rate_limited", "rate_limited:7"),
+            ("invalid_input", "invalid_input"),
+        ] {
+            let body = json!({"version":"v3","ok":false,"error":{"code":code,"retryAfterSec":7}});
+            let error = response_data(status, body.to_string().as_bytes(), Some("42")).unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn session_denial_requires_an_auth_status_even_with_a_conflicting_429_body() -> Result<()> {
+        for status in [401, 403, 429] {
+            let reply = tauri::http::Response::builder()
+                .status(status)
+                .body(r#"{"version":"v3","ok":false,"error":{"code":"unauthorized"}}"#)?;
+            let error = session_response(reply.into()).unwrap_err();
+            assert_eq!(session_denied(&error), status != 429);
+            assert_eq!(session_transient(&error), status == 429);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn profile_denial_and_transient_errors_are_disjoint() {
         for code in [
             "unauthorized",
@@ -2540,7 +2749,13 @@ mod mapping_tests {
             assert!(session_denied(&error));
             assert!(!session_transient(&error));
         }
-        for code in ["unavailable", "internal_error", "rate_limited:30"] {
+        for code in [
+            "unavailable",
+            "internal_error",
+            "rate_limited:30",
+            "network_error",
+            "timeout",
+        ] {
             let error = ApiError(code.into()).into();
             assert!(session_transient(&error));
             assert!(!session_denied(&error));
@@ -2617,6 +2832,23 @@ mod mapping_tests {
         );
         assert_eq!(refreshed["categoryLabel"], "server");
         assert_eq!(refreshed["body"], "saved text");
+    }
+
+    #[test]
+    fn bubble_preserves_revision_and_recognizes_withdrawn_placeholders() {
+        for (revision, note, withdrawn) in [
+            (1, "正常批注", false),
+            (2, "正常批注", true),
+            (1, "[批注已撤回]", true),
+        ] {
+            let row = bubble(&json!({"revision":revision,"noteText":note}), "b", 0);
+            assert_eq!(row["revision"], revision);
+            assert_eq!(row["isWithdrawnPlaceholder"], withdrawn);
+            assert!(row.get("is_withdrawn_placeholder").is_none());
+        }
+        let legacy = bubble(&json!({"noteText":"[批注已撤回]"}), "b", 0);
+        assert_eq!(legacy["isWithdrawnPlaceholder"], true);
+        assert!(legacy.get("revision").is_none());
     }
 
     #[test]
