@@ -1,0 +1,694 @@
+name: PowlShaw Client V3 Five-Platform Release (Tauri v2)
+
+on:
+  push:
+    tags:
+      - "app-v3.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 3.0.3)"
+        required: false
+        default: "3.0.3"
+      platform:
+        description: "Target platform(s)"
+        type: choice
+        options:
+          - all
+          - apple
+          - android
+          - ios
+          - windows
+          - macos
+          - linux
+        default: all
+      macos_runner:
+        description: "GitHub macOS runner image for macOS/iOS builds"
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-15-intel
+        default: macos-latest
+      publish_release:
+        description: "Create or update GitHub Release (app-v<version>)"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-v3-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      platform: ${{ steps.meta.outputs.platform }}
+      macos_runner: ${{ steps.meta.outputs.macos_runner }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        env:
+          INPUT_VER: ${{ github.event.inputs.version }}
+          INPUT_PLATFORM: ${{ github.event.inputs.platform }}
+          INPUT_MACOS_RUNNER: ${{ github.event.inputs.macos_runner }}
+          INPUT_PUBLISH_RELEASE: ${{ github.event.inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          PLATFORM="${INPUT_PLATFORM:-all}"
+          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-latest}"
+          SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#app-v}"
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+              PLATFORM="all"
+              MACOS_RUNNER="macos-latest"
+              SHOULD_RELEASE="true"
+            fi
+          else
+            VERSION="${INPUT_VER#v}"
+            [[ -n "$VERSION" ]] || VERSION="$(node -p 'require("./apps/client/package.json").version')"
+            TAG="app-v${VERSION}"
+          fi
+          test "$(node -p 'require("./apps/client/package.json").version')" = "$VERSION"
+          test "$(node -p 'require("./apps/web/src/config/mobile-releases/" + process.argv[1] + ".json").version' "$VERSION")" = "$VERSION"
+          python3 - "$VERSION" <<'PY'
+          import json
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          expected = sys.argv[1]
+          client = Path("apps/client")
+          tauri = client / "src-tauri"
+
+          def check(path, version):
+              if version != expected:
+                  sys.exit(f"::error file={path}::Expected version {expected}, found {version!r}")
+
+          def check_literal(path, pattern):
+              versions = re.findall(pattern, path.read_text(encoding="utf-8"), re.MULTILINE)
+              if len(versions) != 1:
+                  sys.exit(f"::error file={path}::Expected one version declaration, found {len(versions)}")
+              check(path, versions[0])
+
+          cargo = tauri / "Cargo.toml"
+          check(cargo, tomllib.loads(cargo.read_text(encoding="utf-8"))["package"]["version"])
+          config = tauri / "tauri.conf.json"
+          check(config, json.loads(config.read_text(encoding="utf-8"))["version"])
+          check_literal(tauri / "gen/android/app/build.gradle.kts", r'^\s*versionName\s*=\s*"([^"]+)"\s*$')
+          check_literal(client / "src/ports/client-port.ts", r'^\s*const\s+CURRENT_APP_VERSION\s*=\s*"([^"]+)";\s*$')
+          PY
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "platform=${PLATFORM}" >> "$GITHUB_OUTPUT"
+          echo "macos_runner=${MACOS_RUNNER}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+  gates:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/verify-client-copy.mjs
+      - name: Contrast, Fonts, Assets, Client Build, Chunks, Zero-Demo & Full Verify
+        run: |
+          node apps/web/scripts/verify-tokens-contrast.mjs
+          pnpm --filter @powlshaw/mobile fonts:verify
+          pnpm --filter @powlshaw/mobile assets:verify
+          pnpm --filter @powlshaw/mobile typecheck
+          pnpm --filter @powlshaw/mobile build
+          pnpm --filter @powlshaw/client typecheck
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-client-chunks.mjs
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm verify
+          node --import ./scripts/ts-run.mjs apps/web/scripts/db-migrate.ts
+          CIRCLE_NODE_TOTAL=2 pnpm build
+      - name: Rust Workspace Format, Clippy & Unit Tests
+        working-directory: apps/client/src-tauri
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  build-android:
+    needs: [prepare, gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - name: Install Android NDK 29 & Build Tools 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "build-tools;36.0.0" "platforms;android-36"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Detect Android Release Signing Keystore
+        id: sign-check
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "${KEYSTORE_B64}" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            printf '%s' "${KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/powlshaw-release.jks"
+          else
+            if [[ "${{ needs.prepare.outputs.should_release }}" == "true" ]]; then
+              echo "::error::Release signing keystore secret ANDROID_KEYSTORE_BASE64 is missing"
+              exit 1
+            fi
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Android packages and verify DEX, 16 KiB alignment, signatures and Zero-Demo
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          POWLSHAW_KEYSTORE_FILE: ${{ runner.temp }}/powlshaw-release.jks
+          POWLSHAW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          POWLSHAW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          POWLSHAW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          pnpm --filter @powlshaw/client build
+          mkdir -p "${RUNNER_TEMP}/android-out"
+          android=apps/client/src-tauri/gen/android
+          outputs="$android/app/build/outputs"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          readelf="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          verify_apk() {
+            local apk="$1" variant="$2" unpack so abi align loads
+            test -s "$apk"
+            "$tools/apksigner" verify --verbose "$apk"
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            if [[ "$variant" != debug ]]; then
+              node scripts/verify-android-release-apk.mjs "$apk"
+            fi
+            unpack="$(mktemp -d)"
+            unzip -q "$apk" -d "$unpack"
+            node scripts/verify-v3-zero-demo.mjs "$unpack"
+            if [[ "$variant" == arm64 ]]; then
+              test "$(ls -1 "$unpack/lib")" = arm64-v8a
+            elif [[ "$variant" == universal ]]; then
+              for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+                test -s "$unpack/lib/$abi/libpowlshaw_client_lib.so"
+              done
+            fi
+            for so in "$unpack"/lib/arm64-v8a/*.so "$unpack"/lib/x86_64/*.so; do
+              [ -f "$so" ] || continue
+              loads="$("$readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
+              test -n "$loads"
+              for align in $loads; do
+                (( align >= 16384 )) || { echo "16 KiB alignment failed for $so ($align)"; exit 1; }
+              done
+            done
+          }
+          if [[ "${{ steps.sign-check.outputs.signed }}" == "true" ]]; then
+            pnpm --filter @powlshaw/client tauri android build --apk --aab --target aarch64 --target armv7 --target x86_64 --target i686
+            # RustPlugin already populated jniLibs. Repackage only the arm64 flavor.
+            test -s "$android/app/src/main/jniLibs/arm64-v8a/libpowlshaw_client_lib.so"
+            (cd "$android" && bash ./gradlew :app:assembleArm64Release -x :app:rustBuildArm64Release)
+            apk="$(find "$outputs/apk/universal/release" -name '*.apk' -print -quit)"
+            arm="$(find "$outputs/apk/arm64/release" -name '*.apk' -print -quit)"
+            aab="$(find "$outputs/bundle/universalRelease" -name '*.aab' -print -quit)"
+            verify_apk "$apk" universal
+            verify_apk "$arm" arm64
+            for variant in universalRelease arm64Release; do
+              test -s "$outputs/mapping/$variant/mapping.txt"
+              test -s "$outputs/mapping/$variant/configuration.txt"
+            done
+            test -s "$aab"
+            # Run bundletool dump config with the same bundletool dependency as the Android plugin.
+            cat > "$RUNNER_TEMP/bundle-config.gradle" <<'GRADLE'
+          gradle.rootProject { root ->
+              root.tasks.register("dumpBundleConfig", JavaExec) {
+                  classpath = root.buildscript.configurations.getByName("classpath")
+                  mainClass.set("com.android.tools.build.bundletool.BundleToolMain")
+                  args "dump", "config", "--bundle=" + System.getenv("AAB_PATH")
+              }
+          }
+          GRADLE
+            export AAB_PATH="$(realpath "$aab")"
+            (cd "$android" && bash ./gradlew --offline -q -I "$RUNNER_TEMP/bundle-config.gradle" :dumpBundleConfig) \
+              > "$RUNNER_TEMP/bundle-config.json"
+            grep -Eq '"alignment"[[:space:]]*:[[:space:]]*"PAGE_ALIGNMENT_16K"' "$RUNNER_TEMP/bundle-config.json" || {
+              echo "::error::AAB does not declare PAGE_ALIGNMENT_16K" >&2
+              exit 1
+            }
+            # Unsigned archives can exit zero. Require verification and the configured upload certificate.
+            jarsigner -verify -J-Duser.language=en -J-Duser.country=US "$aab" | grep -Fx 'jar verified.'
+            keytool -printcert -jarfile "$aab" -rfc | openssl x509 -outform DER > "$RUNNER_TEMP/aab-signer.der"
+            test -s "$RUNNER_TEMP/aab-signer.der"
+            keytool -exportcert -keystore "$POWLSHAW_KEYSTORE_FILE" -storepass:env POWLSHAW_KEYSTORE_PASSWORD \
+              -alias "$POWLSHAW_KEY_ALIAS" | cmp -s - "$RUNNER_TEMP/aab-signer.der"
+            cp "$arm" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-arm64-release.apk"
+            cp "$apk" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-release.apk"
+            cp "$aab" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-release.aab"
+          else
+            pnpm --filter @powlshaw/client tauri android build --debug --apk --target aarch64 --target x86_64
+            apk="$(find "$outputs/apk/universal/debug" -name '*.apk' -print -quit)"
+            verify_apk "$apk" debug
+            cp "$apk" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-debug.apk"
+          fi
+          rm -f "${RUNNER_TEMP}/powlshaw-release.jks"
+      - uses: actions/upload-artifact@v4
+        if: steps.sign-check.outputs.signed == 'true'
+        with:
+          name: powlshaw-v3-android-r8-mapping
+          path: |
+            apps/client/src-tauri/gen/android/app/build/outputs/mapping/**/mapping.txt
+            apps/client/src-tauri/gen/android/app/build/outputs/mapping/**/configuration.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-android
+          path: ${{ runner.temp }}/android-out/*
+          if-no-files-found: error
+
+  build-windows:
+    needs: [prepare, gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows Tauri v2 NSIS Installer & Verify Zero-Demo
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm --filter @powlshaw/client build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter @powlshaw/client tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-v3-zero-demo.mjs apps/client/src-tauri/target/release/powlshaw-client.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = Join-Path $env:RUNNER_TEMP "win-out"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $setup = Get-ChildItem "apps/client/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Missing NSIS installer" }
+          Copy-Item $setup.FullName (Join-Path $out "PowlShaw-v$($env:VERSION)-windows-x64-setup.exe")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-windows
+          path: ${{ runner.temp }}/win-out/*
+          if-no-files-found: error
+
+  build-macos:
+    needs: [prepare, gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'apple' || needs.prepare.outputs.platform == 'macos'
+    runs-on: ${{ needs.prepare.outputs.macos_runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: pnpm install --frozen-lockfile
+      - name: Build separate Apple Silicon and Intel apps and verify Zero-Demo
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          mkdir -p "${RUNNER_TEMP}/macos-out"
+          for arch in arm64 x64; do
+            case "$arch" in
+              arm64) target=aarch64-apple-darwin ;;
+              x64) target=x86_64-apple-darwin ;;
+            esac
+            pnpm --filter @powlshaw/client tauri build --target "$target" --bundles app
+            apps=(apps/client/src-tauri/target/"$target"/release/bundle/macos/*.app)
+            test "${#apps[@]}" -eq 1
+            test -d "${apps[0]}"
+            ditto -c -k --sequesterRsrc --keepParent "${apps[0]}" "${RUNNER_TEMP}/macos-out/PowlShaw-v${VERSION}-macos-${arch}.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-macos
+          path: ${{ runner.temp }}/macos-out/*
+          if-no-files-found: error
+
+  build-linux:
+    needs: [prepare, gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux WebKitGTK & Packaging Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - name: Build Linux Tauri v2 DEB & Verify Zero-Demo
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm --filter @powlshaw/client tauri build --bundles deb
+          mkdir -p "${RUNNER_TEMP}/linux-out"
+          deb="$(find apps/client/src-tauri/target/release/bundle/deb -name '*.deb' | head -n 1)"
+          test -s "$deb"
+          cp "$deb" "${RUNNER_TEMP}/linux-out/PowlShaw-v${VERSION}-linux-amd64.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-linux
+          path: ${{ runner.temp }}/linux-out/*
+          if-no-files-found: error
+
+  build-ios:
+    needs: [prepare, gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'apple' || needs.prepare.outputs.platform == 'ios'
+    runs-on: ${{ needs.prepare.outputs.macos_runner }}
+    timeout-minutes: 40
+    env:
+      pnpm_config_enable_global_virtual_store: "false"
+      pnpm_config_verify_deps_before_run: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - run: pnpm install --frozen-lockfile
+      - name: Build Client Dist & Unsigned iOS IPA
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          # Xcode's Build Rust Code phase can drop the job's pnpm environment.
+          sed -i '.ios-ci' -e '/^verifyDepsBeforeRun:/d' -e '/^enableGlobalVirtualStore:/d' pnpm-workspace.yaml
+          trap 'mv pnpm-workspace.yaml.ios-ci pnpm-workspace.yaml' EXIT
+          printf '\nverifyDepsBeforeRun: false\nenableGlobalVirtualStore: false\n' >> pnpm-workspace.yaml
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm --filter @powlshaw/client tauri ios init --ci
+          pnpm --filter @powlshaw/client tauri ios build --ci --no-sign --target aarch64
+          mkdir -p "${RUNNER_TEMP}/ios-out"
+          ipa_src="$(find apps/client/src-tauri/gen/apple/build -name '*.ipa' | head -n 1)"
+          if [[ -z "$ipa_src" || ! -s "$ipa_src" ]]; then
+            echo "::error::Tauri iOS build produced no unsigned IPA" >&2
+            exit 1
+          fi
+          ipa="${RUNNER_TEMP}/ios-out/PowlShaw-v${VERSION}-ios-unsigned.ipa"
+          cp "$ipa_src" "$ipa"
+          unpack="$(mktemp -d)"
+          unzip -q "$ipa" -d "$unpack"
+          python3 - "$unpack" <<'PY'
+          import plistlib
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          apps = list(Path(sys.argv[1], "Payload").glob("*.app"))
+          if len(apps) != 1:
+              sys.exit("::error::Expected exactly one app in the IPA")
+          app = apps[0]
+          with (app / "Info.plist").open("rb") as stream:
+              info = plistlib.load(stream)
+          schemes = [scheme for entry in info.get("CFBundleURLTypes", [])
+                     for scheme in entry.get("CFBundleURLSchemes", [])]
+          if "com.powlshaw.app" not in schemes:
+              sys.exit("::error::Missing com.powlshaw.app URL scheme in IPA")
+          executable = info["CFBundleExecutable"]
+          binary = app / executable
+          if Path(executable).name != executable or not binary.is_file() or binary.is_symlink():
+              sys.exit("::error::Invalid IPA executable")
+          subprocess.run(["xcrun", "lipo", str(binary), "-verify_arch", "arm64"], check=True)
+          PY
+          test -s "$ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-ios
+          path: ${{ runner.temp }}/ios-out/*-ios-unsigned.ipa
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, gates, build-android, build-windows, build-macos, build-linux, build-ios]
+    # Serialize both same-tag updates and the repository-wide latest decision.
+    concurrency: client-v3-publish
+    permissions:
+      contents: write
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.gates.result == 'success' &&
+      needs.prepare.outputs.should_release == 'true' &&
+      (
+        (needs.prepare.outputs.platform == 'android' && needs.build-android.result == 'success') ||
+        (needs.prepare.outputs.platform == 'windows' && needs.build-windows.result == 'success') ||
+        (needs.prepare.outputs.platform == 'macos' && needs.build-macos.result == 'success') ||
+        (needs.prepare.outputs.platform == 'linux' && needs.build-linux.result == 'success') ||
+        (needs.prepare.outputs.platform == 'ios' && needs.build-ios.result == 'success') ||
+        (needs.prepare.outputs.platform == 'apple' &&
+          needs.build-macos.result == 'success' && needs.build-ios.result == 'success') ||
+        (needs.prepare.outputs.platform == 'all' &&
+          needs.build-android.result == 'success' &&
+          needs.build-windows.result == 'success' &&
+          needs.build-macos.result == 'success' &&
+          needs.build-linux.result == 'success' &&
+          needs.build-ios.result == 'success')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download distributable platform artifacts only
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "powlshaw-v3-{android,windows,macos,linux,ios}"
+          path: downloaded-artifacts
+      - name: Assemble release assets, SHA-256 checksums, and release notes
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PLATFORM: ${{ needs.prepare.outputs.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          # Require every selected download and record the full manifest for promotion.
+          echo SHA256SUMS.txt > expected-assets.txt
+          require_asset() {
+            local file="downloaded-artifacts/powlshaw-v3-$1/PowlShaw-v${VERSION}-$2"
+            echo "${file##*/}" >> expected-assets.txt
+            if [[ "$PLATFORM" != all && "$PLATFORM" != "$1" ]]; then
+              [[ "$PLATFORM" == apple && ( "$1" == macos || "$1" == ios ) ]] || return 0
+            fi
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              echo "::error::Missing or empty release asset: $file" >&2
+              exit 1
+            fi
+            cp "$file" release-assets/
+          }
+          require_asset android android-arm64-release.apk
+          require_asset android android-release.apk
+          require_asset android android-release.aab
+          require_asset windows windows-x64-setup.exe
+          require_asset linux linux-amd64.deb
+          require_asset macos macos-arm64.zip
+          require_asset macos macos-x64.zip
+          require_asset ios ios-unsigned.ipa
+          test -n "$(ls -A release-assets)"
+          ls -lh release-assets
+          if compgen -G 'release-assets/*debug*' >/dev/null; then
+            echo "::error::Refusing to publish debug artifact in GitHub Release" >&2
+            exit 1
+          fi
+          (cd release-assets && sha256sum *) > SHA256SUMS.txt
+          if gh release view "$TAG" --json assets > existing-release.json; then
+            echo "existing=true" >> "$GITHUB_OUTPUT"
+            if [[ "$PLATFORM" != all ]]; then
+              # Keep only live assets not replaced by this run. Older uploads may lack a GitHub digest.
+              jq -r '.assets[] | select(.name != "SHA256SUMS.txt") | [.name, .digest] | @tsv' \
+                existing-release.json > existing-assets.tsv
+              while IFS=$'\t' read -r name digest; do
+                [[ -f "release-assets/$name" ]] && continue
+                if [[ "$digest" == sha256:* ]]; then
+                  hash="${digest#sha256:}"
+                else
+                  if [[ ! -f previous-sums.txt ]]; then
+                    gh release download "$TAG" --pattern SHA256SUMS.txt --output previous-sums.txt
+                  fi
+                  hash="$(awk -v name="$name" 'substr($0, 67) == name { print $1 }' previous-sums.txt)"
+                fi
+                if [[ ! "$hash" =~ ^[[:xdigit:]]{64}$ ]]; then
+                  echo "::error::Missing or invalid SHA-256 for retained asset $name" >&2
+                  exit 1
+                fi
+                printf '%s  %s\n' "$hash" "$name" >> SHA256SUMS.txt
+              done < existing-assets.tsv
+            fi
+          fi
+          LC_ALL=C sort -k2 SHA256SUMS.txt > release-assets/SHA256SUMS.txt
+
+          cat <<EOF > release-notes.md
+          ## 破晓 PowlShaw 全平台阅读器 v${VERSION}（Tauri v2）
+
+          - **线上站点**：\`https://powlshaw.com\`
+          - **应用包名**：\`com.powlshaw.app\`
+          - **Android 签名状态**：正式签名（16 KiB 页对齐），可直接覆盖升级 \`v0.3.0\`（自动清零旧版演示书并脱锚保留真实笔记）
+          - **iOS 构建状态**：未签名 IPA，需使用 AltStore / SideStore / Sideloadly / TrollStore 签名侧载
+          - **Android 安装** 现代手机优先下载 \`PowlShaw-v${VERSION}-android-arm64-release.apk\`。架构不确定或不兼容时使用通用包 \`PowlShaw-v${VERSION}-android-release.apk\`。\`PowlShaw-v${VERSION}-android-release.aab\` 供应用商店分发。
+          - **macOS 安装** Apple Silicon 请选择 \`PowlShaw-v${VERSION}-macos-arm64.zip\`，Intel 请选择 \`PowlShaw-v${VERSION}-macos-x64.zip\`。
+          - **其他桌面端** Windows x64（NSIS 安装包）、Linux amd64（DEB）
+
+          ### 核心更新亮点（v${VERSION}）
+          $(node -e 'const r = require("./apps/web/src/config/mobile-releases/" + process.env.VERSION + ".json"); for (const line of r.highlights) console.log("- " + line)')
+
+          [完整更新日志](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md)
+
+          ### 文件校验（SHA-256）
+          \`\`\`
+          $(cat release-assets/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXISTING_RELEASE: ${{ steps.assets.outputs.existing }}
+          PLATFORM: ${{ needs.prepare.outputs.platform }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Only a new branch release may create a tag. Peel annotated tags to their commit.
+          tag_ref="refs/tags/$TAG"
+          remote_tag="$(git ls-remote --refs origin "$tag_ref")"
+          if [[ -n "$remote_tag" || "$EXISTING_RELEASE" == true || "$GITHUB_REF_TYPE" == tag ]]; then
+            git fetch --no-tags --depth=1 origin "$tag_ref"
+            tag_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::$TAG points to $tag_sha, but this build is $GITHUB_SHA" >&2
+              exit 1
+            fi
+          fi
+          if [[ "$EXISTING_RELEASE" == true ]]; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" --title "破晓 PowlShaw App v${VERSION}" --notes-file release-notes.md
+          else
+            gh release create "${TAG}" --target "$GITHUB_SHA" release-assets/* \
+              --title "破晓 PowlShaw App v${VERSION}" \
+              --notes-file release-notes.md \
+              --latest=false
+          fi
+
+          # A partial upload can complete a previous run. Check the actual published set.
+          gh release view "$TAG" --json assets,isDraft,isPrerelease > published.json
+          gh release list --limit 100 --json tagName,isLatest > releases.json
+          promote="$(python3 - "$TAG" "$PLATFORM" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          def version(tag):
+              match = re.fullmatch(r"(?:app-)?v?(\d+)\.(\d+)\.(\d+)", tag)
+              if not match:
+                  sys.exit("::error::Cannot compare release versions safely")
+              return tuple(map(int, match.groups()))
+
+          published = json.loads(Path("published.json").read_text())
+          expected = set(Path("expected-assets.txt").read_text().splitlines())
+          uploaded = {asset["name"] for asset in published["assets"]
+                      if asset["size"] > 0 and asset["state"].lower() == "uploaded"}
+          missing = expected - uploaded
+          selected = {path.name for path in Path("release-assets").iterdir() if path.is_file()}
+          failed = missing if sys.argv[2] == "all" else selected - uploaded
+          if failed:
+              sys.exit("::error::Missing uploaded assets: " + ", ".join(sorted(failed)))
+          if missing or published["isDraft"] or published["isPrerelease"]:
+              sys.exit(0)
+          releases = json.loads(Path("releases.json").read_text())
+          current = next((entry["tagName"] for entry in releases if entry["isLatest"]), None)
+          if current is None and len(releases) == 100:
+              sys.exit("::error::Cannot determine latest from the release list")
+          candidate = version(sys.argv[1])
+          if current is None or candidate > version(current):
+              print("yes")
+          PY
+          )"
+          if [[ "$promote" == yes ]]; then
+            gh release edit "$TAG" --latest
+          fi

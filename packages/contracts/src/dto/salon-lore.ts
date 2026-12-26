@@ -1,4 +1,5 @@
 import type { SalonChannel, SalonPostRow, SalonReplyRow } from "../entities/salon-lore.ts";
+import type { PublicAccountBadgeDto } from "./identity.ts";
 
 /**
  * Public DTOs for `08` Salon (`NOTES` / `THREADS`).
@@ -44,10 +45,13 @@ export interface PublicSalonPostDto {
   proposalStatus: SalonPostRow["proposal_status"];
   title: string | null;
   displayName: string;
+  readonly publicProfile?: PublicAccountBadgeDto;
   postedOn: string;
   bodyHtml: string | null;
   quote: PublicSalonQuoteDto | null;
   referencedWorks: readonly SalonWorkMicroCardDto[];
+  /** Optional per-work editorial note keyed by public work slug (never exposes internal work_id). */
+  collectionNotes?: Readonly<Record<string, string>>;
   isPinned: boolean;
   isCollapsed: boolean;
   isDeleted: boolean;
@@ -76,6 +80,7 @@ export function toPublicSalonPostDto(
   row: SalonPostRow,
   source?: PublicSalonQuoteSource,
   referencedWorks: readonly SalonWorkMicroCardDto[] = [],
+  collectionNotes?: Readonly<Record<string, string>>,
 ): PublicSalonPostDto | null {
   if (!isPublicSalonPost(row, source)) return null;
 
@@ -104,6 +109,9 @@ export function toPublicSalonPostDto(
     bodyHtml: hideBody || isLegacyQuotePost ? null : row.body_html,
     quote,
     referencedWorks: hideBody ? [] : referencedWorks.filter((card) => isSafePublicSlug(card.slug)),
+    ...(hideBody || !collectionNotes || Object.keys(collectionNotes).length === 0
+      ? {}
+      : { collectionNotes }),
     isPinned: row.is_pinned === 1,
     isCollapsed,
     isDeleted,
@@ -114,6 +122,7 @@ export function toPublicSalonPostDto(
 
 export interface PublicSalonReplyDto {
   displayName: string;
+  readonly publicProfile?: PublicAccountBadgeDto;
   contentHtml: string;
 }
 

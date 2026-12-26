@@ -1,0 +1,506 @@
+name: Mobile App Release (Android & iOS)
+
+on:
+  push:
+    tags:
+      - "app-v0.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 0.2.0)"
+        required: false
+        default: ""
+      server_url:
+        description: "Override online PowlShaw origin (default: https://powlshaw.com)"
+        required: false
+        default: "https://powlshaw.com"
+      platform:
+        description: "Target platform(s) to build"
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+        default: all
+      ios_runner:
+        description: "GitHub macOS runner image for iOS build"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
+        default: macos-15-intel
+      publish_release:
+        description: "Create or update a GitHub Release"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  POWLSHAW_APP_URL: ${{ github.event.inputs.server_url || 'https://powlshaw.com' }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      tag: ${{ steps.meta.outputs.tag }}
+      platform: ${{ steps.meta.outputs.platform }}
+      ios_runner: ${{ steps.meta.outputs.ios_runner }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        env:
+          INPUT_VER: ${{ github.event.inputs.version }}
+          INPUT_PLATFORM: ${{ github.event.inputs.platform }}
+          INPUT_IOS_RUNNER: ${{ github.event.inputs.ios_runner }}
+          INPUT_PUBLISH_RELEASE: ${{ github.event.inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#app-v}"
+            TAG="${GITHUB_REF_NAME}"
+            PLATFORM="all"
+            IOS_RUNNER="macos-15-intel"
+            SHOULD_RELEASE="true"
+          else
+            if [[ -n "${INPUT_VER}" ]]; then
+              VERSION="${INPUT_VER#v}"
+            else
+              VERSION="$(node -p 'require("./apps/mobile/package.json").version')"
+            fi
+            TAG="app-v${VERSION}"
+            PLATFORM="${INPUT_PLATFORM:-all}"
+            IOS_RUNNER="${INPUT_IOS_RUNNER:-macos-15-intel}"
+            SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
+          fi
+
+          if [[ ! "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Invalid semver version: ${VERSION}" >&2
+            exit 1
+          fi
+          MAJOR=$((10#${BASH_REMATCH[1]}))
+          MINOR=$((10#${BASH_REMATCH[2]}))
+          PATCH=$((10#${BASH_REMATCH[3]}))
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          if (( VERSION_CODE < 1 )); then
+            VERSION_CODE=1
+          fi
+
+          case "${PLATFORM}" in
+            all|android|ios) ;;
+            *) echo "Invalid platform: ${PLATFORM}" >&2; exit 1 ;;
+          esac
+          case "${IOS_RUNNER}" in
+            macos-15-intel|macos-15|macos-latest) ;;
+            *) echo "Invalid ios_runner: ${IOS_RUNNER}" >&2; exit 1 ;;
+          esac
+          case "${SHOULD_RELEASE}" in
+            true|false) ;;
+            *) echo "Invalid publish_release: ${SHOULD_RELEASE}" >&2; exit 1 ;;
+          esac
+
+          if [[ "$SHOULD_RELEASE" == true ]]; then
+            test "$(node -p 'require("./apps/mobile/package.json").version')" = "$VERSION"
+            test "$(node -p 'require("./apps/web/src/config/mobile-releases/" + process.argv[1] + ".json").version' "$VERSION")" = "$VERSION"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "platform=${PLATFORM}" >> "$GITHUB_OUTPUT"
+          echo "ios_runner=${IOS_RUNNER}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+  v2-gates:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run V2.3 contrast, font, vector asset and TypeScript checks
+        run: |
+          node apps/web/scripts/verify-tokens-contrast.mjs
+          node apps/mobile/scripts/verify-mobile-fonts.mjs
+          node apps/mobile/scripts/verify-mobile-assets.mjs
+          pnpm --filter @powlshaw/mobile typecheck
+
+  build-android:
+    env:
+      POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+      POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    needs: [prepare, v2-gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signed: ${{ steps.sign-check.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - run: pnpm install --frozen-lockfile
+      - name: Build mobile shell and sync Android project
+        env:
+          VITE_GDRIVE_CLIENT_ID: ${{ vars.VITE_GDRIVE_CLIENT_ID }}
+          VITE_ONEDRIVE_CLIENT_ID: ${{ vars.VITE_ONEDRIVE_CLIENT_ID }}
+        run: pnpm --filter @powlshaw/mobile sync:android
+      - name: Detect Android signing secrets
+        id: sign-check
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "${KEYSTORE_B64}" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            printf '%s' "${KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/powlshaw-release.jks"
+          else
+            if [[ "${{ needs.prepare.outputs.should_release }}" == true ]]; then
+              echo "::error::Release signing key unavailable"
+              exit 1
+            fi
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Android APK (and AAB when signed)
+        working-directory: apps/mobile/android
+        env:
+          POWLSHAW_KEYSTORE_FILE: ${{ runner.temp }}/powlshaw-release.jks
+          POWLSHAW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          POWLSHAW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          POWLSHAW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --no-daemon
+          mkdir -p "${RUNNER_TEMP}/android-out"
+          if [[ "${{ steps.sign-check.outputs.signed }}" == "true" ]]; then
+            ./gradlew assembleRelease bundleRelease --no-daemon
+            apk=app/build/outputs/apk/release/app-release.apk
+            tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+            "$tools/apksigner" verify --print-certs "$apk"
+            "$tools/zipalign" -c -P 16 -v 4 "$apk"
+            "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.powlshaw.app' versionCode='${POWLSHAW_VERSION_CODE}' versionName='${POWLSHAW_VERSION_NAME}'"
+            jarsigner -verify app/build/outputs/bundle/release/app-release.aab
+            cp app/build/outputs/apk/release/app-release.apk \
+              "${RUNNER_TEMP}/android-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-android-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab \
+              "${RUNNER_TEMP}/android-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-android-release.aab"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk \
+              "${RUNNER_TEMP}/android-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-android-debug.apk"
+          fi
+          rm -f "${RUNNER_TEMP}/powlshaw-release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: ${{ runner.temp }}/android-out/*
+          if-no-files-found: error
+
+  build-ios:
+    env:
+      POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+      POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    needs: [prepare, v2-gates]
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'ios'
+    runs-on: ${{ needs.prepare.outputs.ios_runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Select latest installed Xcode 26
+        run: |
+          xcode="$(python3 - <<'PY'
+          import pathlib, re
+          versions = {}
+          for app in pathlib.Path("/Applications").glob("Xcode_26*.app"):
+              match = re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", app.name)
+              if match and (app / "Contents/Developer").is_dir():
+                  versions[tuple(map(int, match[1].split(".")))] = app
+          print(versions[max(versions)] if versions else "")
+          PY
+          )"
+          if [[ -n "$xcode" ]]; then
+            echo "Selecting $xcode"
+            sudo xcode-select -s "$xcode/Contents/Developer"
+          else
+            echo "Xcode 26 unavailable. Keeping runner default $(xcode-select -p)"
+          fi
+      - name: Build mobile shell and sync iOS project
+        env:
+          VITE_GDRIVE_CLIENT_ID: ${{ vars.VITE_GDRIVE_CLIENT_ID }}
+          VITE_ONEDRIVE_CLIENT_ID: ${{ vars.VITE_ONEDRIVE_CLIENT_ID }}
+        run: pnpm --filter @powlshaw/mobile sync:ios
+      - name: Build unsigned iOS IPA via Xcode + SPM
+        working-directory: apps/mobile/ios/App
+        run: |
+          xcodebuild -version
+          mkdir -p "${RUNNER_TEMP}/ios-out"
+          if [[ -d "App.xcworkspace" ]]; then
+            BUILD_TARGET=(-workspace App.xcworkspace)
+          else
+            BUILD_TARGET=(-project App.xcodeproj)
+          fi
+
+          xcodebuild "${BUILD_TARGET[@]}" \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${RUNNER_TEMP}/PowlShaw.xcarchive" \
+            MARKETING_VERSION="${POWLSHAW_VERSION_NAME}" \
+            CURRENT_PROJECT_VERSION="${POWLSHAW_VERSION_CODE}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+
+          mkdir -p "${RUNNER_TEMP}/ipa/Payload"
+          cp -R "${RUNNER_TEMP}/PowlShaw.xcarchive/Products/Applications/App.app" \
+            "${RUNNER_TEMP}/ipa/Payload/App.app"
+          (cd "${RUNNER_TEMP}/ipa" && zip -qry \
+            "${RUNNER_TEMP}/ios-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          path: ${{ runner.temp }}/ios-out/*
+          if-no-files-found: error
+
+  build-ios-fallback:
+    env:
+      POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+      POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    needs: [prepare, v2-gates, build-ios]
+    if: >-
+      always() &&
+      needs.v2-gates.result == 'success' &&
+      (needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'ios') &&
+      needs.build-ios.result != 'success' &&
+      needs.build-ios.result != 'skipped'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Select latest installed Xcode 26
+        run: |
+          xcode="$(python3 - <<'PY'
+          import pathlib, re
+          versions = {}
+          for app in pathlib.Path("/Applications").glob("Xcode_26*.app"):
+              match = re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", app.name)
+              if match and (app / "Contents/Developer").is_dir():
+                  versions[tuple(map(int, match[1].split(".")))] = app
+          print(versions[max(versions)] if versions else "")
+          PY
+          )"
+          if [[ -n "$xcode" ]]; then
+            echo "Selecting $xcode"
+            sudo xcode-select -s "$xcode/Contents/Developer"
+          else
+            echo "Xcode 26 unavailable. Keeping runner default $(xcode-select -p)"
+          fi
+      - name: Build mobile shell and sync iOS project
+        env:
+          VITE_GDRIVE_CLIENT_ID: ${{ vars.VITE_GDRIVE_CLIENT_ID }}
+          VITE_ONEDRIVE_CLIENT_ID: ${{ vars.VITE_ONEDRIVE_CLIENT_ID }}
+        run: pnpm --filter @powlshaw/mobile sync:ios
+      - name: Build unsigned iOS IPA via Xcode + SPM (fallback runner)
+        working-directory: apps/mobile/ios/App
+        run: |
+          xcodebuild -version
+          mkdir -p "${RUNNER_TEMP}/ios-out"
+          if [[ -d "App.xcworkspace" ]]; then
+            BUILD_TARGET=(-workspace App.xcworkspace)
+          else
+            BUILD_TARGET=(-project App.xcodeproj)
+          fi
+
+          xcodebuild "${BUILD_TARGET[@]}" \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${RUNNER_TEMP}/PowlShaw.xcarchive" \
+            MARKETING_VERSION="${POWLSHAW_VERSION_NAME}" \
+            CURRENT_PROJECT_VERSION="${POWLSHAW_VERSION_CODE}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+
+          mkdir -p "${RUNNER_TEMP}/ipa/Payload"
+          cp -R "${RUNNER_TEMP}/PowlShaw.xcarchive/Products/Applications/App.app" \
+            "${RUNNER_TEMP}/ipa/Payload/App.app"
+          (cd "${RUNNER_TEMP}/ipa" && zip -qry \
+            "${RUNNER_TEMP}/ios-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          path: ${{ runner.temp }}/ios-out/*
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, v2-gates, build-android, build-ios, build-ios-fallback]
+    permissions:
+      contents: write
+    if: >-
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      needs.v2-gates.result == 'success' &&
+      needs.prepare.outputs.should_release == 'true' &&
+      (needs.prepare.outputs.platform == 'ios' || needs.build-android.result == 'success') &&
+      (needs.prepare.outputs.platform == 'android' || needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Android artifacts (when built)
+        if: needs.build-android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: android-artifacts
+          path: release-assets
+      - name: Download iOS artifacts (when built)
+        if: needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-artifacts
+          path: release-assets
+      - name: Merge existing release assets and refresh SHA-256 checksums
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PLATFORM: ${{ needs.prepare.outputs.platform }}
+          SERVER_URL: ${{ env.POWLSHAW_APP_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p existing-assets
+          if existing_assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[].name' 2>&1)"; then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$existing_assets" == *"(HTTP 404)"* ]]; then
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+            existing_assets=""
+          else
+            echo "$existing_assets" >&2
+            exit 1
+          fi
+
+          # Only reuse the unrequested platform for checksums. Never upload it again.
+          has_apk=false
+          has_ipa=false
+          for asset in android-release.apk android-release.aab ios-unsigned.ipa; do
+            file="PowlShaw-v${VERSION}-${asset}"
+            dir=release-assets
+            case "${PLATFORM}:${asset}" in
+              android:ios-*|ios:android-*)
+                grep -Fxq -- "$file" <<< "$existing_assets" || continue
+                dir=existing-assets
+                gh release download "${TAG}" --dir "$dir" --pattern "$file" >&2
+                ;;
+            esac
+            test -s "${dir}/${file}" || { echo "::error::Missing ${file}" >&2; exit 1; }
+            (cd "${dir}" && sha256sum "${file}")
+            case "$asset" in
+              *.apk) has_apk=true ;;
+              *.ipa) has_ipa=true ;;
+            esac
+          done > release-assets/SHA256SUMS.txt
+          if compgen -G 'release-assets/*debug*' >/dev/null; then exit 1; fi
+
+          cat <<EOF > release-notes.md
+          ## 破晓 PowlShaw 移动客户端 v${VERSION}
+
+          - **线上站点**：\`${SERVER_URL}\`
+          - **应用包名**：\`com.powlshaw.app\`
+
+          ### 核心更新亮点（v${VERSION}）
+          $(node -e 'const r = require("./apps/web/src/config/mobile-releases/" + process.env.VERSION + ".json"); for (const line of r.highlights) console.log("- " + line)')
+
+          [完整更新日志](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md)
+
+          ### 下载与安装说明
+          EOF
+
+          if [[ "$has_apk" == true ]]; then
+            cat <<EOF >> release-notes.md
+          #### Android（安卓）
+          - **Android 签名状态**：正式签名，可覆盖升级
+          1. 下载 \`PowlShaw-v${VERSION}-android-release.apk\` 直接安装或覆盖升级（保留原有登录态与离线书架）。
+          2. 首次安装如提示未知来源，请允许浏览器/文件管理器安装。
+          EOF
+          fi
+
+          if [[ "$has_ipa" == true ]]; then
+            cat <<EOF >> release-notes.md
+          #### iOS（苹果）
+          - **iOS 构建状态**：未签名 IPA，需自行签名侧载
+          - **侧载安装**：下载 \`PowlShaw-v${VERSION}-ios-unsigned.ipa\`，使用 **AltStore / SideStore / Sideloadly / TrollStore / LiveContainer** 签名安装。
+          - **免侧载主屏安装（推荐普通 iOS 用户）**：使用 Safari 打开 \`${SERVER_URL}\`，点击底部分享图标 → **「添加到主屏幕」**，即可从主屏访问网页版。
+          EOF
+          fi
+
+          cat <<EOF >> release-notes.md
+          ### 文件校验（SHA-256）
+          \`\`\`
+          $(cat release-assets/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_EXISTS: ${{ steps.merge.outputs.release_exists }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_EXISTS" == true ]]; then
+            gh release edit "${TAG}" --title "破晓 PowlShaw App v${VERSION}" --notes-file release-notes.md
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" --target "$GITHUB_SHA" release-assets/* \
+              --title "破晓 PowlShaw App v${VERSION}" \
+              --notes-file release-notes.md
+          fi

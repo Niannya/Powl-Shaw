@@ -1,0 +1,38 @@
+/* Preset 4: dossier_archive — Contemporary archival dossier typography (`04 §4 R1`) */
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="dossier_archive"]
+  .ps-work-body {
+  font-family: var(--ws-body-font, var(--font-body-serif));
+  line-height: 1.84;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="dossier_archive"]
+  .ps-work-body
+  h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+  margin-block: calc(1.5 * var(--lh)) calc(0.6 * var(--lh));
+  border-bottom: 1px solid var(--border-control);
+  padding-bottom: 0.35rem;
+  font-family: var(--font-ui);
+  font-size: 0.94em;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ws-ink);
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="dossier_archive"]
+  .ps-work-body
+  blockquote {
+  margin-inline: 0;
+  border-left: 2px solid var(--border-control);
+  background-color: var(--bg-whisper);
+  padding: 0.75rem 1rem;
+  font-family: var(--font-ui);
+  font-size: 0.9em;
+}

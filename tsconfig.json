@@ -1,8 +1,12 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
     "paths": {
+      "@/*": ["./apps/client/src/*", "./apps/web/src/*"],
       "@powlshaw/contracts": ["./packages/contracts/src/index.ts"],
+      "@powlshaw/reader-core": ["./packages/reader-core/src/index.ts"],
+      "@powlshaw/reader-foliate": ["./packages/reader-foliate/src/index.ts"],
       "@powlshaw/asset-pipeline": ["./tools/asset-pipeline/src/index.ts"]
     }
   },

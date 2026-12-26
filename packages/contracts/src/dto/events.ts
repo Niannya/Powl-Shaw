@@ -78,10 +78,24 @@ export interface EventDto {
   coverNumeral: string | null;
   /** Optional `/salon/threads/[id]` Creator Talk summary thread reference (`05 §3.1`, `D75`). */
   talkSummaryThreadId: string | null;
+  intakeOpen?: boolean;
+  reviewOpen?: boolean;
+  parentEventId?: string | null;
   errata: EventErratumDto[];
 }
 
 export function toEventDto(row: EventRow): EventDto {
+  const takenDown = row.taken_down_at !== null && row.taken_down_at !== undefined;
+  const intakeOpen =
+    !takenDown &&
+    (row.intake_open !== null && row.intake_open !== undefined
+      ? row.intake_open !== 0
+      : row.status === "writing" || row.status === "review");
+  const reviewOpen =
+    !takenDown &&
+    (row.review_open !== null && row.review_open !== undefined
+      ? row.review_open === 1
+      : row.status === "writing" || row.status === "review" || row.status === "talk");
   return {
     slug: row.slug,
     title: row.title,
@@ -95,6 +109,9 @@ export function toEventDto(row: EventRow): EventDto {
     emblemAssetKey: row.emblem_asset_key,
     coverNumeral: row.cover_numeral,
     talkSummaryThreadId: extractTalkSummaryThreadId(row.capabilities_config_json),
+    intakeOpen,
+    reviewOpen,
+    parentEventId: row.parent_event_id ?? null,
     errata: row.status === "archived" ? toErrataDtos(row.errata_log_json) : [],
   };
 }
@@ -158,10 +175,9 @@ export type EventSubmissionDto =
       resultLabel: string | null;
     };
 
-/** The caller filters and stably shuffles blind rows by the required hash, never by time. */
 export function toEventSubmissionDto(
   row: EventSubmissionRow,
-  work: EventListingWork & { title: string; isRevealed: boolean },
+  work: EventListingWork & { title: string; isRevealed?: boolean },
   audience: EventListingAudience,
 ): EventSubmissionDto | null {
   const access = listingAccess(work.visibility, audience);
@@ -176,7 +192,7 @@ export function toEventSubmissionDto(
     kind: "work",
     workSlug: work.slug,
     title: work.title,
-    advancementStatus: work.isRevealed ? row.advancement_status : "none",
-    resultLabel: work.isRevealed ? row.manual_result_label : null,
+    advancementStatus: row.advancement_status,
+    resultLabel: row.manual_result_label,
   };
 }

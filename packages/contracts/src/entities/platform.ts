@@ -4,6 +4,7 @@ type SqlFlag = 0 | 1;
 
 /** Active V6.0 upload purposes (dormant `"lore_media"` is forbidden in V6.0 runtime actions per `D73`). */
 export const ACTIVE_UPLOAD_PURPOSES = [
+  "avatar",
   "work_docx",
   "work_media",
   "work_pdf",
@@ -24,7 +25,7 @@ export const ACTIVE_SEARCH_DOC_TYPES = [
 export type ActiveSearchDocType = (typeof ACTIVE_SEARCH_DOC_TYPES)[number];
 
 /** Active V6.0 media owner types (dormant `"lore"` is never emitted in V6.0 per `D73`). */
-export const ACTIVE_MEDIA_OWNER_TYPES = ["work", "reading_book", "private_drawer"] as const;
+export const ACTIVE_MEDIA_OWNER_TYPES = ["work", "reading_book", "private_drawer", "user"] as const;
 export type ActiveMediaOwnerType = (typeof ACTIVE_MEDIA_OWNER_TYPES)[number];
 
 export interface SiteSettingRow {
@@ -105,7 +106,7 @@ export interface MediaAssetRow {
   scope: "published" | "draft_only";
   chapter_index: number | null;
   is_bright: SqlFlag;
-  status: "staged" | "active";
+  status: "staged" | "active" | "deleted";
   uploaded_by_user_id: string | null;
   created_at: string;
   updated_at: string;
@@ -115,22 +116,58 @@ export interface ActionRateLimitRow {
   scope_key: string;
   /** `"vote_cast"` is retained at storage schema level (`01 §5.2–5.7`) for D73 zero-migration dormancy. */
   action_type:
+    | "auth_register"
+    | "auth_register_untrusted"
+    | "auth_login"
+    | "auth_reset"
+    | "auth_reset_untrusted"
+    | "auth_change_password"
+    | "admin_reset_code"
     | "askbox_submit"
     | "askbox_submit_target"
     | "askbox_reply"
     | "comment_create"
+    | "work_comment"
     | "review_write"
+    | "review_second"
     | "postscript_create"
     | "bubble_write"
+    | "bubble_reply"
+    | "bubble_withdraw"
+    | "bubble_reaction"
+    | "reading_bubble_reveal"
     | "salon_write"
+    | "salon_post"
+    | "salon_post_update"
+    | "salon_reply"
+    | "salon_delete"
     | "work_save"
     | "work_draft_save"
+    | "work_publish"
+    | "work_withdraw"
+    | "work_preview"
     | "upload_presign"
     | "work_mark"
+    | "claim_submit"
     | "vote_cast"
-    | "report_submit";
+    | "report_submit"
+    | "author_profile_update"
+    | "avatar_upload"
+    | "pen_name_write"
+    | "rss_token_rotate"
+    | "bookmark_write";
   hit_count: number;
   window_started_at: string;
   expires_at: string;
   updated_at: string;
+}
+
+export interface AdminAuditLogRow {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string;
+  metadata_json: string;
+  created_at: string;
 }

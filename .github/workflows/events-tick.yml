@@ -1,0 +1,44 @@
+name: events-tick
+
+# 01 §6 / 05 §5.4 — the durable driver for GET /api/internal/cron/events-tick.
+# The route owns deadline/reminder advancement, the `submitted_sealed` release and
+# the `works.needs_search_reindex` fallback drain; `after()` is only the fast path.
+# GitHub may disable a schedule after long inactivity; monitor this workflow.
+# GitHub cron is best-effort (runs can be delayed or dropped under load). The
+# deployment-side equivalent without a new platform is any scheduler that issues
+# `GET /api/internal/cron/events-tick` with `Authorization: Bearer $CRON_SECRET`
+# (for example a Chengdu node crontab); Vercel Cron alone cannot attach the
+# bearer header that the route contract requires.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: events-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Advance events tick
+        env:
+          EVENTS_TICK_URL: ${{ secrets.EVENTS_TICK_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EVENTS_TICK_URL}" ] || [ -z "${CRON_SECRET}" ]; then
+            echo "::error::EVENTS_TICK_URL and CRON_SECRET must be configured"
+            exit 1
+          fi
+          response="$(curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --max-time 30 \
+            --request GET \
+            --header "Authorization: Bearer ${CRON_SECRET}" \
+            "${EVENTS_TICK_URL%/}/api/internal/cron/events-tick")"
+          printf '%s\n' "${response}"

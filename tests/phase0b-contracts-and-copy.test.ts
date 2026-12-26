@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import type { DatabaseHandle } from "../packages/db/src/client.ts";
+import { createP2Database } from "./helpers/p2-db.ts";
 import {
+  ACTIVE_FLEURON_STYLES,
   ALL_WORK_LAYOUTS,
   BINDERY_IMAGE_FETCH_CONCURRENCY,
   cacheLifeForTag,
@@ -16,11 +19,14 @@ import {
   DEFAULT_EPIGRAPH_MAX_CHARS,
   DEFAULT_EPIGRAPH_MIN_CHARS,
   eventCapabilitiesConfigSchema,
+  FLEURON_STYLES,
   FOUNDED_YEAR,
   isCopyOverrideKey,
   LAB_CATALOG_IDS,
+  LEGACY_FLEURON_STYLES,
   maskSpoilerChapterDensity,
   MAX_COPY_OVERRIDE_LENGTH,
+  normalizeFleuronStyle,
   normalizeSafeNextPath,
   PAPER_THEMES,
   PROLOGUE_EPIGRAPH_INIT_SCRIPT,
@@ -47,13 +53,62 @@ import {
   DEFAULT_PROLOGUE_AUDIO_ASSET_KEY,
   formatSiteCopy,
   getSiteCopyByKey,
+  INACTIVE_COPY_KEYS,
   resolveSiteCopy,
   SITE_COPY,
 } from "../apps/web/src/config/site-copy.ts";
 import robots, { AI_TRAINING_USER_AGENTS } from "../apps/web/src/app/robots.ts";
 import { getSitemapEntries } from "../apps/web/src/server/seo/sitemap.ts";
 
+const sitemapDb = vi.hoisted(() => ({ handle: undefined as DatabaseHandle | undefined }));
+vi.mock("../apps/web/src/server/db/index.ts", () => ({
+  getDatabase: async () => {
+    sitemapDb.handle ??= await createP2Database();
+    return sitemapDb.handle;
+  },
+}));
+
+afterAll(() => {
+  sitemapDb.handle?.client.close();
+  sitemapDb.handle = undefined;
+});
+
 describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph pool", () => {
+  it("round-trips all live overrides together without changing archived or default copy", () => {
+    const active = COPY_OVERRIDE_KEYS.filter((key) => !INACTIVE_COPY_KEYS.has(key));
+    const defaults = COPY_OVERRIDE_KEYS.map((key) => getSiteCopyByKey(SITE_COPY, key));
+    const overrides = Object.fromEntries(active.map((key) => [key, "测试 " + key]));
+    const saved = resolveSiteCopy(copyOverridesSchema.parse(overrides));
+    COPY_OVERRIDE_KEYS.forEach((key, index) => {
+      expect(getSiteCopyByKey(saved, key), key).toBe(
+        INACTIVE_COPY_KEYS.has(key) ? defaults[index] : overrides[key],
+      );
+      expect(getSiteCopyByKey(SITE_COPY, key), key).toBe(defaults[index]);
+    });
+  });
+
+  it("resolves independent gallery states and edition labels without altering the defaults", () => {
+    const overrides = {
+      "empty.salonFolios": "散叶为空",
+      "empty.salonFoliosFiltered": "换个条件",
+      "empty.salonNotes": "没有随笔",
+      "empty.salonThreads": "没有讨论",
+      "pages.events.activitiesByEdition": "届次目录",
+      "pages.salon.enterNotesAction": "看随笔",
+      "pages.salon.enterThreadsAction": "看讨论",
+    } as const;
+    const saved = resolveSiteCopy(overrides);
+    for (const key of Object.keys(overrides) as (keyof typeof overrides)[]) {
+      expect(INACTIVE_COPY_KEYS.has(key)).toBe(false);
+      expect(getSiteCopyByKey(saved, key)).toBe(overrides[key]);
+    }
+    const defaults = resolveSiteCopy({});
+    expect(defaults.empty.salonFolios).toBe("暂无动态");
+    expect(defaults.empty.salonThreads).toBe("暂无动态");
+    expect(defaults.pages.events.activitiesByEdition).toBe("按届查找");
+    expect(INACTIVE_COPY_KEYS.has("desk.curator.confirmRevealDanger")).toBe(true);
+  });
+
   it("keeps SITE_COPY leaf paths 1:1 identical with COPY_OVERRIDE_KEYS and covers all 6 namespaces", () => {
     const actualKeys = collectCopyLeafPaths(SITE_COPY as unknown as Record<string, unknown>);
     expect(actualKeys).toEqual([...COPY_OVERRIDE_KEYS]);
@@ -93,8 +148,10 @@ describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph 
     const resolved = resolveSiteCopy(valid);
     expect(resolved.prologue.primaryActionLabel).toBe("推门入集");
     expect(resolved.errors.notFoundTitle).toBe("卷宗未见");
-    expect(SITE_COPY.prologue.primaryActionLabel).toBe("进入质明集");
-    expect(SITE_COPY.prologue.secondaryActionLabel).toBe("空房间");
+    expect(SITE_COPY.prologue.primaryActionLabel).toBe("Fly Me To The Dawn");
+    expect(SITE_COPY.prologue.secondaryActionLabel).toBe("共读室");
+    expect(SITE_COPY.errors.unexpectedErrorTitle).toBe("此门不能从这一侧打开");
+    expect(SITE_COPY.errors.unexpectedErrorDescription).toBe("当前入口未加载，请重试或返回首页。");
     expect(SITE_COPY.prologue.colophonLabel).toBe("POWLSHAW · EST. 2017");
     expect(SITE_COPY.chrome.nav.lab).toBe("实验室");
     expect(SITE_COPY.pages.lab.title).toBe("实验室");
@@ -118,11 +175,12 @@ describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph 
     expect(DEFAULT_CHARTER_MD).toContain("实验室");
   });
 
-  it("locks V6 4 paper themes, 5 zones, 4 skin groups covering 8+2 layouts, 7 lab items, and 6 search groups", () => {
+  it("locks V6 4 paper themes, 5 zones, 4 skin groups covering 8+2 layouts, 6 lab items, and 6 search groups", () => {
     expect(PAPER_THEMES).toEqual(["washi", "porcelain", "dawn", "gallery"]);
     expect(ZONE_IDS).toEqual(["core", "prologue", "salon", "wander", "works"]);
     expect(TRACK_VARIANTS).toEqual(["literary", "fantasy", "scifi", "out_of_comp", "special"]);
-    expect(LAB_CATALOG_IDS).toHaveLength(7);
+    expect(LAB_CATALOG_IDS).toHaveLength(6);
+    expect(LAB_CATALOG_IDS).not.toContain("bp_duel");
     expect(SEARCH_PUBLIC_GROUPS).toEqual([
       "works",
       "authors",
@@ -137,7 +195,43 @@ describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph 
     expect([...groupedLayouts].sort()).toEqual([...ALL_WORK_LAYOUTS].sort());
     expect(SILK_LAYER_RESIZE_DEBOUNCE_MS).toBe(120);
     expect(BINDERY_IMAGE_FETCH_CONCURRENCY).toBe(3);
-    expect(workTypographyConfigSchema.parse({}).shareCustomCssSource).toBe(false);
+
+    expect(ACTIVE_FLEURON_STYLES).toEqual([
+      "cjk_rings",
+      "feather",
+      "twig",
+      "eclipse_phases",
+      "arch_portal",
+    ]);
+    expect(LEGACY_FLEURON_STYLES).toEqual(["ivy", "asterism", "triple_zero"]);
+    expect(FLEURON_STYLES).toEqual([...ACTIVE_FLEURON_STYLES, ...LEGACY_FLEURON_STYLES]);
+
+    const defaultTypography = workTypographyConfigSchema.parse({});
+    expect(defaultTypography.shareCustomCssSource).toBe(false);
+    expect(defaultTypography.fleuronStyle).toBe("cjk_rings");
+
+    for (const style of FLEURON_STYLES) {
+      expect(workTypographyConfigSchema.parse({ fleuronStyle: style }).fleuronStyle).toBe(style);
+    }
+    expect(workTypographyConfigSchema.safeParse({ fleuronStyle: "unknown" }).success).toBe(false);
+
+    expect(normalizeFleuronStyle(undefined)).toBe("cjk_rings");
+    expect(normalizeFleuronStyle(null)).toBe("cjk_rings");
+    expect(normalizeFleuronStyle("triple_zero")).toBe("cjk_rings");
+    expect(normalizeFleuronStyle("cjk-rings")).toBe("cjk_rings");
+    expect(normalizeFleuronStyle("ivy")).toBe("twig");
+    expect(normalizeFleuronStyle("floral")).toBe("twig");
+    expect(normalizeFleuronStyle("asterism")).toBe("eclipse_phases");
+    expect(normalizeFleuronStyle("eclipse-phases")).toBe("eclipse_phases");
+    expect(normalizeFleuronStyle("arch-portal")).toBe("arch_portal");
+    expect(normalizeFleuronStyle("feather")).toBe("feather");
+
+    expect(SITE_COPY.desk.editor.fleuronLabel).toBe("章节尾花");
+    expect(SITE_COPY.desk.editor.fleuronCjkRings).toBe("三连零 〇〇〇");
+    expect(SITE_COPY.desk.editor.fleuronFeather).toBe("孤羽");
+    expect(SITE_COPY.desk.editor.fleuronTwig).toBe("折枝");
+    expect(SITE_COPY.desk.editor.fleuronEclipsePhases).toBe("日蚀");
+    expect(SITE_COPY.desk.editor.fleuronArchPortal).toBe("拱门");
   });
 });
 
@@ -163,6 +257,8 @@ describe("Phase 0c · V6 Composite DTO privacy, D73 capability gate & Action sch
     attachment_keys_json: "[]",
     lore_universe_id: null,
     visibility: "published",
+    folio_listed: 0,
+    folio_status: "completed",
     allow_robots_index: 0,
     needs_search_reindex: 0,
     version: 1,
@@ -536,12 +632,13 @@ describe("Phase 0c · Root layout, CSP scripts, robots.ts, and sitemap.ts baseli
     expect(sitemapShell.trim().split("\n").length).toBeLessThanOrEqual(10);
 
     const entries = await getSitemapEntries();
-    expect(entries.map((e) => new URL(e.url).pathname)).toEqual([
-      "/",
-      "/home",
-      "/about",
-      "/powlshaw",
-      "/events",
-    ]);
+    const paths = entries.map((entry) => new URL(entry.url).pathname);
+    // P3 appends opt-in public works (`/works/<slug>`) and authors
+    // (`/authors/<slug>`) after the frozen static set (D05); everything else
+    // stays out of the sitemap.
+    expect(paths.slice(0, 5)).toEqual(["/", "/home", "/about", "/powlshaw", "/events"]);
+    for (const path of paths.slice(5)) {
+      expect(path).toMatch(/^\/(?:works|authors)\/[a-z0-9-]+$/);
+    }
   });
 });

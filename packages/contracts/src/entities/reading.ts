@@ -22,6 +22,7 @@ export interface MarginBubbleRow {
 export interface MarginBubbleReplyRow {
   id: string;
   bubble_id: string;
+  parent_reply_id?: string | null;
   user_id: string;
   author_id: string | null;
   display_name: string;
@@ -39,6 +40,8 @@ export interface MarginBubbleReactionRow {
 }
 
 export interface ReadingBookRow {
+  deleted_from_status?: ReadingBookRow["status"] | null;
+  deleted_at?: string | null;
   id: string;
   slug: string;
   title: string;
@@ -71,6 +74,12 @@ export interface ReadingEnrollmentRow {
   author_id: string | null;
   last_chapter_index: number;
   last_scroll_paragraph: number;
+  current_chapter_index?: number;
+  current_scroll_paragraph?: number;
+  current_scroll_ratio?: number;
+  last_read_at?: string;
+  reading_seconds?: number;
+  reading_time_through?: number;
   completed_chapters_json: string;
   spoiler_lock_enabled: 0 | 1;
   enrolled_at: string;
@@ -88,6 +97,41 @@ export interface ReadingEssayRow {
   max_spoiler_chapter_index: number | null;
   likes_count: number;
   visibility: "public" | "members_only";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CircleBookListRow {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string;
+  visibility: "public" | "members_only" | "private_self";
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface CircleBookListItemRow {
+  list_id: string;
+  share_id: string;
+  user_id: string;
+  sort_order: number;
+  recommendation: string;
+  added_at: string;
+}
+
+export interface ReadingBookmarkRow {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  chapter_index: number;
+  user_id: string;
+  paragraph_index: number;
+  char_offset: number;
+  quote_snippet: string;
+  note_label: string;
   created_at: string;
   updated_at: string;
 }

@@ -1,5 +1,7 @@
 import { extractVisibleText } from "../algorithms/word-count.ts";
+import { formatVisibleDisplayName } from "../text-validation.ts";
 import type { AuthorRow } from "../entities/identity.ts";
+import type { PublicAccountBadgeDto, PublicAuthorLinkDto } from "./identity.ts";
 import type {
   CommentRow,
   WorkAuthorRow,
@@ -22,7 +24,20 @@ export interface PublicWorkDto {
 
 const ulidPattern = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
 
-export function toPublicWorkDto(work: WorkRow): PublicWorkDto | null {
+export function toPublicWorkDto(
+  work: Pick<
+    WorkRow,
+    | "visibility"
+    | "slug"
+    | "title"
+    | "subtitle_hook"
+    | "motif_tag"
+    | "structure_mode"
+    | "word_count"
+    | "layout_preset"
+    | "allow_robots_index"
+  >,
+): PublicWorkDto | null {
   if (work.visibility !== "published" || work.slug.length === 0 || ulidPattern.test(work.slug)) {
     return null;
   }
@@ -42,41 +57,30 @@ export type PublicWorkBylinesDto =
   | { kind: "anonymous"; stageAliasCode: string }
   | {
       kind: "signed";
-      authors: { slug: string; displayName: string; postscriptMarkdown: string }[];
+      authors: (PublicAuthorLinkDto & { postscriptMarkdown: string })[];
     };
 
 type WorkAuthorJoin = { credit: WorkAuthorRow; author: AuthorRow };
 
-function hasOnlyRevealedCredits(work: WorkRow, credits: readonly WorkAuthorRow[]): boolean {
-  return (
-    credits.length > 0 &&
-    credits.every((credit) => credit.work_id === work.id && credit.is_revealed === 1)
-  );
-}
-
-/** Supply the complete byline set for this work, including unrevealed credits. */
+/** Supply the complete signed byline set for this published work (blind review removed). */
 export function toPublicWorkBylinesDto(
-  work: WorkRow,
+  work: Pick<WorkRow, "id" | "visibility">,
   bylines: readonly WorkAuthorJoin[],
 ): PublicWorkBylinesDto | null {
   if (work.visibility !== "published" || bylines.length === 0) return null;
   const credits = bylines.map(({ credit }) => credit);
   if (credits.some((credit) => credit.work_id !== work.id)) return null;
-  if (credits.some((credit) => credit.is_revealed !== 1)) {
-    const stageAliasCode = credits[0]?.stage_alias_code;
-    if (!stageAliasCode || !credits.every((credit) => credit.stage_alias_code === stageAliasCode)) {
-      return null;
-    }
-    return { kind: "anonymous", stageAliasCode };
-  }
   if (bylines.some(({ credit, author }) => credit.author_id !== author.id)) return null;
   return {
     kind: "signed",
     authors: [...bylines]
+      // Unclaimed historical pen names are blank on public work surfaces; the
+      // work still renders with an empty byline instead of leaking the old name.
+      .filter(({ author }) => author.claimed_by_user_id !== null)
       .sort((a, b) => a.credit.sort_order - b.credit.sort_order)
       .map(({ author, credit }) => ({
         slug: author.slug,
-        displayName: author.display_name,
+        displayName: formatVisibleDisplayName(author.display_name),
         postscriptMarkdown: credit.coauthor_postscript_md,
       })),
   };
@@ -307,7 +311,7 @@ export interface PublicWorkMarkDto {
 export function toPublicWorkMarkDto(
   row: WorkMarkRow,
   author: AuthorRow,
-  work: WorkRow,
+  work: Pick<WorkRow, "id" | "visibility">,
   credits: readonly WorkAuthorRow[],
 ): PublicWorkMarkDto | null {
   if (
@@ -317,7 +321,8 @@ export function toPublicWorkMarkDto(
     row.target_id !== work.id ||
     row.read_status === null ||
     work.visibility !== "published" ||
-    !hasOnlyRevealedCredits(work, credits)
+    credits.length === 0 ||
+    credits.some((credit) => credit.work_id !== work.id)
   ) {
     return null;
   }
@@ -336,6 +341,7 @@ export type PublicCommentDto =
   | {
       kind: "comment";
       displayName: string;
+      readonly publicProfile?: PublicAccountBadgeDto;
       contentHtml: string;
       isWorkAuthor: boolean;
       hasHeimuSpoiler: boolean;
@@ -344,27 +350,14 @@ export type PublicCommentDto =
 /** Group one-level replies on the server, without returning the internal comment IDs. */
 export function toPublicCommentDto(
   row: CommentRow,
-  work: WorkRow,
+  work: Pick<WorkRow, "id" | "visibility">,
   credits: readonly WorkAuthorRow[],
 ): PublicCommentDto | null {
   if (work.visibility !== "published" || row.work_id !== work.id) return null;
   if (row.deleted_at !== null) return { kind: "removed" };
   if (credits.some((credit) => credit.work_id !== work.id)) return null;
-  const isAnonymous = row.is_work_author_anon === 1;
-  if (
-    isAnonymous &&
-    (row.author_id !== null ||
-      !row.display_name ||
-      credits.length === 0 ||
-      !credits.every((credit) => credit.stage_alias_code === row.display_name))
-  ) {
-    return null;
-  }
   const isWorkAuthor =
-    isAnonymous ||
-    (row.author_id !== null &&
-      hasOnlyRevealedCredits(work, credits) &&
-      credits.some((credit) => credit.author_id === row.author_id));
+    row.author_id !== null && credits.some((credit) => credit.author_id === row.author_id);
   return {
     kind: "comment",
     displayName: row.display_name,

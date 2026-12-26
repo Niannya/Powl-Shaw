@@ -1,0 +1,304 @@
+{
+  "actors": {
+    "anon": null,
+    "author": "author1",
+    "admin": "admin1",
+    "engagedAdmin": "judgeAdmin",
+    "member": "member1",
+    "curator": "curator1",
+    "outsider": "outsider",
+    "contestantAdmin": "contestantAdmin",
+    "reviewerAdmin": "reviewerAdmin",
+    "withdrawnAdmin": "withdrawnAdmin"
+  },
+  "cases": [
+    {
+      "id": "works-published-anon",
+      "route": "works",
+      "ref": "pub-work",
+      "file": "pub.webp",
+      "actor": "anon",
+      "expect": "allow"
+    },
+    {
+      "id": "works-published-member",
+      "route": "works",
+      "ref": "pub-work",
+      "file": "pub.webp",
+      "actor": "member",
+      "expect": "allow"
+    },
+    {
+      "id": "works-missing-slug",
+      "route": "works",
+      "ref": "no-such-slug",
+      "file": "pub.webp",
+      "actor": "anon",
+      "expect": "deny404"
+    },
+    {
+      "id": "works-draft-anon",
+      "route": "works",
+      "ref": "draft-work",
+      "file": "draft.webp",
+      "actor": "anon",
+      "expect": "deny404"
+    },
+    {
+      "id": "works-draft-outsider",
+      "route": "works",
+      "ref": "draft-work",
+      "file": "draft.webp",
+      "actor": "outsider",
+      "expect": "deny404"
+    },
+    {
+      "id": "works-draft-author",
+      "route": "works",
+      "ref": "draft-work",
+      "file": "draft.webp",
+      "actor": "author",
+      "expect": "allow"
+    },
+    {
+      "id": "works-draft-admin",
+      "route": "works",
+      "ref": "draft-work",
+      "file": "draft.webp",
+      "actor": "admin",
+      "expect": "allow"
+    },
+    {
+      "id": "works-review-author",
+      "route": "works",
+      "ref": "review-work",
+      "file": "review.webp",
+      "actor": "author",
+      "expect": "allow"
+    },
+    {
+      "id": "works-review-outsider",
+      "route": "works",
+      "ref": "review-work",
+      "file": "review.webp",
+      "actor": "outsider",
+      "expect": "deny404"
+    },
+    {
+      "id": "works-sealed-anon",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "anon",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-sealed-member",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "member",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-sealed-author",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "author",
+      "expect": "allow"
+    },
+    {
+      "id": "works-sealed-neutral-admin",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "admin",
+      "expect": "allow"
+    },
+    {
+      "id": "works-sealed-engaged-admin",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "engagedAdmin",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-sealed-contestant-admin",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "contestantAdmin",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-sealed-reviewer-admin",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "reviewerAdmin",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-sealed-withdrawn-admin",
+      "route": "works",
+      "ref": "sealed-work",
+      "file": "sealed.webp",
+      "actor": "withdrawnAdmin",
+      "expect": "allow"
+    },
+    {
+      "id": "works-members-anon",
+      "route": "works",
+      "ref": "members-work",
+      "file": "members.webp",
+      "actor": "anon",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-members-member",
+      "route": "works",
+      "ref": "members-work",
+      "file": "members.webp",
+      "actor": "member",
+      "expect": "allow"
+    },
+    {
+      "id": "works-missing-file",
+      "route": "works",
+      "ref": "pub-work",
+      "file": "nope.webp",
+      "actor": "author",
+      "expect": "deny404"
+    },
+    {
+      "id": "works-draft-only-outsider",
+      "route": "works",
+      "ref": "members-work",
+      "file": "members-draft.webp",
+      "actor": "outsider",
+      "expect": "deny403"
+    },
+    {
+      "id": "works-draft-only-author",
+      "route": "works",
+      "ref": "members-work",
+      "file": "members-draft.webp",
+      "actor": "author",
+      "expect": "allow"
+    },
+    {
+      "id": "books-anon",
+      "route": "books",
+      "ref": "b1",
+      "file": "b1-2.webp",
+      "actor": "anon",
+      "expect": "deny403"
+    },
+    {
+      "id": "books-not-enrolled",
+      "route": "books",
+      "ref": "b1",
+      "file": "b1-2.webp",
+      "actor": "outsider",
+      "expect": "deny403"
+    },
+    {
+      "id": "books-enrolled-at-progress",
+      "route": "books",
+      "ref": "b1",
+      "file": "b1-2.webp",
+      "actor": "member",
+      "expect": "allow"
+    },
+    {
+      "id": "books-enrolled-beyond-progress",
+      "route": "books",
+      "ref": "b1",
+      "file": "b1-5.webp",
+      "actor": "member",
+      "expect": "allow"
+    },
+    {
+      "id": "books-concluded-no-enrollment",
+      "route": "books",
+      "ref": "b2",
+      "file": "b2.webp",
+      "actor": "member",
+      "expect": "allow"
+    },
+    {
+      "id": "books-original-is-not-routable-after-conclusion",
+      "route": "books",
+      "ref": "b2",
+      "file": "original.webp",
+      "actor": "member",
+      "expect": "deny404"
+    },
+    {
+      "id": "books-concluded-anon",
+      "route": "books",
+      "ref": "b2",
+      "file": "b2.webp",
+      "actor": "anon",
+      "expect": "deny403"
+    },
+    {
+      "id": "books-taken-down",
+      "route": "books",
+      "ref": "b3",
+      "file": "b3.webp",
+      "actor": "member",
+      "expect": "deny404"
+    },
+    {
+      "id": "books-missing-file",
+      "route": "books",
+      "ref": "b2",
+      "file": "nope.webp",
+      "actor": "member",
+      "expect": "deny404"
+    },
+    {
+      "id": "drawer-self",
+      "route": "drawer",
+      "ref": "member1",
+      "file": "drawer.webp",
+      "actor": "member",
+      "expect": "allow"
+    },
+    {
+      "id": "drawer-other-member",
+      "route": "drawer",
+      "ref": "member1",
+      "file": "drawer.webp",
+      "actor": "author",
+      "expect": "deny403"
+    },
+    {
+      "id": "drawer-admin",
+      "route": "drawer",
+      "ref": "member1",
+      "file": "drawer.webp",
+      "actor": "admin",
+      "expect": "deny403"
+    },
+    {
+      "id": "drawer-anon",
+      "route": "drawer",
+      "ref": "member1",
+      "file": "drawer.webp",
+      "actor": "anon",
+      "expect": "deny403"
+    },
+    {
+      "id": "drawer-missing",
+      "route": "drawer",
+      "ref": "member1",
+      "file": "nope.webp",
+      "actor": "member",
+      "expect": "deny404"
+    }
+  ]
+}

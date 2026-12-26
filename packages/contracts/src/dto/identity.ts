@@ -1,8 +1,21 @@
 import type { AuthorRow } from "../entities/identity";
 
+export interface PublicAccountBadgeDto {
+  readonly slug: string;
+  readonly nickname: string;
+  readonly avatarUrl: string | null;
+}
+
+export interface PublicAccountProfileDto extends PublicAccountBadgeDto {
+  readonly signature: string;
+}
+
 export interface PublicAuthorLinkDto {
   slug: string;
   displayName: string;
+  /** Present only when the active account has publicly linked this pen name. */
+  readonly profileSlug?: string;
+  readonly avatarUrl?: string | null;
 }
 
 export interface PublicAuthorDto extends PublicAuthorLinkDto {
@@ -32,15 +45,11 @@ export function toPublicRelatedAuthorsDto(
   author: AuthorRow,
   candidates: readonly AuthorRow[],
 ): PublicAuthorLinkDto[] {
-  if (author.link_visibility !== "public_grouped" || author.claimed_by_user_id === null) {
-    return [];
-  }
+  if (author.claimed_by_user_id === null) return [];
   return candidates
     .filter(
       (candidate) =>
-        candidate.id !== author.id &&
-        candidate.link_visibility === "public_grouped" &&
-        candidate.claimed_by_user_id === author.claimed_by_user_id,
+        candidate.id !== author.id && candidate.claimed_by_user_id === author.claimed_by_user_id,
     )
     .map(toPublicAuthorLinkDto);
 }

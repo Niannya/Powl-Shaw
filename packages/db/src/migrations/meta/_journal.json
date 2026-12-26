@@ -1,0 +1,132 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796226812949,
+      "tag": "0000_wandering_human_fly",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796592103000,
+      "tag": "0001_search_documents_fts",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796592104000,
+      "tag": "0002_preserve_fts_sentence_token",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796592105000,
+      "tag": "0003_v6_delta",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796592106000,
+      "tag": "0004_retire_book_originals",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797115200000,
+      "tag": "0005_admin_rewrite",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797120000000,
+      "tag": "0006_track_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797123600000,
+      "tag": "0007_remove_review_classification",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797127200000,
+      "tag": "0008_askbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797225000000,
+      "tag": "0009_nested_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797612000000,
+      "tag": "0010_reading_bookmarks",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797620000000,
+      "tag": "0011_admin_audit_logs",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797700000000,
+      "tag": "0012_performance_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797870000000,
+      "tag": "0013_salon_pinning_collections_reading_resume",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797954000000,
+      "tag": "0014_turso_indexes_and_reading_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "0015_mobile_reading_and_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798156800000,
+      "tag": "0016_mobile_native_v3",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798243200000,
+      "tag": "0017_mobile_read_paths",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+/*
+ * PowlShaw V6.0 Dematerialized 8+2 Work Layout Presets & 6 Experimental Blocks (`04 §4 R1`)
+ * All presets respect `--ws-*` color contract, four switchable papers, dark mode, and
+ * gracefully collapse to clean standard paper when `[data-standard-paper="true"]` is active.
+ */
+
+@import "./experimental-blocks.css";
+@import "./classic-book.css";
+@import "./ancient-sidenotes.css";
+@import "./quiet-poetry.css";
+@import "./dossier-archive.css";
+@import "./typewriter-mono.css";
+@import "./red-hash-manuscript.css";
+@import "./stage-script.css";
+@import "./parallel-columns.css";
+@import "./multimodal.css";

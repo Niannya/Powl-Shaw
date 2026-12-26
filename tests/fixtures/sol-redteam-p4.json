@@ -1,0 +1,36 @@
+{
+  "clock": "2027-01-10T12:00:00.125Z",
+  "eventSlug": "sol-p4-winter",
+  "trackSlug": "literary",
+  "deferredCapabilities": {
+    "pairingMode": "round_robin",
+    "credentialMode": "guest_pass",
+    "readingMode": "comparison",
+    "interactionMode": "group_vote",
+    "ruleSnapshotKind": "crisis",
+    "faction_bp_battle": true,
+    "kv_card": true,
+    "versioned_traits": true,
+    "aquinas_parallel": true,
+    "match_approval_vote": true
+  },
+  "dormantTables": [
+    "event_participations",
+    "rule_snapshots",
+    "event_match_groups",
+    "event_match_votes",
+    "lore_universes",
+    "lore_entries",
+    "lore_revisions",
+    "work_lore_links"
+  ],
+  "reviewAlias": "素纸读者",
+  "privateReviewerId": "sol-fixture-internal-reviewer-id",
+  "xlsx": {
+    "body": "=晨光\n\n---\n\n这里仍是正文。\n",
+    "teaRoomBody": "\t+茶水间\n\n---\n\n第二段。",
+    "displayAlias": "'=素纸来客",
+    "citation": { "judgeDisplayName": "纸灯", "workTitle": "冬记", "fragment": "留得一行月色。" },
+    "postscript": { "displayAlias": "书页", "contentText": "改日再读。" }
+  }
+}

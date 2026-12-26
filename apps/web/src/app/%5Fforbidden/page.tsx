@@ -1,11 +1,14 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import Forbidden from "../forbidden";
-import { SITE_COPY } from "@/config/site-copy";
 
-export const metadata: Metadata = {
-  title: SITE_COPY.errors.forbiddenTitle,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.errors.forbiddenTitle,
+    robots: { index: false, follow: false },
+  };
+}
 
 /**
  * Internal render shell for `src/proxy.ts` first-byte `NextResponse.rewrite('/_forbidden', { status: 403 })`

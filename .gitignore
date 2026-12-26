@@ -57,10 +57,36 @@ Thumbs.db
 
 # Phase 0 local state and test artifacts
 .local-data/
+.localdata/
 .local-storage/
+.shared-local-data/
+.shared-local-storage/
+.local-backups/
 .worktrees/
 .dsh-ops/
 playwright-report/
 test-results/
 .env*
 !.env.example
+
+# AgentTeams runtime state (untracked)
+.agent-teams/
+
+# Mobile native build outputs & signing secrets (never commit keystores or certificates)
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+apps/mobile/dist/
+apps/client/dist/
+apps/revocation-hub/dist/
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/capacitor-cordova-android-plugins/
+apps/mobile/ios/App/build/
+apps/mobile/ios/App/DerivedData/
+apps/mobile/ios/App/Pods/
+apps/mobile/ios/App/App/public/
+apps/mobile/android/app/src/main/assets/public/

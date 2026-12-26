@@ -1,4 +1,15 @@
-# 01 平台底座与云端基础设施（V6.0）
+# 01 平台底座与云端基础设施（V6.0+ · 2026-12-23 基线）
+
+> **2026-12-23 现网实态与 `v0.2.12+` / `D92–D95` 基线同步**：
+> - **独立主域与免费额度运行基线**：主站运行于 `https://powlshaw.com`（`www.powlshaw.com` 308 跳转），经 Cloudflare `Full (strict)` 国内免代理直连 → Vercel `sin1`（Node 24 LTS）+ Turso Free（5 亿读 / 1,000 万写）+ Cloudflare R2 Free 三私有桶；`server/auth/tokens.ts` 内置 `isCloudflareProxyIp()` 官方 IPv4/IPv6 回源 CIDR 校验，防直连伪造 `cf-connecting-ip`。
+> - **53 表架构（迁移 `0000`–`0014`）与 Turso SQL 治理**：全库 **53 张表**（45 活跃 + 8 张 `D73` 休眠表），已同步迁移 `0012`（20 项热路径索引）、`0013`（展厅置顶/合集与双轨续读）与 `0014`（共读阅读时长与部分索引），完成全站读/写行深度治理（文学时钟小时缓存、4 处 `json_each` 修正、策展台 `WITH vote_stats` 等）并增设 `tests/turso-sql-compatibility.test.ts` 禁止聚合内 `ORDER BY` 及参数错配；双 worktree 阶段已退役，统一 `main` 单主线协作，`pnpm-workspace.yaml` 启用 `verifyDepsBeforeRun: error` 禁止跨树软链复用 `node_modules`。
+> - **国内直连下载（R2 镜像 307）与 SW `v5`**：`GET/HEAD /api/app/download/[tag]/[platform]` 升级为 R2 `media` 桶指纹镜像预签名 `307`（保留真实 `Content-Length` 与原生 `Range` 断点续传，307 响应 `private, no-store`，中转回退仅限响应头超时并兼容 `?resolve=1`/`?relay=1`）；新增 `GET/HEAD /api/ping` 零库 CORS 探测、`next.config.ts` `outputFileTracingExcludes` 排除 `./scripts/migrations/**`；`/sw.js` 升级至 **`powlshaw-static-v5`**（对齐 `DK2` 纯黑离线壳，严守零 `/api/`、零动态 HTML 红线）。
+> - **去盲审、去自动剧透锁与 V2 迁移 `0015` 演进**：
+>   - **`D92`（已上线 `v0.2.10`）**：全仓已彻底移除盲审查询拦截、`conflicts.ts` 利益冲突锁与匿名评论（保留 `draft`/`pending_review`/`members_only`、历史 `submitted_sealed` 非公开不可被非作者管理员覆盖、永久 `slug`、`has_heimu_spoiler` 与 `D85` `reviewer_user_id` 零暴露）。
+>   - **`D93–D95`（已拍板待 `mobile-reader-v2` Track 4 施工）**：全站取消自动章节剧透锁与长评强制折遮框，解耦共读三态五谓词（`taken_down` / `deleted_at` / `concluded`）；计划迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表），施工时**必须同步修复 `server/backup/bundle.ts:227` 对 `WITHOUT ROWID` 新表的 `SELECT rowid` 崩溃**与恢复期触发器暂停/游标失效。
+> - **跨账号隔离、隐形字符与灾备护栏**：`packages/contracts/src/text-validation.ts` 拦截不可见/控制/Bidi 覆写字符；`opaqueAccountScope` 强隔离本地存储；`server/backup/bundle.ts` 原子化单事务 `client.migrate()` 回放、目标库非空校验与主权公开归档深度脱敏。
+
+> 2026-12-13 已批准修订。以 [总纲 D76–D96](./00-master.md#renewal-v2) 优先，以下旧条款与修订冲突的部分失效。
 
 > 状态：终审定稿待实施 ｜ 取代：`../v5/01-platform.md`（V5.10.1）
 > 阶段：P1 ｜ 依赖：无 ｜ 关联决策：D03、D05、D06、D10、D13、D16、D17、D22、D25–D28、D46、D51–D56、D61、D66–D75
@@ -13,7 +24,7 @@
 1. **CSP 放行扉页音轨**：`media-src 'none'` 更新为 `media-src 'self' https://<r2-media-endpoint>`，放行门廊 `/` 隐藏背景曲《白鸟过河滩》静态/R2 音频流；
 2. **新旧路由对齐 `proxy.ts` 与重定向字典**：废除 `/archive`（`308` 跳转 `/search`）、`/events/[slug]/reviews`（`308` 跳转 `/reviews/[eventSlug]`）、`/lore` 与 `/lore/*`（依 `D73` 统一 `308` 跳转 `/lab`）；保留 `/powlshaw` 与 `/wander`；增补 `/reviews`、`/search`、`/lab`（实验室静态总厅）路由与 `cacheTag`；
 3. **50 表外键矩阵同步 V6 增量列与 8 张休眠表**：补列 `works.motif_tag`、`reviews.judge_display_name` / `reviewer_user_id`（`judge_id` 转为 `NULLABLE`）、`salon_posts.channel` / `referenced_work_ids_json`、`bulletins.detail_markdown` / `detail_html`；明确标注 `lore_*` 4 表与特活 4 表休眠保留；
-4. **`site_settings` 注册表与目录结构同步**：新增 `apps/web/src/config/zone-tokens.ts`（5 色区）、`prologue.audio_asset_key` 与 `wander.etching_pool`（移除 `lore.mode` 活跃配置）；修正 App Router 内部 403 重写目录为 URL 编码 `app/%5Fforbidden/`，并将 `/authors`、`/desk`、`/inbox` 统一归入 `(editorial)`；全站 CSS 色彩运算强制锁定 `color-mix(in oklab, ...)` 规避低彩度色相归零缺陷。
+4. **`site_settings` 注册表与目录结构同步**：新增 `apps/web/src/config/zone-tokens.ts`（5 色区）与 `prologue.audio_asset_key`（移除 `lore.mode` 活跃配置与退役的 `wander.etching_pool`）；静态指纹产物目录由 `/etchings/*` 升级为 `/plates/*`（5 档红调完整东京塔预烘焙 WebP）；修正 App Router 内部 403 重写目录为 URL 编码 `app/%5Fforbidden/`，并将 `/authors`、`/desk`、`/inbox` 统一归入 `(editorial)`；全站 CSS 色彩运算强制锁定 `color-mix(in oklab, ...)` 规避低彩度色相归零缺陷。
 
 **不在本模块范围**：业务领域规则归 `03`–`09`；离线历史档案清洗管线归 `10`；视觉设计系统与组件归 `02`。
 
@@ -34,10 +45,10 @@
 
 - `GET /api/health`：健康检查，校验数据库连接、`PRAGMA foreign_keys` 开启状态、ICU 中文分词能力与存储连通性，返回脱敏 JSON 状态。
 - `GET /robots.txt`：动态生成爬虫协议，限制已知 AI 训练爬虫。
-- `GET /api/media/works/[workRef]/[file]`：作品媒体逻辑端点，以**不可变 `works.slug` 作为唯一对外 `[workRef]`**（首次发布或 `submitted_sealed` 封存后 `slug` 不可变；隐名未揭面或封存期严禁按 `workId` 查询，`<file>` 统一采用纯随机 UUIDv4/nanoid），经 `media_assets` O(1) 实时查权威可见性（含 `scope = 'draft_only'` 与 `submitted_sealed` 参赛管理员利益冲突锁）后签发 `120s` R2 Presigned GET `307`。
+- `GET /api/media/works/[workRef]/[file]`：作品媒体逻辑端点，以**不可变 `works.slug` 作为唯一对外 `[workRef]`**（首次发布后 `slug` 不可变，`<file>` 统一采用纯随机 UUIDv4/nanoid），经 `media_assets` O(1) 实时查权威可见性（含 `scope = 'draft_only'`、`draft`/`pending_review`/`members_only` 及历史 `submitted_sealed` 非公开保护；`D92` 已取消新投稿盲审与参赛管理员利益冲突锁）后签发 `120s` R2 Presigned GET `307`。
 - `GET /api/media/prologue/audio`（或静态指纹音频 `/audio/prologue-bird.<hash>.mp3`）：门廊 `/` 角落隐藏音轨《白鸟过河滩》只读音频流端点（支持 HTTP `Range`），受 CSP `media-src` 白名单保护，默认不预加载（`preload="none"`），仅在用户显式点击羽毛图样后按需拉取。
-- `GET /api/works/[slug]/preview`：单层轻悬停作品片段预览只读端点（`D75`），仅接受不可变 `works.slug`（拒收 ULID）；公开作品输出脱敏 `WorkHoverPreviewDto`（未揭面仅输出阶段代号），`members_only` 仅登录可见并附 `withPrivateNoStore()`，无权/草稿/封存稿不泄露任何元数据。
-- `GET /api/private/media/books/[bookId]/[file]`：共读书籍插图鉴权端点，经 `media_assets` O(1) 实时校验 `reading_books.status <> 'taken_down'`、`07` 双分支防剧透门禁（绝不短路已报名慢读成员）及 `media_assets.chapter_index` 章节级进度锁后，签发附带 `response-cache-control=private, no-store` 的 `120s` R2 Presigned GET `307`；私密抽屉附件走 `GET /api/private/media/drawer/[userId]/[file]`（仅本人放行）。
+- `GET /api/works/[slug]/preview`：单层轻悬停作品片段预览只读端点（`D75`），仅接受不可变 `works.slug`（拒收 ULID）；公开作品输出脱敏 `WorkHoverPreviewDto`，`members_only` 仅登录可见并附 `withPrivateNoStore()`，无权/草稿不泄露任何元数据。
+- `GET /api/private/media/books/[bookId]/[file]`：共读书籍插图鉴权端点，经 `media_assets` O(1) 实时校验 `reading_books.status <> 'taken_down'` 及成员报名/结营只读准入后签发附带 `response-cache-control=private, no-store` 的 `120s` R2 Presigned GET `307`（注：`D93/D94` 已拍板在 Track 4 移除自动章节级防剧透进度锁并分离 `deleted_at` 老成员准入）；私密抽屉附件走 `GET /api/private/media/drawer/[userId]/[file]`（仅本人放行）。
 - `POST /api/desk/uploads/presign`、`POST /api/desk/uploads/commit` 与 `GET /api/desk/uploads/[jobId]`：基于 `upload_jobs` 的临时桶预签名直传、事务外幂等校验提交（异步 `after()` + `maxDuration = 300` + Fencing Token）及解析进度轮询端点。
 - `POST /api/internal/revalidate`：进程外缓存刷新端点，校验 `Authorization: Bearer ${REVALIDATE_SECRET}`，接收 `{ tags: string[] }` 执行 `revalidateTag(tag, { expire: 0 })` 并排空 `site_settings['cache.pending_tags']`。
 - `GET /api/internal/cron/events-tick`：Vercel Cron 定时任务端点（遵循 Vercel Cron `GET` 契约 + `Authorization: Bearer ${CRON_SECRET}`），负责活动截稿/截票软提醒与 `works.needs_search_reindex = 1` 检索回写兜底重试。
@@ -95,8 +106,8 @@ powlshaw/
 │   ├── contracts/                  # 冻结共享契约：Drizzle 类型、Zod Schema、API DTO、cacheTag、CopyOverrideKey
 │   └── db/                         # Drizzle 50 表 Schema、libSQL 客户端工厂、迁移与 FTS5 辅助
 ├── apps/web/
-│   ├── assets/                     # fonts-source/、etchings-raw/、etchings.manifest.json、CREDITS.md
-│   ├── public/                     # 带指纹构建产物：fonts/、etchings/、textures/、brand/、audio/
+│   ├── assets/                     # fonts-source/、tower/（4× 昼夜母版 + tower-plates.manifest.json）、brand/、CREDITS.md
+│   ├── public/                     # 带指纹构建产物：fonts/、plates/、textures/、brand/、audio/
 │   ├── scripts/                    # 资产构建（UI 侧）与运维脚本（Core 侧）
 │   └── src/
 │       ├── app/
@@ -122,7 +133,7 @@ powlshaw/
 ```
 
 - 全链路锁定 **Node 24 LTS**（D25）；废弃旧仓 Hono 代理与 Docker Compose 生产编排（D03、D06）。
-- 对带内容指纹的 `/fonts/*`、`/etchings/*`、`/textures/*`、`/audio/*` 注入 `Cache-Control: public, max-age=31536000, immutable`。
+- 对带内容指纹的 `/fonts/*`、`/plates/*`、`/textures/*`、`/audio/*` 注入 `Cache-Control: public, max-age=31536000, immutable`。
 
 ### R2 云端单一生产架构与区域选型（D06）
 
@@ -144,7 +155,7 @@ powlshaw/
 
 | 所属模块 | 表名（共 50 张） | 外键列与显式 `ON DELETE` 策略 | V6 增量与说明 |
 | --- | --- | --- | --- |
-| 01 平台（8） | `site_settings` | `updated_by_id → users.id` (`SET NULL`) | 增 `prologue.audio_asset_key`、`wander.etching_pool` |
+| 01 平台（8） | `site_settings` | `updated_by_id → users.id` (`SET NULL`) | 增 `prologue.audio_asset_key`（9 项活跃键；退役 `wander.etching_pool`） |
 | 01 平台 | `legacy_redirects` | 无外键 | 含 V6 路径变更 308 规则与旧站 301 |
 | 01 平台 | `auth_rate_limits` | 无外键 | 双层防 DoS 登录限流 |
 | 01 平台 | `action_rate_limits` | 无外键 | 全站 UGC 写接口限流 |
@@ -237,7 +248,7 @@ powlshaw/
 | `'home'` | `'minutes'` | `/home` 排印封面、关键词、近期新作、历年破晓、公告 | 作品发布/下架、揭面、主推活动或公告变更 |
 | `'about'` | `'days'` | `/about` 关于破晓与《破晓旧制》 | `about.charter_md` 更新 |
 | `'search-facets'` | `'minutes'` | `/search`（吸收原 `/archive` 筛选面与计数） | 作品发布/编辑/D22 下架、揭面翻牌 |
-| `'wander'` | `'hours'` | `/wander` 空房间抽取候选池与单色铜版图库 | 作品发布/D22 下架、揭面结算、`wander.etching_pool` 更新 |
+| `'wander'` | `'hours'` | `/wander` 纯文字白立方空房间抽取候选池 | 作品发布/D22 下架、揭面结算 |
 | `'feed'` | `'minutes'` | 全站与分栏 RSS / Atom | 作品发布/D22 下架、公开书评发布 |
 | `'events-index'` | `'hours'` | `/powlshaw` 与 `/events` 循环转轮目录 | 活动创建、状态切换 |
 | `'reviews-index'` | `'minutes'` | `/reviews` 一级评议总览索引 | 新评议轮次开启/评议提交/软删 |
@@ -248,6 +259,7 @@ powlshaw/
 | `'work:' + slug` | `'hours'` | 单篇公开作品页正文与装帧 CSS | 作品编辑、分章更新、装帧变更、D22 下架 |
 | `'author:' + slug` | `'hours'` | 个人主页公开面与作品聚合 | 笔名编辑、认领通过、马甲可见性切换、作品发布/下架/揭面 |
 | `'event:' + slug` | `'minutes'` | 正赛届次页 / 活动单页连卷 | 活动配置、交稿、入围确认、揭面结算 |
+| `'reading-index'` | `'minutes'` | 顶栏「共读」下拉与目录抽屉的当期共读/招募中书目动态导航（`v0.2.9`） | 共读书目创建、编辑、结营、下架、软删或恢复 |
 | `'reading:' + slug` | `'hours'` | 共读总厅与书目公开主页及公开书评 | 书籍编辑、公开书评发布/删除、`taken_down` |
 
 ### R7 关系伴生表 + 保序 CJK Bigram 中文全文检索基础设施（D28、D55）
@@ -287,7 +299,6 @@ powlshaw/
 | `migration.frozen_phases` | `Array<"works" \| "reviews">` | `[]` | `10` 已冻结迁移阶段防覆盖锁（`D73` 取消 `"events"` 阶段） |
 | `prologue.epigraph_pool` | `string[]` | 预置 12 句 `「哦，对了，」` 短句池 | `09` 门廊 `/` 随机短句库 |
 | `prologue.audio_asset_key` | `string \| null` | 默认《白鸟过河滩》资源键 | **V6 新增**：`09` 门廊角落隐藏音轨资源键 |
-| `wander.etching_pool` | `Array<{ id, assetPath, caption?, weight? }>` | 预置单色铜版线描清单 | **V6 新增**：`09` 空房间可扩展单色铜版小图库（不写死数量） |
 | `site.copy_overrides` | `Record<string, string>` | `{}` | `01`/`09` 全站文案运行时热覆写（白名单校验） |
 
 ### 5.2–5.7 其余 7 张平台底座表

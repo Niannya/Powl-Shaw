@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildPaperGrain,
-  checkContrast,
-  subsetFont,
-  vectorizeEtching,
-} from "@powlshaw/asset-pipeline";
+import { buildPaperGrain, checkContrast, subsetFont } from "@powlshaw/asset-pipeline";
 
 // Original synthetic fixture: minimal TrueType, triangle glyphs, cmap for AB/破曉 and the R3
 // punctuation set, and a GSUB liga record for two U+2014 glyphs → the U+2E3A glyph.
@@ -110,55 +105,6 @@ describe("subsetFont (02 R3)", () => {
     await expect(subsetFont({ ...fontOptions, source: new Uint8Array() })).rejects.toThrow();
     await expect(
       subsetFont({ ...fontOptions, source: Buffer.from("not a font") }),
-    ).rejects.toThrow();
-  });
-});
-
-const stroke = (x: number, y: number, width: number, height: number) =>
-  `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="black"/>`;
-
-const lines = (ink: string) =>
-  Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="400"><rect width="100" height="400" fill="white"/>${ink}</svg>`,
-  );
-
-const crop = { left: 10, top: 0, width: 90, height: 400 };
-
-describe("vectorizeEtching (02 R5)", () => {
-  it("crops before measuring, accepts the 98 px projection boundary, and emits a stable single-path SVG", async () => {
-    // 392 ink rows => 3 source pixels at 98px = 0.75px; a six-pixel gap = 1.5px.
-    // Two defective one-pixel strokes are deliberately outside the selected crop.
-    const input = {
-      source: lines(
-        stroke(1, 4, 1, 392) + stroke(3, 4, 1, 392) + stroke(20, 4, 3, 392) + stroke(29, 4, 3, 392),
-      ),
-      name: "fixture-etching",
-      crop,
-    };
-    const result = await vectorizeEtching(input);
-    expect(result.fileName).toMatch(/^fixture-etching\.[a-f0-9]{6,64}\.svg$/i);
-    expect(result.svg).toMatch(/<svg\b/);
-    expect(result.svg.match(/<path\b/g)).toHaveLength(1);
-    expect(result.svg).not.toMatch(/<image\b/);
-    expect(Buffer.byteLength(result.svg)).toBeLessThanOrEqual(20 * 1024);
-    expect(await vectorizeEtching(input)).toEqual(result);
-  });
-
-  it.each([
-    { reason: "proximate lines", ink: stroke(20, 4, 4, 392) + stroke(29, 4, 4, 392) },
-    { reason: "thin strokes", ink: stroke(20, 4, 2, 392) + stroke(32, 4, 3, 392) },
-    { reason: "no ink", ink: "" },
-  ])("rejects a crop with $reason", async ({ ink }) => {
-    await expect(vectorizeEtching({ source: lines(ink), name: "invalid", crop })).rejects.toThrow();
-  });
-
-  it("rejects a crop outside the source dimensions", async () => {
-    await expect(
-      vectorizeEtching({
-        source: lines(stroke(20, 4, 8, 392)),
-        name: "invalid",
-        crop: { ...crop, top: -1 },
-      }),
     ).rejects.toThrow();
   });
 });

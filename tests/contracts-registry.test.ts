@@ -4,10 +4,13 @@ import {
   cacheLifeForTag,
   cacheTag,
   DORMANT_TABLE_NAMES,
+  EMPTY_ROOM_DRAW_POOLS,
+  EVENT_EMBLEM_ASSET_KEYS,
   isCacheTag,
   isDormantTableName,
   siteSettingSchemas,
   TABLE_NAMES,
+  TOWER_TONE_KEYS,
 } from "@powlshaw/contracts";
 
 describe("V6 cacheTag and cacheLifeForTag (01 §4 R6)", () => {
@@ -23,6 +26,7 @@ describe("V6 cacheTag and cacheLifeForTag (01 §4 R6)", () => {
     { tag: "wander", build: () => cacheTag.wander(), life: "hours" },
     { tag: "feed", build: () => cacheTag.feed(), life: "minutes" },
     { tag: "events-index", build: () => cacheTag.eventsIndex(), life: "hours" },
+    { tag: "reading-index", build: () => cacheTag.readingIndex(), life: "minutes" },
     { tag: "reviews-index", build: () => cacheTag.reviewsIndex(), life: "minutes" },
     { tag: "salon", build: () => cacheTag.salon(), life: "minutes" },
     { tag: "salon:notes", build: () => cacheTag.salon("notes"), life: "minutes" },
@@ -54,7 +58,7 @@ describe("V6 cacheTag and cacheLifeForTag (01 §4 R6)", () => {
 });
 
 describe("V6 siteSettingSchemas (01 §5.1, D73)", () => {
-  it("registers exactly the ten V6 storage keys and excludes retired lore.mode and wander.almanac_seed", () => {
+  it("registers exactly the nine V6 storage keys and excludes retired lore.mode, wander.almanac_seed, and wander.etching_pool", () => {
     expect(Object.keys(siteSettingSchemas).sort()).toEqual([
       "about.charter_md",
       "backup.last_verified_at",
@@ -65,10 +69,10 @@ describe("V6 siteSettingSchemas (01 §5.1, D73)", () => {
       "prologue.audio_asset_key",
       "prologue.epigraph_pool",
       "site.copy_overrides",
-      "wander.etching_pool",
     ]);
     expect(siteSettingSchemas).not.toHaveProperty(["lore.mode"]);
     expect(siteSettingSchemas).not.toHaveProperty(["wander.almanac_seed"]);
+    expect(siteSettingSchemas).not.toHaveProperty(["wander.etching_pool"]);
   });
 
   it.each([
@@ -114,30 +118,6 @@ describe("V6 siteSettingSchemas (01 §5.1, D73)", () => {
         "audio/../secret.mp3",
       ],
     },
-    {
-      key: "wander.etching_pool",
-      accepted: [
-        [],
-        [
-          {
-            id: "owl",
-            assetPath: "/etchings/owl.69da3f0dda2278aa.svg",
-            caption: "猫头鹰",
-            weight: 1,
-          },
-        ],
-      ],
-      rejected: [
-        "owl",
-        [{ id: "..", assetPath: "/etchings/owl.svg" }],
-        [{ id: "bad/id", assetPath: "/etchings/owl.svg" }],
-        [{ id: "traversal", assetPath: "/etchings/../../api/private/secret.svg" }],
-        [{ id: "parent", assetPath: "/etchings/../brand/a.svg" }],
-        [{ id: "double-slash", assetPath: "/etchings//a.svg" }],
-        [{ id: "evil", assetPath: "https://evil.example/a.svg" }],
-        [{ id: "png", assetPath: "/etchings/owl.png" }],
-      ],
-    },
     { key: "site.copy_overrides", accepted: [{}], rejected: [[], "破晓", null] },
   ] as const)("validates $key without coercion", ({ key, accepted, rejected }) => {
     const schema = siteSettingSchemas[key];
@@ -165,10 +145,10 @@ describe("V6 siteSettingSchemas (01 §5.1, D73)", () => {
 });
 
 describe("TABLE_NAMES & D73 dormant partition (00 §6, 01 §4 R3)", () => {
-  it("preserves all 50 table objects and partitions 42 active + 8 D73 dormant tables cleanly", () => {
-    expect(TABLE_NAMES).toHaveLength(50);
+  it("preserves all 65 table objects and partitions 57 active + 8 D73 dormant tables cleanly", () => {
+    expect(TABLE_NAMES).toHaveLength(65);
     expect(DORMANT_TABLE_NAMES).toHaveLength(8);
-    expect(ACTIVE_TABLE_NAMES).toHaveLength(42);
+    expect(ACTIVE_TABLE_NAMES).toHaveLength(57);
     expect([...DORMANT_TABLE_NAMES].sort()).toEqual([
       "event_match_groups",
       "event_match_votes",
@@ -185,6 +165,18 @@ describe("TABLE_NAMES & D73 dormant partition (00 §6, 01 §4 R3)", () => {
     for (const table of ACTIVE_TABLE_NAMES) {
       expect(isDormantTableName(table)).toBe(false);
     }
-    expect(new Set([...ACTIVE_TABLE_NAMES, ...DORMANT_TABLE_NAMES]).size).toBe(50);
+    expect(new Set([...ACTIVE_TABLE_NAMES, ...DORMANT_TABLE_NAMES]).size).toBe(65);
+  });
+});
+
+describe("V6 TOWER_TONE_KEYS & pure-text Empty Room draw pools (02 §6, 05 §5, 09 §2.3)", () => {
+  it("locks TOWER_TONE_KEYS and EVENT_EMBLEM_ASSET_KEYS to the 5 red-spectrum tower tones", () => {
+    expect(TOWER_TONE_KEYS).toEqual(["vermilion", "lacquer", "mist", "amber", "crimson"]);
+    expect(EVENT_EMBLEM_ASSET_KEYS).toBe(TOWER_TONE_KEYS);
+  });
+
+  it("converges EMPTY_ROOM_DRAW_POOLS to pure-text pools without etching", () => {
+    expect(EMPTY_ROOM_DRAW_POOLS).toEqual(["all", "work_quote", "review_quote"]);
+    expect(EMPTY_ROOM_DRAW_POOLS).not.toContain("etching");
   });
 });

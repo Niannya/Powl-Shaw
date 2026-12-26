@@ -1,76 +1,126 @@
+import { ViewTransition } from "react";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { PROLOGUE_EPIGRAPH_INIT_SCRIPT, PROLOGUE_EPIGRAPH_LEAD } from "@powlshaw/contracts";
-import { DEFAULT_EPIGRAPH_POOL, SITE_COPY } from "@/config/site-copy";
+import { BrandMark } from "@/components/primitives/BrandMark";
+import { DayNightToggle } from "@/components/primitives/DayNightToggle";
+import { GateFrameButton } from "@/components/primitives/GateFrameButton";
+import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
+import { PrologueAudioFeather } from "@/components/primitives/PrologueAudioFeather";
+import { PrologueTimeMachineTrigger } from "@/components/primitives/PrologueTimeMachineTrigger";
+import { PrologueInteractiveEpigraph } from "@/components/editorial/PrologueInteractiveEpigraph";
+import {
+  DEFAULT_EPIGRAPH_POOL,
+  DEFAULT_PROLOGUE_AUDIO_ASSET_KEY,
+  PROLOGUE_CURATED_EPIGRAPH_POOL,
+  SITE_COPY,
+} from "@/config/site-copy";
+import { STATIC_PROLOGUE_AUDIO_PATH } from "@/lib/ui/prologue-audio-manifest.generated";
+import { getPrologueCachedData } from "@/server/queries/prologue";
 
-export const metadata: Metadata = {
-  title: {
-    absolute: SITE_COPY.chrome.siteTitle,
-  },
-  description: SITE_COPY.prologue.brandSubtitle,
-  robots: { index: true, follow: true },
-};
+export const instant = false;
 
-export default function ProloguePage() {
-  const copy = SITE_COPY.prologue;
-  const fallbackEpigraph = DEFAULT_EPIGRAPH_POOL[0];
-  const hasLead = fallbackEpigraph.startsWith(PROLOGUE_EPIGRAPH_LEAD);
-  const initialLead = hasLead ? PROLOGUE_EPIGRAPH_LEAD : "";
-  const initialBody = hasLead
-    ? fallbackEpigraph.slice(PROLOGUE_EPIGRAPH_LEAD.length)
-    : fallbackEpigraph;
-  const serializedPool = JSON.stringify(DEFAULT_EPIGRAPH_POOL).replace(/</g, "\\u003c");
+export async function generateMetadata(): Promise<Metadata> {
+  const [data, catalog] = await Promise.all([
+    getPrologueCachedData().catch(() => null),
+    getResolvedSiteCopyCached(),
+  ]);
+  const title = data
+    ? `${data.copy.brandTitle} · ${data.copy.brandLatin}`
+    : catalog.chrome.siteTitle;
+  return {
+    title: {
+      absolute: title,
+    },
+    description: catalog.chrome.siteDescription,
+    robots: { index: true, follow: true },
+  };
+}
+
+function normalizePoolForPrePaintScript(lines: readonly string[]): readonly string[] {
+  return lines.map((line) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith(`“${PROLOGUE_EPIGRAPH_LEAD}”`)) {
+      return `${PROLOGUE_EPIGRAPH_LEAD}${trimmed.slice(PROLOGUE_EPIGRAPH_LEAD.length + 2)}`;
+    }
+    return trimmed;
+  });
+}
+
+function isSamePool(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/*
+ * Prologue vertical-spine composition (`09 §2.1`, `02 §5.1.1`, `refactoring-ui §2.1 / §3.6`):
+ * - Zero subtitle text per user alignment; icon-only 4-paper switcher + day/night toggle in top-right.
+ * - Live `'use cache'` data from `getPrologueCachedData()`, falling back to user's curated 12 lines
+ *   (`PROLOGUE_CURATED_EPIGRAPH_POOL` from `抽取库.txt`) when DB `prologue.epigraph_pool` is unset.
+ * - Pre-paint frozen `PROLOGUE_EPIGRAPH_INIT_SCRIPT` swaps `pool[0]` with zero blank frame / zero CLS,
+ *   then `PrologueInteractiveEpigraph` takes over click-to-cycle with `240ms` fade-in.
+ * - Dual `GateFrameButton` gates (`进入质明集` / `空房间`) trigger `<ViewTransition>` bird-return.
+ * - Corner feather hidden soundtrack (`0.28` volume, `800ms` fade) stops on route exit.
+ */
+export default async function ProloguePage() {
+  const liveData = await getPrologueCachedData().catch(() => null);
+  const copy = liveData?.copy ?? SITE_COPY.prologue;
+
+  // Use admin-configured DB pool when customized (value-compared since `'use cache'` clones arrays);
+  // otherwise default to user's curated 12 lines (`抽取库.txt`)
+  const isCustomDbPool =
+    liveData !== null &&
+    liveData.epigraphPool.length > 0 &&
+    !isSamePool(liveData.epigraphPool, DEFAULT_EPIGRAPH_POOL);
+  const rawPool = isCustomDbPool ? liveData.epigraphPool : PROLOGUE_CURATED_EPIGRAPH_POOL;
+  const epigraphPool = normalizePoolForPrePaintScript(rawPool);
+  const initialEpigraph = epigraphPool[0] ?? PROLOGUE_CURATED_EPIGRAPH_POOL[0];
+  const serializedPool = JSON.stringify(epigraphPool).replace(/</g, "\\u003c");
+
+  const audioAssetKey =
+    liveData?.audioAssetKey ?? DEFAULT_PROLOGUE_AUDIO_ASSET_KEY ?? STATIC_PROLOGUE_AUDIO_PATH;
 
   return (
-    <main className="flex min-h-dvh flex-col justify-between px-6 py-6 sm:px-10">
-      <div className="flex justify-end font-[family-name:var(--font-ui)] text-[0.8rem] font-medium tracking-[0.02em] text-[var(--ink-muted)]">
-        <span title={copy.themeSwitchAriaLabel}>
-          [ {copy.themeLightLabel} / {copy.themeDarkLabel} ]
-        </span>
+    <main
+      data-shell="prologue"
+      data-zone="prologue"
+      className="grid min-h-dvh grid-rows-[auto_1fr_auto] bg-[var(--bg-page)] pt-[max(1.25rem,var(--safe-area-top))] pr-[max(1.5rem,var(--safe-area-right))] pb-[max(1.25rem,var(--safe-area-bottom))] pl-[max(1.5rem,var(--safe-area-left))] sm:pt-[max(1.75rem,var(--safe-area-top))] sm:pr-[max(2.5rem,var(--safe-area-right))] sm:pb-[max(1.75rem,var(--safe-area-bottom))] sm:pl-[max(2.5rem,var(--safe-area-left))]"
+    >
+      <div className="flex min-h-11 items-center justify-end gap-1.5 sm:min-h-9">
+        <PaperSchemePopover />
+        <DayNightToggle />
       </div>
 
-      <section className="mx-auto flex w-full max-w-[38rem] flex-col items-center text-center">
-        <div
-          role="img"
-          aria-label={copy.sealAriaLabel}
-          className="mb-[var(--spacing-h)] h-12 w-12 bg-[var(--ink-primary)] sm:h-14 sm:w-14"
-          style={{ clipPath: "circle(50% at 50% 50%)" }}
-        />
+      <section
+        aria-labelledby="ps-prologue-title"
+        className="mx-auto flex w-full max-w-[30rem] flex-col items-center justify-center py-6 text-center sm:py-8"
+      >
+        <header className="flex flex-col items-center gap-3.5 sm:gap-4">
+          <div className="scale-[0.86] sm:scale-100">
+            <BrandMark size={56} enableViewTransition ariaLabel={copy.sealAriaLabel} />
+          </div>
 
-        <h1 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.95rem] font-normal tracking-[0.03em] text-[var(--ink-primary)]">
-          <span>{copy.brandTitle}</span>{" "}
-          <span
-            lang="en"
-            className="tracking-[0.06em]"
-            style={{ fontVariantCaps: "all-small-caps" }}
-          >
-            {copy.brandLatin}
-          </span>
-        </h1>
+          <ViewTransition name="ps-brand-wordmark" share="ps-bird-morph" default="none">
+            <h1
+              id="ps-prologue-title"
+              className="m-0 w-fit font-[family-name:var(--font-display-serif)] text-[1.75rem] leading-[1.2] font-normal tracking-[0.04em] text-[var(--ink-primary)] sm:text-[2rem]"
+            >
+              <span>{copy.brandTitle}</span>{" "}
+              <span
+                lang="en"
+                className="tracking-[0.06em]"
+                style={{ fontVariantCaps: "all-small-caps" }}
+              >
+                {copy.brandLatin}
+              </span>
+            </h1>
+          </ViewTransition>
+        </header>
 
-        <p
-          id="ps-epigraph"
-          data-epigraph-index="0"
-          suppressHydrationWarning
-          className="my-[var(--spacing-1)] flex min-h-[calc(2*var(--lh))] max-w-[28rem] items-center justify-center font-[family-name:var(--font-marginalia)] text-[0.95rem]"
-        >
-          <span>
-            <span
-              id="ps-epigraph-lead"
-              className="text-[var(--ink-muted)]"
-              suppressHydrationWarning
-            >
-              {initialLead}
-            </span>
-            <span
-              id="ps-epigraph-body"
-              className="text-[var(--ink-primary)]"
-              suppressHydrationWarning
-            >
-              {initialBody}
-            </span>
-          </span>
-        </p>
+        <PrologueInteractiveEpigraph pool={epigraphPool} initialLine={initialEpigraph} />
         <script
           id="ps-epigraph-pool"
           type="application/json"
@@ -79,29 +129,60 @@ export default function ProloguePage() {
         <script dangerouslySetInnerHTML={{ __html: PROLOGUE_EPIGRAPH_INIT_SCRIPT }} />
 
         <nav
-          aria-label={copy.brandSubtitle}
-          className="mt-[var(--spacing-h)] flex flex-col items-center gap-[var(--spacing-h)] font-[family-name:var(--font-body-serif)] text-[0.875rem] font-medium"
+          aria-label={`${copy.brandTitle} ${copy.brandLatin}`}
+          className="mt-9 flex w-full justify-center sm:mt-10"
         >
-          <Link
-            href="/home"
-            className="inline-flex min-h-[44px] min-w-[196px] items-center justify-center border border-[var(--ink-primary)] px-6 text-[var(--ink-primary)] no-underline transition-colors duration-150 hover:bg-[var(--bg-subtle)]"
-          >
-            {copy.primaryActionLabel}
-          </Link>
-          <Link
-            href="/wander"
-            className="inline-flex min-h-[44px] min-w-[196px] items-center justify-center border border-[var(--border-control)] px-6 text-[var(--ink-secondary)] no-underline transition-colors duration-150 hover:bg-[var(--bg-subtle)]"
-          >
-            {copy.secondaryActionLabel}
-          </Link>
+          <ul className="m-0 flex w-full max-w-full list-none flex-col items-center gap-5 p-0">
+            <li className="flex w-full justify-center">
+              <GateFrameButton
+                href="/home"
+                variant="primary"
+                labelLang={
+                  /^[A-Za-z0-9\s.,!?'"&\-·]+$/u.test(copy.primaryActionLabel.trim())
+                    ? "en"
+                    : undefined
+                }
+                birdReturnTransition
+                className="w-[min(100%,14rem)]"
+              >
+                {copy.primaryActionLabel}
+              </GateFrameButton>
+            </li>
+            <li className="flex w-full justify-center">
+              <GateFrameButton
+                href="/reading"
+                variant="secondary"
+                labelLang={
+                  /^[A-Za-z0-9\s.,!?'"&\-·]+$/u.test(copy.secondaryActionLabel.trim())
+                    ? "en"
+                    : undefined
+                }
+                birdReturnTransition
+                className="w-[min(100%,11.25rem)]"
+              >
+                {copy.secondaryActionLabel}
+              </GateFrameButton>
+            </li>
+          </ul>
         </nav>
       </section>
 
-      <footer
-        lang="en"
-        className="text-center font-[family-name:var(--font-mono)] text-[0.75rem] tracking-[0.08em] text-[var(--ink-muted)] tabular-nums"
-      >
-        {copy.colophonLabel}
+      <footer className="grid min-h-11 grid-cols-[minmax(44px,1fr)_auto_minmax(44px,1fr)] items-center gap-2 sm:min-h-9">
+        <div className="flex justify-start">
+          <PrologueTimeMachineTrigger />
+        </div>
+        <span
+          lang="en"
+          className="text-center font-[family-name:var(--font-mono)] text-[0.75rem] leading-none tracking-[0.08em] text-[var(--ink-muted)] tabular-nums"
+        >
+          {copy.colophonLabel}
+        </span>
+        <div className="flex justify-end">
+          <PrologueAudioFeather
+            audioAssetKey={audioAssetKey}
+            ariaLabel={copy.audioToggleAriaLabel}
+          />
+        </div>
       </footer>
     </main>
   );

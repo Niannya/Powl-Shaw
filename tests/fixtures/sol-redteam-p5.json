@@ -1,0 +1,13 @@
+{
+  "epub": {
+    "container": "<container><rootfiles><rootfile full-path=\"OPS/content.opf\"/></rootfiles></container>",
+    "package": "<package><manifest><item id=\"reading\" href=\"contents.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"nav\" href=\"nav.xhtml\" properties=\"nav\" media-type=\"application/xhtml+xml\"/><item id=\"figure\" href=\"images/white%20page.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"reading\"/></spine></package>",
+    "body": "<html><body><section id=\"首章\"><h1>第一章</h1><p>朝读正文</p></section><section id=\"次章\"><h1>第二章</h1><p>夜读正文</p>{{images}}</section></body></html>",
+    "images": "<img src=\"images/white%20page.png\" width=\"300\" height=\"0\" alt=\"图一\"/><img src=\"./images/white%20page.png\" alt=\"图二\"/><img src=\"images/missing.png\" alt=\"未收录\"/>",
+    "pngBase64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAADklEQVR4nGP4DwMMcBYAs2AR7za3GVIAAAAASUVORK5CYII="
+  },
+  "bookSlug": "defensive-reading-sample",
+  "lockedIndex": 4,
+  "searchWord": "rainsongs",
+  "searchCharacter": "瀑"
+}

@@ -1,0 +1,44 @@
+/* Preset 7: stage_script — Theatrical dialogue & stage direction layout (`04 §4 R1`) */
+
+[data-standard-paper="false"] .work-skin-canvas[data-layout-preset="stage_script"] .ps-work-body p {
+  text-indent: 0;
+  margin-block: 0 0.9em;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="stage_script"]
+  .ps-work-body
+  h2 {
+  text-align: center;
+  margin-block: calc(1.6 * var(--lh)) var(--lh);
+  font-family: var(--ws-display-font, var(--font-display-serif));
+  font-size: 1.18em;
+  letter-spacing: 0.14em;
+  border-block: 1px solid var(--ws-hair);
+  padding-block: 0.4rem;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="stage_script"]
+  .ps-work-body
+  blockquote {
+  margin-inline: 1.5em;
+  font-family: var(--font-marginalia);
+  font-style: italic;
+  color: var(--ws-muted);
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="stage_script"]
+  .ps-work-body
+  p
+  > strong:first-child {
+  display: inline-block;
+  min-width: 5.5em;
+  margin-inline-end: 0.75em;
+  font-family: var(--font-ui);
+  font-size: 0.9em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ws-ink);
+}

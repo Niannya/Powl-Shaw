@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self';"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>破晓 · 离线书架</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --heimu-bg: var(--ink-primary);
+        --bg-page: #f7f6f3;
+        --bg-sheet: #fefdfb;
+        --bg-whisper: #f2efe8;
+        --ink-primary: #1b1a18;
+        --ink-secondary: #504d47;
+        --ink-muted: #6a665e;
+        --border-hair: rgba(27, 26, 24, 0.12);
+        --border-control: #7d7870;
+        --accent-ink: #9e2a22;
+        --accent-line: #b2342c;
+        --reader-size: 16px;
+      }
+      :root[data-paper="porcelain"] {
+        --bg-page: #f4f4f2;
+        --bg-sheet: #fdfdfb;
+        --bg-whisper: #f0f0ed;
+        --ink-primary: #1b1b19;
+        --ink-secondary: #4f4e4a;
+        --ink-muted: #686660;
+      }
+      :root[data-paper="dawn"] {
+        --bg-page: #f2f4f4;
+        --bg-sheet: #fbfdfd;
+        --bg-whisper: #edf1f1;
+        --ink-primary: #191c1d;
+        --ink-secondary: #4b5255;
+        --ink-muted: #61696c;
+      }
+      :root[data-paper="gallery"] {
+        --bg-page: #f6f6f5;
+        --bg-sheet: #ffffff;
+        --bg-whisper: #eff0ee;
+        --ink-primary: #1a1a1a;
+        --ink-secondary: #505050;
+        --ink-muted: #686868;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          color-scheme: dark;
+          --heimu-bg: #52504c;
+          --bg-page: #161412;
+          --bg-sheet: #221f1c;
+          --bg-whisper: #292521;
+          --ink-primary: #ebe6de;
+          --ink-secondary: #c2bbb0;
+          --ink-muted: #9e968a;
+          --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+          --border-control: #847d72;
+          --accent-ink: #f09f95;
+          --accent-line: #cc6258;
+        }
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --heimu-bg: #52504c;
+        --bg-page: #161412;
+        --bg-sheet: #221f1c;
+        --bg-whisper: #292521;
+        --ink-primary: #ebe6de;
+        --ink-secondary: #c2bbb0;
+        --ink-muted: #9e968a;
+        --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+        --border-control: #847d72;
+        --accent-ink: #f09f95;
+        --accent-line: #cc6258;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"])[data-paper="porcelain"] {
+          --bg-page: #141517;
+          --bg-sheet: #202125;
+          --bg-whisper: #25272b;
+          --ink-primary: #e9e8e4;
+          --ink-secondary: #bfbdb8;
+          --ink-muted: #9c9a95;
+        }
+        :root:not([data-theme="light"])[data-paper="dawn"] {
+          --bg-page: #10151a;
+          --bg-sheet: #1b2229;
+          --bg-whisper: #202932;
+          --ink-primary: #e6ebef;
+          --ink-secondary: #bcc6cd;
+          --ink-muted: #98a4ad;
+        }
+        :root:not([data-theme="light"])[data-paper="gallery"] {
+          --bg-page: #0b0b0c;
+          --heimu-bg: #56565e;
+          --bg-sheet: #1d1d21;
+          --bg-whisper: #28282e;
+          --ink-primary: #e9e9eb;
+          --ink-secondary: #c0c0c4;
+          --ink-muted: #9d9da2;
+          --border-control: #8d8d94;
+          --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+        }
+      }
+      :root[data-theme="dark"][data-paper="porcelain"] {
+        --bg-page: #141517;
+        --bg-sheet: #202125;
+        --bg-whisper: #25272b;
+        --ink-primary: #e9e8e4;
+        --ink-secondary: #bfbdb8;
+        --ink-muted: #9c9a95;
+      }
+      :root[data-theme="dark"][data-paper="dawn"] {
+        --bg-page: #10151a;
+        --bg-sheet: #1b2229;
+        --bg-whisper: #202932;
+        --ink-primary: #e6ebef;
+        --ink-secondary: #bcc6cd;
+        --ink-muted: #98a4ad;
+      }
+      :root[data-theme="dark"][data-paper="gallery"] {
+        --bg-page: #0b0b0c;
+        --heimu-bg: #56565e;
+        --bg-sheet: #1d1d21;
+        --bg-whisper: #28282e;
+        --ink-primary: #e9e9eb;
+        --ink-secondary: #c0c0c4;
+        --ink-muted: #9d9da2;
+        --border-control: #8d8d94;
+        --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: var(--bg-page);
+        color: var(--ink-primary);
+        font-family: "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+        padding: 1.25rem 1rem 3rem;
+      }
+      .shell {
+        width: min(100%, 44rem);
+        margin: 0 auto;
+      }
+      .ui {
+        font-family:
+          system-ui,
+          -apple-system,
+          "PingFang SC",
+          "Noto Sans CJK SC",
+          sans-serif;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding-bottom: 0.85rem;
+        margin-bottom: 1rem;
+        border-bottom: 1px solid var(--border-hair);
+      }
+      .title {
+        margin: 0;
+        font-size: 1.2rem;
+        font-weight: 500;
+        letter-spacing: 0.05em;
+      }
+      .sub {
+        margin: 0.2rem 0 0;
+        font-size: 12px;
+        color: var(--ink-muted);
+      }
+      .card {
+        border: 1px solid var(--border-hair);
+        border-top: 2px solid var(--ink-primary);
+        background: var(--bg-sheet);
+        padding: 1.25rem;
+      }
+      .btn {
+        min-height: 44px;
+        padding: 0 0.9rem;
+        border: 1px solid var(--border-control);
+        background: transparent;
+        color: var(--ink-primary);
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .btn-accent {
+        border-color: var(--accent-line);
+        color: var(--accent-ink);
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+      .list {
+        border: 1px solid var(--border-hair);
+        background: var(--bg-sheet);
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.9rem 1rem;
+        border-bottom: 1px solid var(--border-hair);
+      }
+      .item:last-child {
+        border-bottom: 0;
+      }
+      .item-btn {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        padding: 0;
+        color: inherit;
+        cursor: pointer;
+      }
+      .item-title {
+        font-size: 1rem;
+        color: var(--ink-primary);
+        line-height: 1.45;
+      }
+      .item-meta {
+        font-size: 12px;
+        color: var(--ink-muted);
+        margin-top: 0.25rem;
+      }
+      .prose {
+        font-size: var(--reader-size);
+        line-height: 1.92;
+        overflow-wrap: break-word;
+      }
+      .prose .ps-block-heimu {
+        cursor: pointer;
+        background: var(--bg-whisper);
+      }
+      .prose .ps-block-heimu:not([data-revealed="true"]) {
+        color: var(--heimu-bg);
+        background: var(--heimu-bg);
+        -webkit-text-fill-color: var(--heimu-bg);
+      }
+      .prose .ps-block-heimu:not([data-revealed="true"]) > * {
+        visibility: hidden;
+      }
+      .prose p {
+        margin: 0 0 1em;
+      }
+      .prose img {
+        max-width: 100%;
+        height: auto;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="bar">
+        <div>
+          <h1 class="title">破晓 · 离线书架</h1>
+          <p class="sub ui">断网模式 · 仅展示本机已缓存的公开作品与当前账号授权内容</p>
+        </div>
+        <div class="row ui">
+          <button id="retry-net" type="button" class="btn btn-accent">重新连接</button>
+          <button id="toggle-theme" type="button" class="btn">浅 / 深</button>
+        </div>
+      </header>
+
+      <section id="list-view">
+        <div id="empty-box" class="card hidden">
+          <p
+            class="ui"
+            style="margin: 0; font-size: 13px; color: var(--ink-secondary); line-height: 1.7"
+          >
+            离线书架暂无可展示的本机缓存。联网阅读公开作品或点击「离线保存」后，断网时即可在此继续阅读。
+          </p>
+        </div>
+        <div id="entry-list" class="list"></div>
+      </section>
+
+      <section id="reader-view" class="hidden">
+        <div class="bar ui">
+          <button id="back-btn" type="button" class="btn">← 返回书架</button>
+          <div class="row">
+            <button id="font-dec" type="button" class="btn">A-</button>
+            <button id="font-inc" type="button" class="btn">A+</button>
+          </div>
+        </div>
+        <article class="card">
+          <div
+            id="r-meta"
+            class="ui"
+            style="font-size: 12px; color: var(--ink-muted); margin-bottom: 0.35rem"
+          ></div>
+          <h2 id="r-title" style="margin: 0 0 0.35rem; font-size: 1.25rem; font-weight: 500"></h2>
+          <p
+            id="r-sub"
+            class="ui"
+            style="
+              margin: 0 0 1rem;
+              padding-bottom: 0.75rem;
+              border-bottom: 1px solid var(--border-hair);
+              font-size: 13px;
+              color: var(--ink-secondary);
+            "
+          ></p>
+          <div id="r-body" class="prose"></div>
+        </article>
+      </section>
+    </main>
+
+    <script src="/offline-shell.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,108 @@
+name: disaster-backup
+
+on:
+  schedule:
+    # 03:00 Asia/Shanghai (UTC+8) every day.
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+    inputs:
+      cleanup:
+        description: "Run the verified cleanup after the backup (reads the app endpoint, never Turso directly)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: disaster-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_READONLY_AUTH_TOKEN }}
+      AGE_PUBLIC_KEY: ${{ secrets.AGE_PUBLIC_KEY }}
+      BACKUP_CAS_HMAC_KEY: ${{ secrets.BACKUP_CAS_HMAC_KEY }}
+      BACKUP_MANIFEST_SIGNING_KEY: ${{ secrets.BACKUP_MANIFEST_SIGNING_KEY }}
+      NODE_ENV: production
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      # Shared fallback = read-only media credential; never a write token.
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_MEDIA_READONLY_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_MEDIA_READONLY_SECRET_ACCESS_KEY }}
+      # The backup job may read media and write the backups bucket only.
+      R2_BACKUPS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUPS_WRITE_ACCESS_KEY_ID }}
+      R2_BACKUPS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUPS_WRITE_SECRET_ACCESS_KEY }}
+      R2_BUCKET_STAGING: ${{ secrets.R2_BUCKET_STAGING }}
+      R2_BUCKET_MEDIA: ${{ secrets.R2_BUCKET_MEDIA }}
+      R2_BUCKET_BACKUPS: ${{ secrets.R2_BUCKET_BACKUPS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y age zstd
+      - name: Export and publish the encrypted snapshot and incremental CAS
+        run: |
+          test -n "$TURSO_DATABASE_URL"
+          test -n "$TURSO_AUTH_TOKEN"
+          DATE_KEY="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          node --import ./scripts/ts-run.mjs apps/web/scripts/backup-disaster.ts \
+            --date "$DATE_KEY" --media-source r2 --publish-r2
+      - name: Notify operations if the backup failed
+        if: failure()
+        env:
+          OPS_ALERT_WEBHOOK_URL: ${{ secrets.OPS_ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -n "$OPS_ALERT_WEBHOOK_URL" ]; then
+            curl --fail --silent --max-time 15 -o /dev/null \
+              --json '{"text":"PowlShaw daily disaster backup failed; check GitHub Actions."}' \
+              -- "$OPS_ALERT_WEBHOOK_URL" || echo 'Failed to deliver backup alert' >&2
+          fi
+
+  cleanup:
+    needs: backup
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cleanup == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SITE_URL: ${{ secrets.SITE_URL }}
+      CLEANUP_SECRET: ${{ secrets.CLEANUP_SECRET }}
+      EXPLICIT_CLEANUP: ${{ github.event_name == 'workflow_dispatch' && inputs.cleanup == true }}
+    steps:
+      - name: Ask the app to run the verified cleanup
+        run: |
+          # The app owns the database and the backups bucket credential. This
+          # job holds neither: it can only ask the endpoint, which re-verifies
+          # the day's backup (including its Ed25519 signature) before deleting.
+          # The app deployment must also set CLEANUP_ENABLED=1; the bearer
+          # secret alone never enables destructive retention work.
+          if [ -z "$SITE_URL" ] || [ -z "$CLEANUP_SECRET" ]; then
+            if [ "$EXPLICIT_CLEANUP" = "true" ]; then
+              echo "SITE_URL and CLEANUP_SECRET are required for explicit cleanup" >&2
+              exit 1
+            fi
+            echo "Skipping scheduled cleanup: SITE_URL or CLEANUP_SECRET is not configured."
+            exit 0
+          fi
+          code=$(curl -sS --max-time 300 -o /tmp/cleanup.json -w "%{http_code}" \
+            -X POST "${SITE_URL%/}/api/internal/cleanup-expired" \
+            -H "Authorization: Bearer $CLEANUP_SECRET")
+          cat /tmp/cleanup.json
+          if [ "$code" = "200" ]; then
+            exit 0
+          fi
+          if [ "$EXPLICIT_CLEANUP" != "true" ] && [ "$code" = "503" ] && grep -Eq '"error"[[:space:]]*:[[:space:]]*"(cleanup_disabled|cleanup_not_configured)"' /tmp/cleanup.json; then
+            echo "Skipping scheduled cleanup: app deployment has not opted in via CLEANUP_ENABLED=1."
+            exit 0
+          fi
+          exit 1

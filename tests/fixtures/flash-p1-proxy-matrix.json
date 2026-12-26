@@ -1,0 +1,367 @@
+{
+  "description": "P1 proxy first-byte gate matrix (01 §R6 / 08 lore modes)",
+  "actors": [
+    "anon",
+    "member",
+    "curator",
+    "admin",
+    "author",
+    "judgeAdmin",
+    "neutralAdmin",
+    "outsider",
+    "suspended",
+    "expired"
+  ],
+  "cases": [
+    {
+      "name": "public home anonymous",
+      "path": "c:/program files/git/home",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "reason": "public",
+        "private": false
+      }
+    },
+    {
+      "name": "health endpoint anonymous",
+      "path": "/api/health",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "reason": "public",
+        "private": false
+      }
+    },
+    {
+      "name": "admin desk requires login",
+      "path": "/desk/admin",
+      "actor": "anon",
+      "expect": {
+        "kind": "redirect",
+        "location": "/login?next="
+      }
+    },
+    {
+      "name": "inbox requires login",
+      "path": "/inbox",
+      "actor": "anon",
+      "expect": {
+        "kind": "redirect",
+        "location": "/login?next="
+      }
+    },
+    {
+      "name": "member cannot open admin desk",
+      "path": "/desk/admin",
+      "actor": "member",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "curator opens curator desk",
+      "path": "/desk/curator",
+      "actor": "curator",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "admin opens admin desk",
+      "path": "/desk/admin",
+      "actor": "admin",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "suspended session cleared and redirected",
+      "path": "/desk/admin",
+      "actor": "suspended",
+      "expect": {
+        "kind": "redirect",
+        "location": "/login?next=",
+        "clearCookies": true
+      }
+    },
+    {
+      "name": "expired session cleared and redirected",
+      "path": "/desk/admin",
+      "actor": "expired",
+      "expect": {
+        "kind": "redirect",
+        "location": "/login?next=",
+        "clearCookies": true
+      }
+    },
+    {
+      "name": "member desk allowed",
+      "path": "/desk",
+      "actor": "member",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "published work anonymous",
+      "path": "/works/w-pub",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "reason": "work_public",
+        "private": false
+      }
+    },
+    {
+      "name": "draft work anonymous forbidden",
+      "path": "/works/w-draft",
+      "actor": "anon",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "draft work author allowed",
+      "path": "/works/w-draft",
+      "actor": "author",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "private draft excludes non-author admin",
+      "path": "/works/w-draft",
+      "actor": "admin",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "members work anonymous forbidden",
+      "path": "/works/w-members",
+      "actor": "anon",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "members work member allowed",
+      "path": "/works/w-members",
+      "actor": "member",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "sealed work anonymous forbidden",
+      "path": "/works/w-sealed",
+      "actor": "anon",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "sealed work author allowed",
+      "path": "/works/w-sealed",
+      "actor": "author",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "sealed work excludes unrelated member",
+      "path": "/works/w-sealed",
+      "actor": "member",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "sealed work judge-admin allowed",
+      "path": "/works/w-sealed",
+      "actor": "judgeAdmin",
+      "expect": { "kind": "pass", "private": true }
+    },
+    {
+      "name": "sealed work admin allowed",
+      "path": "/works/w-sealed-other",
+      "actor": "neutralAdmin",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "draft chapter anonymous forbidden",
+      "path": "/works/w-pub/ch-draft",
+      "actor": "anon",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "draft chapter author allowed",
+      "path": "/works/w-pub/ch-draft",
+      "actor": "author",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "published chapter anonymous",
+      "path": "/works/w-pub/ch-pub",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "private": false
+      }
+    },
+    {
+      "name": "unknown work slug passthrough",
+      "path": "/works/missing",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "reason": "work_not_found_passthrough",
+        "private": false
+      }
+    },
+    {
+      "name": "reading index anonymous public overview",
+      "path": "/reading",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "reason": "reading_index",
+        "private": false
+      }
+    },
+    {
+      "name": "reading book overview anonymous public",
+      "path": "/reading/b-open",
+      "actor": "anon",
+      "expect": {
+        "kind": "pass",
+        "reason": "reading_overview",
+        "private": false
+      }
+    },
+    {
+      "name": "reading taken down book anonymous forbidden",
+      "path": "/reading/b-down",
+      "actor": "anon",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "reading chapter anonymous forbidden",
+      "path": "/reading/b-open/1",
+      "actor": "anon",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "reading beyond saved progress allowed",
+      "path": "/reading/b-open/3",
+      "actor": "member",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "reading at saved progress allowed",
+      "path": "/reading/b-open/2",
+      "actor": "member",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "reading non numeric chapter allowed",
+      "path": "/reading/b-open/preface",
+      "actor": "member",
+      "expect": {
+        "kind": "pass",
+        "private": true
+      }
+    },
+    {
+      "name": "reading outsider not enrolled",
+      "path": "/reading/b-open/1",
+      "actor": "outsider",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "reading concluded members readonly",
+      "path": "/reading/b-concluded/1",
+      "actor": "outsider",
+      "expect": {
+        "kind": "pass",
+        "reason": "reading_concluded_readonly",
+        "private": true
+      }
+    },
+    {
+      "name": "reading taken down book forbidden",
+      "path": "/reading/b-down/1",
+      "actor": "member",
+      "expect": {
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
+      }
+    },
+    {
+      "name": "reading unknown slug is a real 404",
+      "path": "/reading/missing/1",
+      "actor": "member",
+      "expect": {
+        "kind": "deny",
+        "status": 404
+      }
+    },
+    {
+      "name": "reading unknown overview is a real 404",
+      "path": "/reading/missing",
+      "actor": "anon",
+      "expect": {
+        "kind": "deny",
+        "status": 404
+      }
+    }
+  ]
+}

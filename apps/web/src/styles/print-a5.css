@@ -1,0 +1,116 @@
+/* V6 Pure A5 Bindery Print & Paged.js Stylesheet (`09 §3 R2`, `/bindery/print`) */
+@page {
+  size: A5 portrait;
+  margin: 16mm 14mm 18mm 14mm;
+  @bottom-center {
+    content: counter(page);
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 9pt;
+    color: #53504a;
+  }
+}
+
+@page :first {
+  @bottom-center {
+    content: none;
+  }
+}
+
+/* Normalize `quiet_poetry` or vertical writing modes cleanly to centered horizontal prose for A5 print (`09 §3 R2`) */
+.ps-bindery-prose,
+.ps-bindery-prose *,
+.pagedjs_page .ps-bindery-prose,
+.pagedjs_page .ps-bindery-prose * {
+  writing-mode: horizontal-tb;
+  text-orientation: mixed;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.ps-bindery-prose p {
+  text-indent: 2em;
+  margin: 0 0 0.55em 0;
+}
+
+.ps-bindery-prose img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.9em auto;
+}
+
+.ps-bindery-chapter {
+  break-before: page;
+  page-break-before: always;
+}
+
+/* Screen presentation of Paged.js A5 sheets */
+.ps-pagedjs-mount .pagedjs_pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.ps-pagedjs-mount .pagedjs_page {
+  background-color: var(--bg-sheet);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-hair);
+  box-shadow: var(--shadow-popover);
+  margin-inline: auto;
+  max-width: 100%;
+}
+
+@media print {
+  .ps-bindery-controls {
+    display: none;
+  }
+
+  .ps-bindery-source-hidden {
+    display: none;
+  }
+
+  body {
+    background: #ffffff;
+    color: #1b1a18;
+    font-size: 10.5pt;
+    line-height: 1.78;
+    margin: 0;
+  }
+
+  .ps-bindery-root {
+    --bg-sheet: #ffffff;
+    --ink-primary: #1b1a18;
+    --ink-secondary: #504d47;
+    --ink-muted: #6a665e;
+    --accent-indigo-ink: #1d364d;
+    --accent-vermilion-ink: #9e2a22;
+    background: #ffffff;
+    padding: 0;
+    min-height: 0;
+  }
+
+  .ps-bindery-root .ps-bindery-prose a[href] {
+    color: var(--accent-indigo-ink);
+    text-decoration-line: underline;
+  }
+
+  .ps-bindery-sheet {
+    box-shadow: none;
+    border: 0;
+    margin: 0;
+    max-width: none;
+    padding: 0;
+  }
+
+  .ps-pagedjs-mount .pagedjs_pages {
+    display: block;
+    gap: 0;
+  }
+
+  .ps-pagedjs-mount .pagedjs_page {
+    border: 0;
+    box-shadow: none;
+    margin: 0;
+  }
+}

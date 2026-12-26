@@ -1,0 +1,6 @@
+{
+  "book": { "slug": "p6-reading-sample", "chapterIndex": 1, "quoteText": "共读夹具的一句内文" },
+  "blind": { "slug": "p6-blind-work", "pen": "p6-unrevealed-pen", "byline": "未揭面夹具署名" },
+  "source": { "slug": "p6-narrowed-work", "title": "D22 夹具原作", "quoteText": "D22 夹具摘句" },
+  "origin": "https://powlshaw.example"
+}

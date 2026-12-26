@@ -1,0 +1,169 @@
+{
+  "version": "V5.10.1-p1",
+  "fontDisplayPolicy": "swap",
+  "preloadQuotaCount": 3,
+  "preloadUrls": [
+    "/fonts/PS-CJK-Punct-Body-400.6b14ec56a67f2d37.woff2",
+    "/fonts/Newsreader-Roman-latin.b7c204380aac6338.woff2",
+    "/fonts/Body-400-tier1-core.5fdfa8147a99d1d0.woff2"
+  ],
+  "ogDisplaySubset": {
+    "fileName": "og-display-subset.ttf",
+    "byteLength": 1152760
+  },
+  "punctuationAudit": {
+    "targetCodePointsCount": 26,
+    "sampledManuscriptsCount": 50,
+    "sampledPunctuationOccurrences": 28924,
+    "consecutiveChwsPairsVerified": 2554,
+    "allMappedToPsCjkPunct": true
+  },
+  "faces": [
+    {
+      "family": "Source Han Serif SC",
+      "weight": 400,
+      "shardCount": 5,
+      "punctuationFile": "PS-CJK-Punct-Body-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "Source Han Serif SC",
+      "weight": 600,
+      "shardCount": 5,
+      "punctuationFile": "PS-CJK-Punct-Body-600.0b7e7a7c8108d37b.woff2",
+      "punctuationBytes": 1780,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "GenRyuMin",
+      "weight": 400,
+      "shardCount": 5,
+      "punctuationFile": "PS-CJK-Punct-Display-400.00f98b420a785f8a.woff2",
+      "punctuationBytes": 1628,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "GenRyuMin",
+      "weight": 500,
+      "shardCount": 5,
+      "punctuationFile": "PS-CJK-Punct-Display-500.bc96fef63b16b000.woff2",
+      "punctuationBytes": 1660,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "Zhuque Fangsong",
+      "weight": 400,
+      "shardCount": 5,
+      "punctuationFile": "PS-CJK-Punct-Fangsong-400.00f98b420a785f8a.woff2",
+      "punctuationBytes": 1628,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "LXGW WenKai",
+      "weight": 400,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Wenkai-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "Source Han Sans SC",
+      "weight": 400,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Sans-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "Source Han Sans SC",
+      "weight": 600,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Sans-600.0b7e7a7c8108d37b.woff2",
+      "punctuationBytes": 1780,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "Resource Han Rounded CN",
+      "weight": 400,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Rounded-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+    },
+    {
+      "family": "Newsreader",
+      "style": "normal",
+      "weight": "300 600",
+      "shardCount": 2,
+      "latinBasicBytes": 128592
+    },
+    {
+      "family": "Newsreader",
+      "style": "italic",
+      "weight": "300 600",
+      "shardCount": 2,
+      "latinBasicBytes": 144432
+    },
+    {
+      "family": "JetBrains Mono",
+      "style": "normal",
+      "weight": "400 600",
+      "shardCount": 2,
+      "latinBasicBytes": 38532
+    }
+  ],
+  "missingCodePoints": [
+    "U+FFA1",
+    "U+FFA2",
+    "U+FFA3",
+    "U+FFA4",
+    "U+FFA5",
+    "U+FFA6",
+    "U+FFA7",
+    "U+FFA8",
+    "U+FFA9",
+    "U+FFAA",
+    "U+FFAB",
+    "U+FFAC",
+    "U+FFAD",
+    "U+FFAE",
+    "U+FFAF",
+    "U+FFB0",
+    "U+FFB1",
+    "U+FFB2",
+    "U+FFB3",
+    "U+FFB4",
+    "U+FFB5",
+    "U+FFB6",
+    "U+FFB7",
+    "U+FFB8",
+    "U+FFB9",
+    "U+FFBA",
+    "U+FFBB",
+    "U+FFBC",
+    "U+FFBD",
+    "U+FFBE",
+    "U+FFC2",
+    "U+FFC3",
+    "U+FFC4",
+    "U+FFC5",
+    "U+FFC6",
+    "U+FFC7",
+    "U+FFCA",
+    "U+FFCB",
+    "U+FFCC",
+    "U+FFCD",
+    "U+FFCE",
+    "U+FFCF",
+    "U+FFD2",
+    "U+FFD3",
+    "U+FFD4",
+    "U+FFD5",
+    "U+FFD6",
+    "U+FFD7",
+    "U+FFDA",
+    "U+FFDB",
+    "U+FFDC"
+  ]
+}

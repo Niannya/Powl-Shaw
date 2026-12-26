@@ -13,7 +13,7 @@ export type ReviewAudience = "guest" | "member";
 
 /** Context from the server's scoped join, never from the viewer's request. */
 export type ReviewReadScope =
-  { kind: "tea_room" } | { kind: "work"; visibility: WorkVisibility; isRevealed: boolean };
+  { kind: "tea_room" } | { kind: "work"; visibility: WorkVisibility; isRevealed?: boolean };
 
 function canReadWork(visibility: WorkVisibility, audience: ReviewAudience): boolean {
   return visibility === "published" || (visibility === "members_only" && audience === "member");
@@ -34,7 +34,6 @@ export type ReviewDto =
       judgeDisplayName: string;
       isBoundJudge: boolean;
       bodyHtml: string;
-      isLongReview: boolean;
       passVote: ReviewPassVote | null;
     };
 
@@ -53,7 +52,6 @@ export function toReviewDto(
     judgeDisplayName: row.judge_display_name,
     isBoundJudge: row.judge_id !== null,
     bodyHtml: row.body_html,
-    isLongReview: row.is_long_review === 1,
     passVote: scope.kind === "work" && showPassTicket ? row.pass_vote : null,
   };
 }
@@ -94,27 +92,16 @@ export interface ReviewPostscriptDto {
   contentText: string;
 }
 
-const blindAuthorAlias = /^#[A-Z0-9]+(?:-[A-Z0-9]+)*-[A-Z0-9]{4} \(作者\)$/;
-
 export function toReviewPostscriptDto(
   row: ReviewPostscriptRow,
   scope: ReviewReadScope,
   audience: ReviewAudience,
 ): ReviewPostscriptDto | null {
   if (!canReadScope(scope, audience)) return null;
-  const isWorkAuthor = scope.kind === "work" && row.is_work_author === 1;
-  if (
-    isWorkAuthor &&
-    scope.kind === "work" &&
-    !scope.isRevealed &&
-    (row.author_id !== null || !blindAuthorAlias.test(row.display_alias))
-  ) {
-    return null;
-  }
 
   return {
     displayAlias: row.display_alias,
-    isWorkAuthor,
+    isWorkAuthor: scope.kind === "work" && row.is_work_author === 1,
     contentText: row.content_text,
   };
 }
@@ -141,12 +128,12 @@ export interface AskboxItemDto {
 /** A members-only result is for private no-store rendering, not the shared public cache. */
 export function toAskboxItemDto(
   row: AskboxItemRow,
-  work: { visibility: WorkVisibility; isRevealed: boolean } | null,
+  work: { visibility: WorkVisibility; isRevealed?: boolean } | null,
   audience: ReviewAudience,
 ): AskboxItemDto | null {
   if (row.status !== "answered_public" || row.answer_html === null) return null;
   if ((row.target_work_id === null) !== (work === null)) return null;
-  if (work !== null && (!work.isRevealed || !canReadWork(work.visibility, audience))) return null;
+  if (work !== null && !canReadWork(work.visibility, audience)) return null;
 
   return {
     senderDisplayName: row.is_anonymous === 0 ? row.sender_display_name : "匿名读者",

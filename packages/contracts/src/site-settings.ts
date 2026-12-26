@@ -13,13 +13,6 @@ export { COPY_OVERRIDE_KEYS, isCopyOverrideKey, MAX_COPY_OVERRIDE_LENGTH, type C
 export const MIGRATION_PHASES = ["works", "reviews"] as const;
 export type MigrationPhase = (typeof MIGRATION_PHASES)[number];
 
-/** Safe non-traversing identifier for etching assets (no `.` / `..` segments). */
-export const SAFE_ETCHING_ID_REGEX = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
-
-/** Safe non-traversing `/etchings/.../*.svg` public asset path (forbids `..`, `//`, and external origins). */
-export const SAFE_ETCHING_ASSET_PATH_REGEX =
-  /^\/etchings\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.svg$/;
-
 /** Safe non-traversing prologue audio asset key (`audio/...` or `/audio/...`, no `..`, `//`, or schemes). */
 export const SAFE_PROLOGUE_AUDIO_KEY_REGEX =
   /^\/?audio\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.(?:mp3|ogg|opus|m4a|wav)$/i;
@@ -33,17 +26,6 @@ export const prologueAudioAssetKeySchema = z
     "Audio asset key must be a safe non-traversing audio/<file>.(mp3|ogg|opus|m4a|wav) path",
   )
   .nullable();
-
-/**
- * Dynamic monochrome line-etching pool item for `/wander` Empty Room (`01 §5.1`, `09 §2.3`).
- */
-export const wanderEtchingPoolItemSchema = z.object({
-  id: z.string().min(1).max(64).regex(SAFE_ETCHING_ID_REGEX),
-  assetPath: z.string().min(1).max(256).regex(SAFE_ETCHING_ASSET_PATH_REGEX),
-  caption: z.string().max(120).optional(),
-  weight: z.number().positive().max(100).optional(),
-});
-export type WanderEtchingPoolItem = z.output<typeof wanderEtchingPoolItemSchema>;
 
 export type CopyOverridesMap = Partial<Readonly<Record<CopyOverrideKey, string>>>;
 
@@ -65,8 +47,9 @@ export const copyOverridesSchema = z.custom<CopyOverridesMap>((value) => {
 
 /**
  * Authoritative V6.0 `site_settings` registry (`01 §5.1`, `D73`).
- * - Removed `lore.mode` (dormant per `D73`) and `wander.almanac_seed` (replaced by Empty Room);
- * - Added `prologue.audio_asset_key` and `wander.etching_pool`.
+ * - Removed `lore.mode` (dormant per `D73`), `wander.almanac_seed` (replaced by Empty Room),
+ *   and retired `wander.etching_pool` (Empty Room converged to pure-text white cube);
+ * - Added `prologue.audio_asset_key`.
  */
 export const siteSettingSchemas = Object.freeze({
   "home.featured_event_id": z.string().min(1).nullable(),
@@ -77,7 +60,6 @@ export const siteSettingSchemas = Object.freeze({
   "migration.frozen_phases": z.array(z.enum(MIGRATION_PHASES)),
   "prologue.epigraph_pool": z.array(z.string().min(1).max(200)),
   "prologue.audio_asset_key": prologueAudioAssetKeySchema,
-  "wander.etching_pool": z.array(wanderEtchingPoolItemSchema),
   "site.copy_overrides": copyOverridesSchema,
 });
 

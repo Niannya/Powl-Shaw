@@ -1,10 +1,8 @@
 import { z } from "zod";
-import { SAFE_ETCHING_ID_REGEX } from "../site-settings.ts";
 
 /**
- * Stateless `#room=<base64url>` codec for `/wander` Empty Room (`09 §2.3`, `09 §3 R1`, `D74`).
+ * Stateless `#room=<base64url>` codec for `/wander` pure-text white-cube Empty Room (`09 §2.3`, `09 §3 R1`, `D74`).
  * - Encodes site quotes exclusively by public reference (`workSlug` + optional `sourceKind`/`chapterSlug`/`refId` + offsets);
- * - Encodes etchings exclusively by non-traversing, non-ULID `etchingId`;
  * - Encodes user handwritten notes as bounded plain text (never HTML, escaped on render);
  * - Strictly enforces `<= 2000` characters total `#room=...` hash length and rejects ULIDs / private IDs / Bidi & control chars.
  */
@@ -39,7 +37,7 @@ const forbiddenObjectKeys = new Set(["__proto__", "constructor", "prototype"]);
 
 const publicSlugSchema = z
   .string()
-  .min(2)
+  .min(1)
   .max(80)
   .regex(/^[a-z0-9-]+$/)
   .refine((slug) => !ulidPattern.test(slug), "ULID slugs are forbidden in public room links");
@@ -78,6 +76,15 @@ const baseBlockFields = {
   orientation: z.enum(EMPTY_ROOM_ORIENTATIONS),
   rotation: z.number().int().min(-180).max(180),
   pinned: z.boolean(),
+  layout: z
+    .object({
+      wrap: z.number().int().min(4).max(40),
+      size: z.number().int().min(50).max(200),
+      leading: z.number().int().min(100).max(250),
+      tracking: z.number().int().min(0).max(50),
+      align: z.enum(["start", "center", "end"]),
+    })
+    .optional(),
 };
 
 export const emptyRoomQuoteRefBlockSchema = z
@@ -85,8 +92,15 @@ export const emptyRoomQuoteRefBlockSchema = z
     ...baseBlockFields,
     kind: z.literal("quote_ref"),
     sourceKind: z.enum(EMPTY_ROOM_QUOTE_SOURCE_KINDS).optional(),
-    workSlug: publicSlugSchema,
+    // Published works use Unicode title slugs. Keep chapter references on their existing format.
+    workSlug: z
+      .string()
+      .max(80)
+      .regex(/^[\p{L}\p{N}][\p{L}\p{N}-]*$/u)
+      .refine((slug) => !ulidPattern.test(slug), "ULID slugs are forbidden in public room links"),
     chapterSlug: publicSlugSchema.optional(),
+    contentRevision: z.number().int().nonnegative().optional(),
+    textVersion: z.number().int().nonnegative().optional(),
     refId: z
       .string()
       .min(1)
@@ -102,17 +116,6 @@ export const emptyRoomQuoteRefBlockSchema = z
     message: "offsetEnd must be greater than offsetStart",
     path: ["offsetEnd"],
   });
-
-export const emptyRoomEtchingRefBlockSchema = z.object({
-  ...baseBlockFields,
-  kind: z.literal("etching_ref"),
-  etchingId: z
-    .string()
-    .min(1)
-    .max(64)
-    .regex(SAFE_ETCHING_ID_REGEX)
-    .refine((id) => !ulidPattern.test(id), "ULIDs are forbidden as etching ids"),
-});
 
 export const emptyRoomUserNoteBlockSchema = z.object({
   ...baseBlockFields,
@@ -131,7 +134,6 @@ export const emptyRoomUserNoteBlockSchema = z.object({
 
 export const emptyRoomBlockSchema = z.discriminatedUnion("kind", [
   emptyRoomQuoteRefBlockSchema,
-  emptyRoomEtchingRefBlockSchema,
   emptyRoomUserNoteBlockSchema,
 ]);
 export type EmptyRoomBlock = z.output<typeof emptyRoomBlockSchema>;

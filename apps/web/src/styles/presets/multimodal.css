@@ -1,0 +1,26 @@
+/* Multimodal Presets: pdf_spread & long_gallery (`04 §4 R1`) */
+
+.ps-pdf-spread-stage {
+  border: 1px solid var(--border-hair);
+  background-color: var(--bg-whisper);
+  padding: 1rem;
+}
+
+.ps-pdf-canvas-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  justify-items: center;
+}
+
+@media (min-width: 1024px) {
+  .ps-pdf-canvas-grid[data-spread="double"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ps-long-gallery-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}

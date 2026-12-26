@@ -1,0 +1,17 @@
+[Unit]
+Description=PowlShaw cold backup pull (Chengdu read-only node)
+Documentation=file:///opt/powlshaw/deploy/chengdu-cold-backup/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=powlshaw
+Group=powlshaw
+EnvironmentFile=/etc/powlshaw/cold-backup.env
+ExecStart=/opt/powlshaw/deploy/chengdu-cold-backup/pull.sh
+TimeoutStartSec=3600
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/powlshaw-cold

@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">破晓</string>
+    <string name="title_activity_main">破晓</string>
+    <string name="package_name">com.powlshaw.app</string>
+    <string name="custom_url_scheme">com.powlshaw.app</string>
+    <string name="shortcut_offline_library_short">离线书架</string>
+    <string name="shortcut_offline_library_long">打开本地离线书架</string>
+    <string name="shortcut_reading_short">共读室</string>
+    <string name="shortcut_reading_long">进入双轨共读室</string>
+    <string name="shortcut_salon_short">展厅</string>
+    <string name="shortcut_salon_long">浏览破晓展厅</string>
+    <string name="shortcut_offline_network_short">线路诊断</string>
+    <string name="shortcut_offline_network_long">检测网络与切换备用线路</string>
+</resources>

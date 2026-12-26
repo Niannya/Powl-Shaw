@@ -1,0 +1,50 @@
+/* Preset 6: red_hash_manuscript — Vermilion `#` proofsheet manuscript (`04 §4 R1`) */
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="red_hash_manuscript"]
+  .ps-work-body {
+  counter-reset: ps-hash-section;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="red_hash_manuscript"]
+  .ps-work-body
+  h2 {
+  counter-increment: ps-hash-section;
+  margin-block: calc(1.5 * var(--lh)) calc(0.75 * var(--lh));
+  font-family: var(--ws-display-font, var(--font-display-serif));
+  font-size: 1.22em;
+  font-weight: 500;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="red_hash_manuscript"]
+  .ps-work-body
+  h2::before {
+  content: "#" counter(ps-hash-section, decimal-leading-zero) " ";
+  margin-inline-end: 0.45em;
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  font-weight: 500;
+  color: var(--ws-accent);
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="red_hash_manuscript"]
+  .ps-work-body
+  hr {
+  border: 0;
+  text-align: center;
+  margin-block: calc(1.4 * var(--lh));
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="red_hash_manuscript"]
+  .ps-work-body
+  hr::after {
+  content: "###";
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  letter-spacing: 0.3em;
+  color: var(--ws-accent);
+}

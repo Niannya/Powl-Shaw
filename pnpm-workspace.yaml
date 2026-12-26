@@ -4,6 +4,7 @@ packages:
   - tools/*
 
 autoInstallPeers: false
+verifyDepsBeforeRun: error
 allowBuilds:
   "@parcel/watcher": true
   "@swc/core": false
@@ -20,3 +21,4 @@ minimumReleaseAgeExclude:
   - playwright-core@1.65.2
   - playwright@1.65.2
   - subset-font@2.10.0
+  - "@zip.js/zip.js@2.28.1"

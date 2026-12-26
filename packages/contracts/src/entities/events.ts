@@ -17,6 +17,11 @@ export interface EventRow {
   edition_number: number | null;
   round_code: string | null;
   status: EventStatus;
+  /** A null override inherits the legacy stage until an operator makes an explicit choice. */
+  intake_open: 0 | 1 | null;
+  review_open: 0 | 1 | null;
+  taken_down_at: string | null;
+  taken_down_reason: string | null;
   version: number;
   cron_notified_flags: number;
   blind_release_mode: EventBlindReleaseMode;
@@ -62,6 +67,8 @@ export interface EventJudgeRow {
 
 /** event_submissions (active in V6.0; experimental columns remain null/default under D73). */
 export interface EventSubmissionRow {
+  /** Internal history of withdrawal and resumption on this track. */
+  status_history_json?: string;
   id: string;
   event_id: string;
   track_id: string;

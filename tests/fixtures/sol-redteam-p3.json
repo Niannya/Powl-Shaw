@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-01T00:00:00.000Z",
+  "sourceRootHash": "p3-empty-local-fixture",
+  "inventory": [],
+  "events": [],
+  "authors": [],
+  "works": [],
+  "workAuthors": [],
+  "submissions": [],
+  "comments": [],
+  "salonPosts": [],
+  "redirects": [],
+  "media": [],
+  "literaryClock": [],
+  "pii": { "highRiskFindings": 0, "lowRiskMasked": 0, "findings": [] },
+  "skipped": []
+}

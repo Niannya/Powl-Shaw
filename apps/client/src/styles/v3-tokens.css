@@ -1,0 +1,267 @@
+/*
+ * PowlShaw V3 Visual Design System · 「破晓素纸 × 现代温润器物感」
+ * Grounded exclusively in live https://powlshaw.com tokens (`@web-styles/tokens.css`).
+ *
+ * Hard Invariants:
+ * - Breakpoints stay locked to 640 / 1024 / 1280 from tokens.css
+ * - Display weights stay below the heavy display tier, with no forced declarations or grain textures
+ * - `color-mix()` strictly `in oklab`
+ * - Dark mode 4-edge subtle rim (`rgba(240, 238, 232, 0.10)`) + OLED pure black (`gallery` night)
+ * - Toggleable paper mist (`[data-mist="off"]` degrades cleanly to 100% solid pure paper)
+ * - Dual-track safe area insets (`max(--ps-safe-*, env(safe-area-inset-*))`)
+ */
+
+:root {
+  /* Dual-track safe-area & IME variables (never double-accumulated with env()) */
+  --ps-native-safe-top: 0px;
+  --ps-native-safe-right: 0px;
+  --ps-native-safe-bottom: 0px;
+  --ps-native-safe-left: 0px;
+  --ps-safe-top: max(var(--ps-native-safe-top), env(safe-area-inset-top, 0px));
+  --ps-safe-right: max(var(--ps-native-safe-right), env(safe-area-inset-right, 0px));
+  --ps-safe-bottom: max(var(--ps-native-safe-bottom), env(safe-area-inset-bottom, 0px));
+  --ps-safe-left: max(var(--ps-native-safe-left), env(safe-area-inset-left, 0px));
+  --ps-ime-bottom: 0px;
+  --ps-gesture-left: 0px;
+  --ps-gesture-right: 0px;
+
+  /* Shell geometry */
+  --ps-bottom-nav-h: 58px;
+  --ps-rail-collapsed-w: 76px;
+  --ps-rail-expanded-w: 216px;
+  --ps-desktop-titlebar-h: 38px;
+  --ps-touch-target: 44px;
+
+  /* Unified editorial paper canvas. Elevated surfaces stay close to the page. */
+  --bg-page: #f7f6f3;
+  --bg-sheet: #fbfaf7;
+  --bg-whisper: #efede7;
+  --ps-surface-elevated: var(--bg-sheet);
+  --ink-primary: #1b1a18;
+  --ink-secondary: #53504a;
+  --ink-muted: #6b675f;
+  --border-control: #807b73;
+
+  /* The rail follows the chosen paper so dark OLED surfaces read as one carved plane. */
+  --ps-surface-rail: #f3f1ec;
+  --ps-rail-divider: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+
+  /* Flat paper edges with a curved fore-edge and a shallow mobile sheet lip. */
+  --ps-radius-book-spine: 0px;
+  --ps-radius-book-edge: 4px;
+  --ps-radius-card: 5px;
+  --ps-radius-control: 5px;
+  --ps-radius-modal: 6px;
+  --ps-radius-pill: 5px;
+  --ps-radius-stamp: 4px;
+  --ps-radius-drawer: 18px;
+  --ps-radius-float: 12px;
+  --ps-radius-switch: 9999px;
+  --ps-radius-thumb: 9999px;
+
+  /* Surface borders & grounding shadows (Day) */
+  --ps-border-card: color-mix(in oklab, var(--ink-primary) 9%, transparent);
+  --ps-border-card-strong: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  --ps-border-book: color-mix(in oklab, var(--ink-primary) 11%, transparent);
+  --ps-shadow-card: 0 1px 0 color-mix(in oklab, var(--ink-primary) 4%, transparent);
+  --ps-shadow-book: 0 2px 5px -2px color-mix(in oklab, var(--ink-primary) 14%, transparent);
+  --ps-shadow-float: 0 8px 22px -6px color-mix(in oklab, var(--ink-primary) 12%, transparent);
+
+  /* Light paper mist (default on; disabled cleanly under [data-mist="off"]) */
+  --ps-surface-mist: color-mix(in oklab, var(--bg-sheet) 94%, transparent);
+  --ps-surface-nav: color-mix(in oklab, var(--bg-page) 94%, var(--bg-sheet));
+  --ps-mist-blur: 14px;
+
+  /* Cover washes & calendar 3-tier vermilion wash */
+  --ps-cover-wash-pct: 4.5%;
+  --ps-cover-tuorong-pct: 5%;
+  --ps-cal-tier1: color-mix(in oklab, var(--accent-vermilion) 8%, var(--bg-whisper));
+  --ps-cal-tier2: color-mix(in oklab, var(--accent-vermilion) 15%, var(--bg-whisper));
+  --ps-cal-tier3: color-mix(in oklab, var(--accent-vermilion) 24%, var(--bg-whisper));
+
+  /* Shell swatches only. getReadingSurfaceCssVars binds the reader's strokes,
+     fill hues and strength together from the effective reading paper. */
+  --ps-mark-red: #b2342c;
+  --ps-mark-green: #2b665b;
+  --ps-mark-yellow: #8c6200;
+  --ps-mark-gray: #53504a;
+
+  /* Reader overlay scrim (light enough that live text remains readable behind drawers) */
+  --ps-reader-scrim: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+}
+
+:root[data-theme="dark"],
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  --bg-page: #121315;
+  --bg-sheet: #191b1e;
+  --bg-whisper: #222428;
+  --ps-surface-elevated: var(--bg-sheet);
+  --ink-primary: #eceae4;
+  --ink-secondary: #c2c0ba;
+  --ink-muted: #9b9a96;
+  --border-control: #8d8d94;
+
+  /* Orbis-inspired 4-edge subtle luminance rim in dark mode */
+  --ps-border-card: rgba(240, 238, 232, 0.08);
+  --ps-border-card-strong: rgba(240, 238, 232, 0.16);
+  --ps-border-book: rgba(240, 238, 232, 0.1);
+  --ps-shadow-card: inset 0 0 0 1px rgba(240, 238, 232, 0.1);
+  --ps-shadow-book: inset 0 0 0 1px rgba(240, 238, 232, 0.1), 0 2px 5px -2px rgba(0, 0, 0, 0.36);
+  --ps-shadow-float: inset 0 0 0 1px rgba(240, 238, 232, 0.1), 0 8px 22px -6px rgba(0, 0, 0, 0.44);
+
+  --ps-surface-mist: color-mix(in oklab, var(--bg-sheet) 94%, transparent);
+  --ps-surface-nav: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
+  --ps-cover-wash-pct: 7%;
+  --ps-cover-tuorong-pct: 7%;
+  --ps-cal-tier1: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-whisper));
+  --ps-cal-tier2: color-mix(in oklab, var(--accent-vermilion) 24%, var(--bg-whisper));
+  --ps-cal-tier3: color-mix(in oklab, var(--accent-vermilion) 36%, var(--bg-whisper));
+
+  --ps-mark-red: #cc6258;
+  --ps-mark-green: #82c2b5;
+  --ps-mark-yellow: #ddb052;
+  --ps-mark-gray: #b8b1a5;
+
+  --ps-reader-scrim: rgba(0, 0, 0, 0.28);
+
+  --ps-surface-rail: #0e0f11;
+  --ps-rail-divider: rgba(240, 238, 232, 0.08);
+}
+
+/* Older WebViews do not inherit custom properties on ::backdrop. */
+:root,
+dialog.ps-dialog::backdrop {
+  --ps-dialog-backdrop-day: rgba(27, 26, 24, 0.46);
+  --ps-dialog-backdrop-dark: rgba(11, 11, 12, 0.76);
+  --ps-dialog-backdrop: var(--ps-dialog-backdrop-day);
+}
+
+:root:is([data-theme="dark"], :has(> head > meta[name="color-scheme"][content="dark"])),
+:root:is([data-theme="dark"], :has(> head > meta[name="color-scheme"][content="dark"]))
+  dialog.ps-dialog::backdrop {
+  --ps-dialog-backdrop: var(--ps-dialog-backdrop-dark);
+}
+
+/* Paper inkstone rails. The gallery night rail is OLED-adjacent and keeps
+   the warm hairline divider that prevents the sidebar from becoming a cool slab. */
+:root[data-theme="dark"][data-paper="washi"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="washi"] {
+  --bg-page: #121315;
+  --bg-sheet: #191b1e;
+  --bg-whisper: #222428;
+  --ps-surface-elevated: var(--bg-sheet);
+  --ink-primary: #eceae4;
+  --ink-secondary: #c2c0ba;
+  --ink-muted: #9b9a96;
+  --border-control: #8d8d94;
+  --ps-surface-rail: #0e0f11;
+}
+
+:root[data-theme="dark"][data-paper="porcelain"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="porcelain"] {
+  --ps-surface-rail: #121315;
+}
+
+:root[data-theme="dark"][data-paper="dawn"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="dawn"] {
+  --ps-surface-rail: #0e1318;
+}
+
+:root[data-theme="dark"][data-paper="gallery"],
+:root:has(> head > meta[name="color-scheme"][content="dark"])[data-paper="gallery"] {
+  --ps-surface-rail: #0f0f12;
+  --ps-rail-divider: rgba(235, 230, 222, 0.08);
+  --ps-surface-nav: var(--bg-page);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-page: #121315;
+    --bg-sheet: #191b1e;
+    --bg-whisper: #222428;
+    --ps-surface-elevated: var(--bg-sheet);
+    --ink-primary: #eceae4;
+    --ink-secondary: #c2c0ba;
+    --ink-muted: #9b9a96;
+    --border-control: #8d8d94;
+    --ps-surface-rail: #0e0f11;
+    --ps-rail-divider: rgba(240, 238, 232, 0.08);
+  }
+
+  :root:not([data-theme="light"]),
+  :root:not([data-theme="light"]) dialog.ps-dialog::backdrop {
+    --ps-dialog-backdrop: var(--ps-dialog-backdrop-dark);
+  }
+
+  :root:not([data-theme="light"])[data-paper="washi"],
+  :root:not([data-theme="light"])[data-paper="porcelain"],
+  :root:not([data-theme="light"])[data-paper="dawn"],
+  :root:not([data-theme="light"])[data-paper="gallery"] {
+    --ps-rail-divider: rgba(240, 238, 232, 0.08);
+  }
+
+  :root:not([data-theme="light"])[data-paper="washi"] {
+    --bg-page: #121315;
+    --bg-sheet: #191b1e;
+    --bg-whisper: #222428;
+    --ps-surface-elevated: var(--bg-sheet);
+    --ink-primary: #eceae4;
+    --ink-secondary: #c2c0ba;
+    --ink-muted: #9b9a96;
+    --border-control: #8d8d94;
+    --ps-surface-rail: #0e0f11;
+  }
+  :root:not([data-theme="light"])[data-paper="porcelain"] {
+    --ps-surface-rail: #121315;
+  }
+  :root:not([data-theme="light"])[data-paper="dawn"] {
+    --ps-surface-rail: #0e1318;
+  }
+  :root:not([data-theme="light"])[data-paper="gallery"] {
+    --ps-surface-rail: #0f0f12;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --ps-border-card: rgba(240, 238, 232, 0.08);
+    --ps-border-card-strong: rgba(240, 238, 232, 0.16);
+    --ps-border-book: rgba(240, 238, 232, 0.1);
+    --ps-shadow-card: inset 0 0 0 1px rgba(240, 238, 232, 0.1);
+    --ps-shadow-book: inset 0 0 0 1px rgba(240, 238, 232, 0.1), 0 2px 5px -2px rgba(0, 0, 0, 0.36);
+    --ps-shadow-float:
+      inset 0 0 0 1px rgba(240, 238, 232, 0.1), 0 8px 22px -6px rgba(0, 0, 0, 0.44);
+    --ps-surface-nav: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
+    --ps-cover-wash-pct: 7%;
+    --ps-cover-tuorong-pct: 7%;
+    --ps-cal-tier1: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-whisper));
+    --ps-cal-tier2: color-mix(in oklab, var(--accent-vermilion) 24%, var(--bg-whisper));
+    --ps-cal-tier3: color-mix(in oklab, var(--accent-vermilion) 36%, var(--bg-whisper));
+    --ps-mark-red: #cc6258;
+    --ps-mark-green: #82c2b5;
+    --ps-mark-yellow: #ddb052;
+    --ps-mark-gray: #b8b1a5;
+    --ps-reader-scrim: rgba(0, 0, 0, 0.28);
+  }
+
+  :root:not([data-theme="light"]):not(
+      :has(> head > meta[name="color-scheme"][content="light"])
+    )[data-paper="gallery"] {
+    --ps-surface-nav: var(--bg-page);
+  }
+}
+
+/* Paper mist disabled mode: 100% solid pure paper */
+:root[data-mist="off"] {
+  --ps-surface-mist: var(--bg-sheet);
+  --ps-surface-nav: var(--bg-page);
+  --ps-mist-blur: 0px;
+}
+
+:root[data-mist="off"][data-theme="dark"] {
+  --ps-surface-nav: var(--bg-sheet);
+}
+
+:root[data-mist="off"][data-paper="gallery"] {
+  --ps-surface-nav: var(--bg-page);
+}

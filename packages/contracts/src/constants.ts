@@ -1,5 +1,9 @@
 export const FOUNDED_YEAR = 2017 as const;
 
+export const PASSWORD_MAX_LENGTH = 200 as const;
+export const PEN_NAME_MAX_CHARS = 24 as const;
+export const PEN_NAME_MAX_PER_ACCOUNT = 48 as const;
+
 export const ROLES = ["guest", "member", "curator", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -18,31 +22,47 @@ export type WorkVisibility = (typeof WORK_VISIBILITIES)[number];
  * - `'fantasy' | 'scifi' | 'out_of_comp' | 'special'`: preserved for editions 1–9 & events.
  */
 export const TRACK_VARIANTS = ["literary", "fantasy", "scifi", "out_of_comp", "special"] as const;
-export type TrackVariant = (typeof TRACK_VARIANTS)[number];
+export type BuiltinTrackVariant = (typeof TRACK_VARIANTS)[number];
+export type TrackVariant = BuiltinTrackVariant | `custom:${string}`;
 
-export const EVENT_EMBLEM_ASSET_KEYS = [
-  "armillary",
-  "fern-moon",
-  "orrery",
-  "owl",
-  "compass",
-  "reserve-shiqing",
-  "reserve-tenghuang",
-  "reserve-tuorong",
-  "reserve-canglv",
-  "reserve-jiangzi",
-  "reserve-zheshi",
-] as const;
-export const EMBLEM_ASSET_KEYS = [
-  ...EVENT_EMBLEM_ASSET_KEYS,
-  "herbarium",
-  "alembic",
-  "cabinet",
-  "hourglass",
-  "comet",
-] as const;
-export type EventEmblemAssetKey = (typeof EVENT_EMBLEM_ASSET_KEYS)[number];
-export type EmblemAssetKey = (typeof EMBLEM_ASSET_KEYS)[number];
+// Keep custom names distinct from system keys and commas in directory filters.
+export const TRACK_CATEGORY_LIMIT = 100;
+export function customTrackVariant(name: string): TrackVariant {
+  return `custom:${encodeURIComponent(name.trim())}`;
+}
+
+export function customTrackName(value: string): string | null {
+  if (!value.startsWith("custom:") || value.length > 7 + TRACK_CATEGORY_LIMIT * 9) return null;
+  try {
+    const name = decodeURIComponent(value.slice(7));
+    return name.length &&
+      name.length <= TRACK_CATEGORY_LIMIT &&
+      !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) &&
+      customTrackVariant(name) === value
+      ? name
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isTrackVariant(value: unknown): value is TrackVariant {
+  return (
+    typeof value === "string" &&
+    ((TRACK_VARIANTS as readonly string[]).includes(value) || customTrackName(value) !== null)
+  );
+}
+
+/**
+ * Five red-spectrum gradings of the complete inverted Tokyo Tower (`02 §6`, `05 §5`).
+ * Replaces the retired 16 public-domain copperplate etching keys.
+ */
+export const TOWER_TONE_KEYS = ["vermilion", "lacquer", "mist", "amber", "crimson"] as const;
+export type TowerToneKey = (typeof TOWER_TONE_KEYS)[number];
+
+/** Controlled event emblem tone enum (`events.emblem_asset_key`), aligned to `TOWER_TONE_KEYS`. */
+export const EVENT_EMBLEM_ASSET_KEYS = TOWER_TONE_KEYS;
+export type EventEmblemAssetKey = TowerToneKey;
 
 export const LAYOUT_PRESETS = [
   "classic_book",
@@ -103,6 +123,48 @@ export const PAPER_STORAGE_KEY = "ps-paper" as const;
 export const THEME_STORAGE_KEY = "ps-theme" as const;
 
 /**
+ * Dedicated reading-surface paper palettes (`[data-reading-surface="true"]`).
+ * Day and Night reading-sheet preferences are persisted independently so switching
+ * Day/Night never clobbers the other mode's comfort choice, and non-reading pages stay untouched.
+ */
+export const READING_DAY_PAPERS = ["default", "warm", "sage", "mist", "sepia"] as const;
+export type ReadingDayPaper = (typeof READING_DAY_PAPERS)[number];
+export const DEFAULT_READING_DAY_PAPER: ReadingDayPaper = "default";
+export const READING_DAY_PAPER_STORAGE_KEY = "ps-reading-paper-day" as const;
+
+export const READING_NIGHT_PAPERS = ["default", "warm", "sage", "indigo", "obsidian"] as const;
+export type ReadingNightPaper = (typeof READING_NIGHT_PAPERS)[number];
+export const DEFAULT_READING_NIGHT_PAPER: ReadingNightPaper = "default";
+export const READING_NIGHT_PAPER_STORAGE_KEY = "ps-reading-paper-night" as const;
+
+export const READING_LEADINGS = ["compact", "normal", "relaxed"] as const;
+export type ReadingLeading = (typeof READING_LEADINGS)[number];
+export const DEFAULT_READING_LEADING: ReadingLeading = "normal";
+export const READING_LEADING_STORAGE_KEY = "ps-reading-leading" as const;
+
+/**
+ * Sitewide reading font preferences (`data-reading-font`).
+ * - Built-in SIL OFL fonts (`default` / `genryumin` / `fangsong` / `wenkai` / `sans` / `rounded`)
+ *   and zero-download system fonts (`system_sans` / `system_serif`) apply synchronously pre-paint.
+ * - `custom:<id>` references a device-local IndexedDB font loaded via `FontFace(ArrayBuffer)`
+ *   (zero server upload, zero CSP `font-src` weakening).
+ */
+export const BUILTIN_READING_FONTS = [
+  "default",
+  "genryumin",
+  "fangsong",
+  "wenkai",
+  "sans",
+  "rounded",
+  "system_sans",
+  "system_serif",
+] as const;
+export type BuiltinReadingFont = (typeof BUILTIN_READING_FONTS)[number];
+export type ReadingFont = BuiltinReadingFont | `custom:${string}`;
+export const DEFAULT_READING_FONT: BuiltinReadingFont = "default";
+export const READING_FONT_STORAGE_KEY = "ps-reading-font" as const;
+
+/**
  * Layer 2 five-zone accent whitelist (`00 §1.4`, `02 §3.2`, `D68`, `D74`).
  * Registered exclusively in `apps/web/src/config/zone-tokens.ts`.
  */
@@ -126,7 +188,7 @@ export interface ZoneTokenSpec {
 
 /**
  * Static `/lab` catalog entries (`08 §3.4`, `D73`).
- * All 7 entries are non-clickable editorial catalog items in V6.0.
+ * All 6 entries are non-clickable editorial catalog items in V6.0.
  */
 export const LAB_CATALOG_IDS = [
   "lore_cocreation",
@@ -134,7 +196,6 @@ export const LAB_CATALOG_IDS = [
   "exchange_writing",
   "relay_writing",
   "literary_map",
-  "bp_duel",
   "pawlkmon_go",
 ] as const;
 export type LabCatalogId = (typeof LAB_CATALOG_IDS)[number];
@@ -147,7 +208,6 @@ export const LAB_CATALOG_STATUS_BY_ID: Readonly<Record<LabCatalogId, LabCatalogS
     exchange_writing: "coming_soon",
     relay_writing: "coming_soon",
     literary_map: "coming_soon",
-    bp_duel: "coming_soon",
     pawlkmon_go: "planning",
   });
 
@@ -178,9 +238,9 @@ export const BINDERY_IMAGE_FETCH_CONCURRENCY = 3 as const;
 export const CHAPTER_NOTE_PARAGRAPH_INDEX = -1 as const;
 
 /**
- * Theme draw-pool filters for `/wander` Empty Room `✥ 抽取` (`09 §2.3`, `D75`).
+ * Theme draw-pool filters for `/wander` pure-text white-cube Empty Room `✥ 抽取` (`09 §2.3`, `D75`).
  */
-export const EMPTY_ROOM_DRAW_POOLS = ["all", "work_quote", "review_quote", "etching"] as const;
+export const EMPTY_ROOM_DRAW_POOLS = ["all", "work_quote", "review_quote"] as const;
 export type EmptyRoomDrawPool = (typeof EMPTY_ROOM_DRAW_POOLS)[number];
 
 /**
@@ -189,7 +249,7 @@ export type EmptyRoomDrawPool = (typeof EMPTY_ROOM_DRAW_POOLS)[number];
  * Authorized by exact SHA-256 hash in `apps/web/scripts/phase0-csp.mjs`.
  */
 export const THEME_INIT_SCRIPT =
-  '(function(){try{var s=localStorage.getItem("ps-theme");var t=s==="light"||s==="dark"?s:window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var p=localStorage.getItem("ps-paper");var paper=p==="washi"||p==="porcelain"||p==="dawn"||p==="gallery"?p:"washi";var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-paper",paper);d.style.colorScheme=t;var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.setAttribute("content",t)}catch(e){}})();';
+  '(function(){try{var s=localStorage.getItem("ps-theme");var t=s==="light"||s==="dark"?s:window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var p=localStorage.getItem("ps-paper");var paper=p==="washi"||p==="porcelain"||p==="dawn"||p==="gallery"?p:"washi";var rd=localStorage.getItem("ps-reading-paper-day");var rDay=rd==="default"||rd==="warm"||rd==="sage"||rd==="mist"||rd==="sepia"?rd:"default";var rn=localStorage.getItem("ps-reading-paper-night");var rNight=rn==="default"||rn==="warm"||rn==="sage"||rn==="indigo"||rn==="obsidian"?rn:"default";var rl=localStorage.getItem("ps-reading-leading");var rLead=rl==="compact"||rl==="normal"||rl==="relaxed"?rl:"normal";var rf=localStorage.getItem("ps-reading-font");var rFont=rf==="default"||rf==="genryumin"||rf==="fangsong"||rf==="wenkai"||rf==="sans"||rf==="rounded"||rf==="system_sans"||rf==="system_serif"?rf:rf&&rf.indexOf("custom:")===0?"custom":"default";var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-paper",paper);d.setAttribute("data-reading-paper-day",rDay);d.setAttribute("data-reading-paper-night",rNight);d.setAttribute("data-reading-leading",rLead);d.setAttribute("data-reading-font",rFont);d.style.colorScheme=t;var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.setAttribute("content",t)}catch(e){}})();';
 
 /**
  * Deterministic pre-paint `/` prologue epigraph selector (`09 §2.1`, `D74`).

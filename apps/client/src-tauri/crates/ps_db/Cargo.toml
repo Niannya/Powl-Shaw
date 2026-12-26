@@ -1,0 +1,14 @@
+[package]
+name = "ps_db"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

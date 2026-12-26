@@ -1,4 +1,11 @@
-# 05 正赛馆、活动循环转轮与盲审活动底座（V6.0）
+# 05 正赛馆、活动循环转轮与多轮活动底座（V6.0+ · 2026-12-23 基线）
+
+> **2026-12-23 现网与 `v0.2.10`–`v0.2.12+` / `D92` 基线同步**：
+> - **全仓去盲审（`D92`、`v0.2.10`）**：彻底移除盲审封存、`is_revealed` 拦截、`conflicts.ts` 利益冲突只读锁、`SHA-256` 邻篇乱序与双步揭面 UI（保持迁移 `0000`–`0014` 只追加兼容与物理列不变）；历史 `submitted_sealed` 仍严守非公开不可由非作者管理员上传覆盖。
+> - **当期页投稿入口、开关状态与策展台加固（`D89`、`v0.2.11`–`v0.2.12`）**：`/powlshaw/current` 与 `/events/current` 在 `intakeOpen === true` 时渲染主按钮「前往投稿」（直达 `/desk/editor?event=<slug>` 自动预选本场），并清晰标示「收稿中 / 暂停收稿」「评议开放中 / 暂停评议」；`intake_open` 对包括管理员在内的所有前台用户统一生效（编务补录走 `/desk/curator/[slug]/intake` 代收稿，已补齐畸形 JSON 防御与先鉴权后查库）；策展台票数统计优化为单次 `WITH vote_stats` 聚合（扫行降 99.38%），XLSX 导入强化 `work_id`/`track_id` 一致性校对。
+> - **多轮常规活动归并归档、自定义赛道与转轮对齐（`D91`）**：常规活动（`special_event`）支持后台新建/追加多轮次及经 `parent_event_id` 归并；全系列结束后合并为单一往期页面与统一评议卷并按「轮次 → 组别/赛道」呈现 `<Stamp>` 晋级签；当期 `CycleWheel` 紧凑顶对齐；支持内置赛道与自定义类别（`custom:<name>`）。
+
+> 2026-12-13 已批准修订。以 [总纲 D76–D96](./00-master.md#renewal-v2) 优先，以下旧条款与修订冲突的部分失效。
 
 > 状态：终审定稿待实施 ｜ 取代：`../v5/05-events.md`（V5.10.1）
 > 阶段：P4 ｜ 依赖：`01`、`02`、`03`、`04` ｜ 关联决策：D05、D09、D14、D15、D23、D33、D41、D48、D54、D55、D68–D75
@@ -46,7 +53,7 @@
 
 ### 3.2 策划人编务台（`/desk/curator` 与 `/desk/curator/[slug]`）
 
-保留正赛与常规活动所需的全部后台能力（归属 `app/(editorial)` 外刊壳层）：活动新建/克隆向导（支持 `parent_event_id` 父子轮次、显隐模式 `public_signed | stage_anonymous`、`blind_release_mode`、活动导语与关键词文本录入、可选创作谈纪要帖 `talkSummaryThreadId` 关联、`emblem_asset_key` 受控枚举、动态赛道含 `'literary'`）、正赛通过票人工确认视图（D09）、盲审一键揭面操作台（含参赛 `curator`/`admin` 盲态利益冲突只读锁）及 `archived` 后非参赛 `admin` 只追加 Errata 勘误入口。（原规则包/BP 词池工作室与双阵营名册/对战组结算台随 `D73` 延后，见 `deferred/lab-deferred.md`。）
+保留正赛与常规活动所需的全部后台能力（归属 `app/(editorial)` 外刊壳层）：活动新建/克隆向导（支持 `parent_event_id` 父子轮次、显隐模式 `public_signed | stage_anonymous`、`blind_release_mode`、活动导语与关键词文本录入、可选创作谈纪要帖 `talkSummaryThreadId` 关联、`emblem_asset_key` 5 档红调东京塔受控枚举 `TOWER_TONE_KEYS`、动态赛道含 `'literary'`）、正赛通过票人工确认视图（D09）、盲审一键揭面操作台（含参赛 `curator`/`admin` 盲态利益冲突只读锁）及 `archived` 后非参赛 `admin` 只追加 Errata 勘误入口。（原规则包/BP 词池工作室与双阵营名册/对战组结算台随 `D73` 延后，见 `deferred/lab-deferred.md`。）
 
 ---
 
@@ -66,12 +73,11 @@
 
 系统绝不自动判定入围；评委表态仅作统计汇总，由策划人人工确认 `advancement_status`；后端比对当前评委 `user_id`（含 `06` `reviews.reviewer_user_id`）与作品 `work_authors -> authors.claimed_by_user_id`（含严格隔离马甲），命中时静默拦截防自投且绝不暴露笔名归属。
 
-### R4 盲审 5 类侧信道封堵、`submitted_sealed`、揭面事务与净字数口径（D54、D73）
+### R4 盲审规则退役声明（`D92`）与全站净字数口径
 
-- **盲审 5 类侧信道封堵**：未揭面期隐藏 `created_at` 与秒级 `initial_submitted_at`、强制随机不可变 `works.slug`、按 `SHA256(event_id + work_id)` 确定性乱序、随机 4 位阶段码（同合写作品强一致）、`blind_release_mode = 'at_deadline'` 写入 `works.visibility = 'submitted_sealed'`（截稿前仅作者与非参赛 `admin` 可见，截稿批量翻转为 `'published'`）；
-- **一键揭面短事务与揭面仪式**：非参赛托管结算人在 `talk` 阶段触发揭面，服务端在同一短事务内原子完成 `work_authors.is_revealed = 1`（合写强一致）、关联提问箱 `answered_held → answered_public`、置 `works.needs_search_reindex = 1` 经 Next.js `after()` 分批回写 `search_documents_fts`（失败由 `events-tick` 兜底重试）及登记 `cache.pending_tags` 批量 `updateTag`；客户端在 `talk` 阶段或揭面后 `7` 天内首次浏览按对象 ID 触发单次 `480ms` 揭面仪式；
-- **全站统一净字数 `word_count` 口径**：共享纯函数计入正文 CJK 汉字与连续英文/数字单词（按词计 `1`），严格剔除 `/sidenote`、`/fold`、`<rt>`、全部 HTML 标签与标点空白，供作品字数、`06` 重评判定与 `09` 检索字数筛选统一使用。
-- **延后说明（`D73`）**：原五维实验能力池（盲抽错位、合写配对引擎、线上翻牌抽词、双阵营 Tag BP 对决、阿奎那对照、场景树、文学地图、猜作者连线、对战组无记名赞成票）、`rule_snapshots` 危机合约算分复算与 Web Worker 正则探针在 V6.0 一律不实施，详见 `deferred/lab-deferred.md`。
+- **盲审机制已全面退役（`D92`、`v0.2.10`）**：新活动与新投稿不再启用盲审封存（`submitted_sealed`）、`SHA-256` 邻篇乱序、利益冲突锁（`conflicts.ts`）或双步揭面仪式；数据库保留历史物理列兼容 `0000`–`0014` 只追加迁移，仅保留历史 `submitted_sealed` 稿件的非公开不可由非作者管理员覆盖保护与永久 `works.slug` 约束。
+- **全站统一净字数 `word_count` 口径**：共享纯函数计入正文 CJK 汉字与连续英文/数字单词（按词计 `1`），严格剔除 `/sidenote`、`/fold`、`<rt>`、全部 HTML 标签与标点空白，供作品字数、`06` 评议与 `09` 检索字数筛选统一使用。
+- **延后说明（`D73`）**：原五维实验能力池、`rule_snapshots` 危机合约算分复算与 Web Worker 正则探针在 V6.0 一律不实施，详见 `deferred/lab-deferred.md`。
 
 ---
 
@@ -81,6 +87,7 @@
 
 | 表名 | V6 变更列 | 枚举与说明 |
 | --- | --- | --- |
+| `events` | **`emblem_asset_key`** | 对齐 `@powlshaw/contracts` `TOWER_TONE_KEYS` 5 档红调完整倒悬东京塔枚举（`'vermilion'` 正朱砂 \| `'lacquer'` 沉漆红 \| `'mist'` 素绯浅朱 \| `'amber'` 暖丹朱〔夏活/暖色特活〕 \| `'crimson'` 冷绛红〔冬活/冷色特活〕；`NULL` 回退默认正朱砂），取代旧 11 项公版铜版键 |
 | `event_tracks` | **`track_variant`** | `'literary'`（**V6 新增：第 10 届起无科幻/奇幻硬分类默认主赛道**） \| `'fantasy'`（`●` 朱砂，兼容 1–9 届） \| `'scifi'`（`■` 松烟，兼容 1–9 届） \| `'out_of_comp'`（`○` 枯墨，外场） \| `'special'`（`◆` 古铜，活动） |
 
 ---

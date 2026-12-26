@@ -10,7 +10,7 @@ export interface SalonPostRow {
   /** V6 channel discriminator (`'notes'` micro-stream vs `'threads'` cataloged discussion, `08 §5`). */
   channel: SalonChannel;
   /** Retained nullable for historical migration & proposal compatibility; no longer forced on V6 forms. */
-  prefix_tag: LegacySalonPrefixTag | null;
+  prefix_tag: LegacySalonPrefixTag | "个人合集" | "清单" | "书单" | "文章单" | null;
   proposal_status: "open" | "adopted" | "archived" | null;
   title: string | null;
   body_markdown: string;
@@ -19,6 +19,8 @@ export interface SalonPostRow {
   source_ref_json: string | null;
   /** V6 serialized `string[]` of server-verified referenced `work_id`s (`08 §5`, `D72`). */
   referenced_work_ids_json: string;
+  /** Optional serialized `Record<workId, string>` per-work editorial notes for collections. */
+  collection_notes_json?: string;
   visibility: "public" | "members_only";
   is_pinned: 0 | 1;
   is_collapsed: 0 | 1;
@@ -33,6 +35,7 @@ export interface SalonPostRow {
 export interface SalonReplyRow {
   id: string;
   post_id: string;
+  parent_reply_id?: string | null;
   user_id: string;
   author_id: string | null;
   display_name: string;

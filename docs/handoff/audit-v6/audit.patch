@@ -1,0 +1,473 @@
+diff --git a/apps/web/src/server/salon/write.ts b/apps/web/src/server/salon/write.ts
+index 08554a7..aac3741 100644
+--- a/apps/web/src/server/salon/write.ts
++++ b/apps/web/src/server/salon/write.ts
+@@ -16,6 +16,7 @@ import { withWriteTransaction } from "../auth/identity.ts";
+ import { enforceNamedAction } from "../auth/rate-limit.ts";
+ import type { SessionActor } from "../auth/session.ts";
+ import type { LibsqlClient } from "../db/index.ts";
++import { rebuildSalonPostSearchDocument } from "../search/documents.ts";
+ import { CLOCK_EXCLUDED_KEY, SALON_D22_RESTRICTION_FIELD } from "../works/audience-restriction.ts";
+ import { sanitizeCommentHtml } from "../works/comment-html.ts";
+ import { ALL_WORK_CREDITS_REVEALED_SQL } from "../works/credits.ts";
+@@ -117,6 +118,15 @@ function fail(
+ type Row = Record<string, unknown>;
+ type SalonReader = Pick<LibsqlClient, "execute">;
+ 
++/**
++ * The producer only needs `execute`; libSQL's transaction signature uses
++ * mutable `args` while `SearchDocumentWriter` declares them readonly, so the
++ * structural cast keeps the single writer type without weakening the call site.
++ */
++function searchWriter(writer: SalonReader): Parameters<typeof rebuildSalonPostSearchDocument>[0] {
++  return writer as unknown as Parameters<typeof rebuildSalonPostSearchDocument>[0];
++}
++
+ function str(value: unknown): string {
+   return typeof value === "string" ? value : String(value ?? "");
+ }
+@@ -314,6 +324,9 @@ export async function createSalonPost(
+         createdAt,
+       ],
+     });
++    // `01 §5.5` — the search projection is part of the same commit as the post
++    // row; a rollback must not leave a document for a post that never existed.
++    await rebuildSalonPostSearchDocument(searchWriter(tx), id, createdAt);
+     return { ok: true, postId: id, postRef: id };
+   });
+ }
+@@ -489,6 +502,7 @@ export async function updateSalonPost(
+         postId,
+       ],
+     });
++    await rebuildSalonPostSearchDocument(searchWriter(tx), postId, now.toISOString());
+     return { ok: true, postId };
+   });
+ }
+@@ -515,7 +529,13 @@ export async function deleteSalonPost(
+   const isAdmin = params.actor.role === "admin";
+   if (!isOwner && !isAdmin) return fail(403, "forbidden");
+ 
+-  if (row["deleted_at"] !== null) return { ok: true, mode: "soft" };
++  if (row["deleted_at"] !== null) {
++    // Idempotent convergence for rows soft-deleted before this producer existed.
++    await withWriteTransaction(client, async (tx) => {
++      await rebuildSalonPostSearchDocument(searchWriter(tx), params.postId, now.toISOString());
++    });
++    return { ok: true, mode: "soft" };
++  }
+ 
+   const limited = await enforceNamedAction(client, "salon_delete", params.actor.id, now);
+   if (!limited.allowed) return fail(429, "rate_limited", limited.retryAfterSeconds);
+@@ -528,7 +548,10 @@ export async function deleteSalonPost(
+   const counter = num(row["replies_count"]);
+ 
+   if (actualReplies > 0 || counter > 0) {
+-    await softDeletePost(client, params.postId, now);
++    await withWriteTransaction(client, async (tx) => {
++      await softDeletePost(tx, params.postId, now);
++      await rebuildSalonPostSearchDocument(searchWriter(tx), params.postId, now.toISOString());
++    });
+     return { ok: true, mode: "soft" };
+   }
+ 
+@@ -541,6 +564,7 @@ export async function deleteSalonPost(
+     });
+     if (num(again.rows[0]?.["n"]) > 0) {
+       await softDeletePost(tx, params.postId, now);
++      await rebuildSalonPostSearchDocument(searchWriter(tx), params.postId, now.toISOString());
+       return "soft" as const;
+     }
+     await tx.execute({ sql: "DELETE FROM salon_posts WHERE id = ?", args: [params.postId] });
+@@ -550,6 +574,7 @@ export async function deleteSalonPost(
+       sql: "DELETE FROM notifications WHERE target_type = 'salon_post' AND target_id = ?",
+       args: [params.postId],
+     });
++    await rebuildSalonPostSearchDocument(searchWriter(tx), params.postId, now.toISOString());
+     return "hard" as const;
+   });
+ 
+diff --git a/tests/flash-csp-nonce.test.ts b/tests/flash-csp-nonce.test.ts
+index 2974f1a..4ce7276 100644
+--- a/tests/flash-csp-nonce.test.ts
++++ b/tests/flash-csp-nonce.test.ts
+@@ -785,29 +785,33 @@ const E2E_SECRET = "0123456789abcdef".repeat(4);
+  * Handed off in the T6 report so `docs/handoff/state-core.md` can mirror it. A new
+  * complete route that is not classified here fails the build-wiring test.
+  */
+-const PENDING_UI_HANDOFF_ROUTES = [
+-  "/_specimen",
++const PENDING_UI_HANDOFF_ROUTES = [] as const;
++
++/**
++ * Routes rendered per request under a nonce. All `(editorial)` and `(prologue)` routes
++ * call `await connection()` (directly or via their data query) so `revalidateTag('site-copy')`
++ * or content updates never desynchronize Flight inline scripts from build-time hashes.
++ */
++const PER_REQUEST_NONCE_ROUTES = [
++  "/",
+   "/about",
++  "/home",
++  "/lab",
+   "/login",
+   "/register",
+   "/reset-password",
+-  "/specimen",
+-  ...Array.from({ length: 10 }, (_, index) => `/specimen/wheel/${index + 1}`),
++  "/salon",
++  "/salon/notes",
++  "/salon/threads",
++  "/search",
++  "/wander",
+ ] as const;
+ 
+-/**
+- * Routes rendered per request under a nonce. `/home`, `/wander` and `/search` were
+- * converted by Core; `/` joined them under ruling A (2026-12-08) because Next regenerates
+- * its Flight payload with merged prefetch hints that no build-time hash can cover.
+- */
+-const PER_REQUEST_NONCE_ROUTES = ["/", "/home", "/wander", "/search"] as const;
+-
+ /** Prerendered HTML shells that never regenerate, so their hashes stay valid. */
+ const HASH_ONLY_STATIC_ROUTES = [
+   "/_forbidden",
+   "/_global-error",
+   "/_not-found",
+-  "/specimen-book",
+   "/robots.txt",
+   "/sitemap.xml",
+   ...PENDING_UI_HANDOFF_ROUTES,
+@@ -1154,12 +1158,12 @@ e2e("production CSP on the real next start runtime", () => {
+       expect(uncoveredInlineScripts(await response.text(), frozenHashes), pathname).toEqual([]);
+     }
+ 
+-    // The never-regenerating shells still use the ISR/build cache.
+-    const first = await get("/about");
+-    expect(first.headers.get("cache-control") ?? "").toMatch(/s-maxage=/);
+-    const second = await get("/about");
+-    expect(second.status).toBe(200);
+-    expect(second.headers.get("x-nextjs-cache") ?? "").toMatch(/HIT|STALE/);
++    // All former handoff and P6 editorial routes now render per request under a fresh nonce.
++    for (const pathname of ["/about", "/login", "/register", "/reset-password", "/salon", "/lab"]) {
++      const response = await get(pathname);
++      expect(response.status, pathname).toBe(200);
++      await assertPerRequestCsp(response, pathname);
++    }
+   });
+   it("renders the gate per request with a fresh nonce and refreshes it on prologue tags", async () => {
+     const first = await get("/");
+diff --git a/tests/flash-p6-salon-search.test.ts b/tests/flash-p6-salon-search.test.ts
+new file mode 100644
+index 0000000..a6d0d66
+--- /dev/null
++++ b/tests/flash-p6-salon-search.test.ts
+@@ -0,0 +1,202 @@
++/**
++ * P6 · 08 §4 R1 / t35 — the salon write paths own their search projection.
++ *
++ * The three write entry points must converge `search_documents` + `search_documents_fts`
++ * inside the same transaction as the post row: create/update make the document
++ * visible (and keep body/excerpt/scope aligned with the post), delete removes it.
++ * These tests drive the public server functions and read the persisted projection.
++ */
++import { beforeEach, describe, expect, it } from "vitest";
++
++import type { SessionActor } from "../apps/web/src/server/auth/session.js";
++import type { DatabaseHandle, LibsqlClient } from "../packages/db/src/client";
++import { buildSegmentedColumns } from "../apps/web/src/lib/server/search-segmenter";
++import { buildSearchExcerpt, searchBodyText } from "../apps/web/src/lib/server/search-text";
++import {
++  createSalonPost,
++  deleteSalonPost,
++  updateSalonPost,
++} from "../apps/web/src/server/salon/write.js";
++import { createP2Database, seedUser } from "./helpers/p2-db.js";
++
++let handle: DatabaseHandle;
++let client: LibsqlClient;
++let owner: SessionActor;
++
++const NOW = new Date("2026-12-09T10:00:00.000Z");
++
++beforeEach(async () => {
++  handle = await createP2Database();
++  client = handle.client;
++  const userId = await seedUser(client, { username: "沙龙主笔" });
++  owner = { id: userId, username: "沙龙主笔", role: "member", status: "active" };
++});
++
++function postInput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
++  return {
++    channel: "notes",
++    authorSlug: null,
++    prefixTag: null,
++    title: null,
++    bodyMarkdown: "海面起风了。",
++    visibility: "public",
++    quoteSource: null,
++    ...overrides,
++  };
++}
++
++async function readSalonDocument(postId: string) {
++  const result = await client.execute({
++    sql: `SELECT sd.rowid, sd.visibility_scope, sd.plain_excerpt_text,
++                 f.title_seg_tokens, f.body_seg_tokens
++            FROM search_documents sd
++            LEFT JOIN search_documents_fts f ON f.rowid = sd.rowid
++           WHERE sd.doc_type = 'salon' AND sd.entity_id = ?`,
++    args: [postId],
++  });
++  return result.rows[0];
++}
++
++async function countSalonDocuments(): Promise<number> {
++  const result = await client.execute({
++    sql: "SELECT COUNT(*) AS n FROM search_documents WHERE doc_type = 'salon'",
++  });
++  return Number(result.rows[0]?.["n"] ?? 0);
++}
++
++async function countFtsOrphans(): Promise<number> {
++  const result = await client.execute({
++    sql: `SELECT COUNT(*) AS n FROM search_documents_fts
++           WHERE rowid NOT IN (SELECT rowid FROM search_documents)`,
++  });
++  return Number(result.rows[0]?.["n"] ?? 0);
++}
++
++describe("salon search producer", () => {
++  it("createSalonPost writes the document and its FTS row in the same commit", async () => {
++    const body = "海面起风了，船灯在雾里晃。";
++    const created = await createSalonPost(client, {
++      actor: owner,
++      rawInput: postInput({ bodyMarkdown: body }),
++      now: NOW,
++    });
++    expect(created.ok).toBe(true);
++    if (!created.ok) return;
++
++    const expectedBody = searchBodyText(body);
++    const doc = await readSalonDocument(created.postId);
++    expect(doc).toBeDefined();
++    expect(doc?.["visibility_scope"]).toBe("public");
++    expect(doc?.["plain_excerpt_text"]).toBe(buildSearchExcerpt(expectedBody));
++    expect(doc?.["body_seg_tokens"]).toBe(buildSegmentedColumns(expectedBody).segTokens);
++    expect(String(doc?.["body_seg_tokens"])).toContain("海面");
++    expect(await countFtsOrphans()).toBe(0);
++  });
++
++  it("members_only posts index with the members-only scope", async () => {
++    const created = await createSalonPost(client, {
++      actor: owner,
++      rawInput: postInput({ visibility: "members_only", bodyMarkdown: "室内的话。" }),
++      now: NOW,
++    });
++    expect(created.ok).toBe(true);
++    if (!created.ok) return;
++
++    const doc = await readSalonDocument(created.postId);
++    expect(doc?.["visibility_scope"]).toBe("members_only");
++  });
++
++  it("updateSalonPost rewrites title, body and scope, and drops stale FTS tokens", async () => {
++    const created = await createSalonPost(client, {
++      actor: owner,
++      rawInput: postInput({
++        channel: "threads",
++        title: "旧标题",
++        bodyMarkdown: "旧海面起风了。",
++      }),
++      now: NOW,
++    });
++    expect(created.ok).toBe(true);
++    if (!created.ok) return;
++
++    const edited = await updateSalonPost(client, {
++      actor: owner,
++      postId: created.postId,
++      rawInput: postInput({
++        channel: "threads",
++        title: "新标题",
++        bodyMarkdown: "新雪落在窗台。",
++        visibility: "members_only",
++      }),
++      now: new Date(NOW.getTime() + 60_000),
++    });
++    expect(edited.ok).toBe(true);
++
++    const doc = await readSalonDocument(created.postId);
++    expect(doc?.["visibility_scope"]).toBe("members_only");
++    expect(doc?.["title_seg_tokens"]).toBe(buildSegmentedColumns("新标题").segTokens);
++    const expectedBody = buildSegmentedColumns(searchBodyText("新雪落在窗台。")).segTokens;
++    expect(doc?.["body_seg_tokens"]).toBe(expectedBody);
++    expect(String(doc?.["body_seg_tokens"])).not.toContain("海面");
++    expect(String(doc?.["plain_excerpt_text"])).toContain("新雪");
++    expect(await countFtsOrphans()).toBe(0);
++  });
++
++  it("hard delete removes the document and its FTS row", async () => {
++    const created = await createSalonPost(client, {
++      actor: owner,
++      rawInput: postInput(),
++      now: NOW,
++    });
++    expect(created.ok).toBe(true);
++    if (!created.ok) return;
++    expect(await countSalonDocuments()).toBe(1);
++
++    const deleted = await deleteSalonPost(client, {
++      actor: owner,
++      postId: created.postId,
++      now: new Date(NOW.getTime() + 60_000),
++    });
++    expect(deleted.ok).toBe(true);
++    if (!deleted.ok) return;
++    expect(deleted.mode).toBe("hard");
++    expect(await countSalonDocuments()).toBe(0);
++    expect(await countFtsOrphans()).toBe(0);
++  });
++
++  it("soft delete (surviving replies) also removes the document", async () => {
++    const created = await createSalonPost(client, {
++      actor: owner,
++      rawInput: postInput(),
++      now: NOW,
++    });
++    expect(created.ok).toBe(true);
++    if (!created.ok) return;
++    await client.execute({
++      sql: "UPDATE salon_posts SET replies_count = 1 WHERE id = ?",
++      args: [created.postId],
++    });
++
++    const deleted = await deleteSalonPost(client, {
++      actor: owner,
++      postId: created.postId,
++      now: new Date(NOW.getTime() + 60_000),
++    });
++    expect(deleted.ok).toBe(true);
++    if (!deleted.ok) return;
++    expect(deleted.mode).toBe("soft");
++    expect(await countSalonDocuments()).toBe(0);
++    expect(await countFtsOrphans()).toBe(0);
++  });
++
++  it("rejected create leaves no document behind", async () => {
++    const result = await createSalonPost(client, {
++      actor: owner,
++      rawInput: postInput({ channel: "threads", title: null }),
++      now: NOW,
++    });
++    expect(result.ok).toBe(false);
++    expect(await countSalonDocuments()).toBe(0);
++    expect(await countFtsOrphans()).toBe(0);
++  });
++});
+diff --git a/tests/r3b-http-forbidden.test.ts b/tests/r3b-http-forbidden.test.ts
+index ff0b377..3b270ed 100644
+--- a/tests/r3b-http-forbidden.test.ts
++++ b/tests/r3b-http-forbidden.test.ts
+@@ -1,4 +1,5 @@
+ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
++import { createHash } from "node:crypto";
+ import { existsSync } from "node:fs";
+ import { mkdtemp, rm } from "node:fs/promises";
+ import { createServer } from "node:net";
+@@ -31,6 +32,9 @@ const SEALED_BODY = "SEALED-BODY-CANARY";
+ const DRAFT_TITLE = "DRAFT-TITLE-CANARY";
+ const DRAFT_BODY = "DRAFT-BODY-CANARY";
+ const PUBLIC_BODY = "PUBLIC-BODY-CANARY";
++const BOOK_SLUG = "bookclub";
++const BOOK_CHAPTER_BODY = "CHAPTER-BODY-CANARY";
++const READER_TOKEN = "r3b-reader-token";
+ 
+ const SECRET = "r3b-http-e2e-secret";
+ 
+@@ -137,6 +141,41 @@ e2e("forbidden routes answer a real HTTP 403", () => {
+         sql: "INSERT INTO work_authors (id, work_id, author_id, sort_order, role) VALUES (?, ?, ?, ?, ?)",
+         args: ["wa-3", "w-pub", "a-one", 0, "owner"],
+       },
++      // Signed-in reader who is NOT enrolled in the co-reading book below.
++      {
++        sql: "INSERT INTO users (id, username, password_hash, role, status, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
++        args: ["u-reader", "reader", "x", "member", "active", 1, now],
++      },
++      {
++        sql: "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
++        args: [
++          "s-reader",
++          "u-reader",
++          createHash("sha256").update(READER_TOKEN).digest("hex"),
++          new Date(Date.now() + 3_600_000).toISOString(),
++          now,
++        ],
++      },
++      // Real, publicly listed co-reading book + chapter; no enrollment row exists.
++      {
++        sql: "INSERT INTO reading_books (id, slug, title, book_author, status, access_mode, copyright_basis, total_chapters, uploaded_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++        args: [
++          "b-club",
++          BOOK_SLUG,
++          "Book Club",
++          "Club Author",
++          "active",
++          "enrolled_only",
++          "public_domain",
++          1,
++          "u-author",
++          now,
++        ],
++      },
++      {
++        sql: "INSERT INTO reading_chapters (id, book_id, chapter_index, title, sanitized_html, word_count) VALUES (?, ?, ?, ?, ?, ?)",
++        args: ["ch-1", "b-club", 1, "Chapter One", "<p>" + BOOK_CHAPTER_BODY + "</p>", 3],
++      },
+     ]);
+     await handle.client.close();
+     handle = undefined;
+@@ -209,10 +248,40 @@ e2e("forbidden routes answer a real HTTP 403", () => {
+     expect(body).not.toContain(DRAFT_BODY);
+   });
+ 
+-  it("reading without a session: 403 wire status", async () => {
+-    const response = await get("/reading/nope");
+-    expect(response.status).toBe(403);
+-    expect(await response.text()).not.toContain(SEALED_BODY);
++  it("reading gate: unknown book is a noindex soft-404; real book without enrollment 403", async () => {
++    const unknown = await get("/reading/nope");
++    const unknownBody = await unknown.text();
++    // UI (9ec8b67) streams `notFound()` after the shell has flushed, so Next
++    // serves the not-found UI as HTTP 200. Accept the semantic 404 as either a
++    // real 404 or a soft 404, but a soft 404 must stay crawler-safe (noindex)
++    // and must not contain any book content.
++    expect([200, 404]).toContain(unknown.status);
++    if (unknown.status === 200) {
++      const robotsHeader = unknown.headers.get("x-robots-tag") ?? "";
++      const robotsMeta =
++        unknownBody.match(/<meta[^>]+name=["']robots["'][^>]*>/i)?.[0].toLowerCase() ?? "";
++      expect(robotsHeader.toLowerCase().includes("noindex") || robotsMeta.includes("noindex")).toBe(
++        true,
++      );
++    }
++    expect(unknown.headers.get("cache-control") ?? "").toContain("no-store");
++    expect(unknownBody).not.toContain(BOOK_CHAPTER_BODY);
++    expect(unknownBody).not.toContain("Chapter One");
++
++    const guest = await get("/reading/" + BOOK_SLUG + "/1");
++    const guestBody = await guest.text();
++    expect(guest.status).toBe(403);
++    expect(guest.headers.get("x-ps-gate")).toBe("1");
++    expect(guestBody).not.toContain(BOOK_CHAPTER_BODY);
++
++    const reader = await get("/reading/" + BOOK_SLUG + "/1", {
++      cookie: "ps_session=" + READER_TOKEN + "; ps_logged_in=1",
++    });
++    const readerBody = await reader.text();
++    expect(reader.status).toBe(403);
++    expect(reader.headers.get("x-ps-gate")).toBe("1");
++    expect(reader.headers.get("cache-control") ?? "").toContain("no-store");
++    expect(readerBody).not.toContain(BOOK_CHAPTER_BODY);
+   });
+ 
+   it("RSC navigation cannot downgrade the gate to a 307 rewrite", async () => {

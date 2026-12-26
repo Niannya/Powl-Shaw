@@ -1,0 +1,23 @@
+[package]
+name = "ps_sync_byos"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ps_migration.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+time.workspace = true
+roxmltree.workspace = true
+percent-encoding.workspace = true
+tempfile.workspace = true
+rusqlite.workspace = true
+
+ps_db.workspace = true
+ps_importer.workspace = true
+flate2 = "1"

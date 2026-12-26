@@ -1,0 +1,9 @@
+{
+  "name": "powlshaw-revocation-hub",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-25",
+  "durable_objects": {
+    "bindings": [{ "name": "REVOCATION_HUB", "class_name": "RevocationHub" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RevocationHub"] }],
+}

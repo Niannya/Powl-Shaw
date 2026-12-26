@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   canRenderVerticalShortReview,
   CHAPTER_NOTE_PARAGRAPH_INDEX,
-  computeRoundTopQuartileWordThreshold,
   computeSaddleStitchSheets,
   countNetWords,
   decodeEmptyRoomHash,
@@ -11,7 +10,6 @@ import {
   exportEmptyRoomToJsonCanvas,
   extractReviewExcerpt,
   isChapterNoteAnchor,
-  isLongReviewWordCount,
   layoutVerticalCjkText,
   rebindTextAnchor,
   resolveVerticalCjkGlyph,
@@ -148,22 +146,6 @@ describe("rebindTextAnchor (07 R1)", () => {
 });
 
 describe("V6 review metrics & silk excerpt extraction (06 §3.1, 06 §4 R1)", () => {
-  it("flags reviews >= 240 words or in top 25% of a round (>= 4 reviews)", () => {
-    expect(isLongReviewWordCount(240)).toBe(true);
-    expect(isLongReviewWordCount(239)).toBe(false);
-    expect(isLongReviewWordCount(0)).toBe(false);
-
-    // Tiny round (< 4 reviews) does not promote short notes solely via quartile.
-    expect(computeRoundTopQuartileWordThreshold([30, 40, 50])).toBeNull();
-    expect(isLongReviewWordCount(50, [30, 40, 50])).toBe(false);
-
-    // 8-review round: top 25% is top 2 => threshold 180.
-    const round = [40, 75, 90, 110, 130, 150, 180, 210];
-    expect(computeRoundTopQuartileWordThreshold(round)).toBe(180);
-    expect(isLongReviewWordCount(180, round)).toBe(true);
-    expect(isLongReviewWordCount(150, round)).toBe(false);
-  });
-
   it("extracts 60–85 char excerpts at nearest sentence punctuation or falls back to 75 + ……", () => {
     const shortText = "这是一段少于八十五字的评语。";
     expect(extractReviewExcerpt(shortText)).toBe(shortText);
@@ -213,19 +195,6 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
         pinned: true,
       },
       {
-        id: "b2",
-        kind: "etching_ref",
-        etchingId: "owl",
-        x: 680,
-        y: 140,
-        material: "bare",
-        scale: "note",
-        ink: "muted",
-        orientation: "horizontal",
-        rotation: 0,
-        pinned: false,
-      },
-      {
         id: "b3",
         kind: "user_note",
         text: "风从纸边吹过",
@@ -253,6 +222,19 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
     expect(decoded).toEqual({ ok: true, state: sampleState });
   });
 
+  it("preserves Chinese work slugs in shared rooms and Canvas exports", () => {
+    const state: EmptyRoomState = {
+      ...sampleState,
+      blocks: sampleState.blocks.map((block) =>
+        block.kind === "quote_ref" ? { ...block, workSlug: "海上的小船-7e75f187" } : block,
+      ),
+    };
+    const encoded = encodeEmptyRoomHash(state);
+    expect(encoded.ok).toBe(true);
+    if (encoded.ok) expect(decodeEmptyRoomHash(encoded.hash)).toEqual({ ok: true, state });
+    expect(serializeEmptyRoomJsonCanvas(state)).not.toBeNull();
+  });
+
   it("rejects ULID work slugs, control characters, dangling links, and oversized hashes", () => {
     const withUlid: EmptyRoomState = {
       ...sampleState,
@@ -276,24 +258,41 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
     };
     expect(encodeEmptyRoomHash(withDanglingLink)).toEqual({ ok: false, reason: "invalid_state" });
 
-    // Rejects prototype-reserved block ids, traversing etching ids, Bidi override controls, and unprefixed >1994 payloads.
+    // Rejects prototype-reserved block ids, retired etching_ref blocks, Bidi override controls, and unprefixed >1994 payloads.
     const withProtoId: EmptyRoomState = {
       ...sampleState,
-      blocks: [{ ...sampleState.blocks[2]!, id: "__proto__" }],
+      blocks: [{ ...sampleState.blocks[1]!, id: "__proto__" }],
       links: [],
     };
     expect(encodeEmptyRoomHash(withProtoId)).toEqual({ ok: false, reason: "invalid_state" });
 
-    const withBadEtching: EmptyRoomState = {
-      ...sampleState,
-      blocks: [{ ...sampleState.blocks[1]!, kind: "etching_ref", etchingId: ".." }],
+    const withRetiredEtching = {
+      v: 1,
+      showGrid: false,
+      blocks: [
+        {
+          id: "b2",
+          kind: "etching_ref",
+          etchingId: "owl",
+          x: 680,
+          y: 140,
+          material: "bare",
+          scale: "note",
+          ink: "muted",
+          orientation: "horizontal",
+          rotation: 0,
+          pinned: false,
+        },
+      ],
       links: [],
-    };
-    expect(encodeEmptyRoomHash(withBadEtching)).toEqual({ ok: false, reason: "invalid_state" });
+    } as unknown as EmptyRoomState;
+    expect(encodeEmptyRoomHash(withRetiredEtching)).toEqual({ ok: false, reason: "invalid_state" });
+    const retiredHash = `#room=${Buffer.from(JSON.stringify(withRetiredEtching), "utf8").toString("base64url")}`;
+    expect(decodeEmptyRoomHash(retiredHash)).toEqual({ ok: false, reason: "invalid_state" });
 
     const withBidiNote: EmptyRoomState = {
       ...sampleState,
-      blocks: [{ ...sampleState.blocks[2]!, kind: "user_note", text: "正常\u202E反转" }],
+      blocks: [{ ...sampleState.blocks[1]!, kind: "user_note", text: "正常\u202E反转" }],
       links: [],
     };
     expect(encodeEmptyRoomHash(withBidiNote)).toEqual({ ok: false, reason: "invalid_state" });
@@ -308,6 +307,8 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
           kind: "quote_ref",
           sourceKind: "review_quote",
           chapterSlug: "chapter-1",
+          contentRevision: 3,
+          textVersion: 1,
           refId: "rev-01",
           workSlug: "winter-bell",
           paragraphIndex: 1,
@@ -315,7 +316,7 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
           offsetEnd: 12,
         },
         {
-          ...sampleState.blocks[2]!,
+          ...sampleState.blocks[1]!,
           kind: "user_note",
           text: "第一行\r\n第二行",
         },
@@ -335,6 +336,8 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
         expect(decodedCrlf.state.blocks[0]).toMatchObject({
           sourceKind: "review_quote",
           chapterSlug: "chapter-1",
+          contentRevision: 3,
+          textVersion: 1,
         });
       }
     }
@@ -376,12 +379,11 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
   it("exports validated Empty Room state to standard JSON Canvas v1.0 (.canvas) with zero attribution leakage (D75)", () => {
     const exported = exportEmptyRoomToJsonCanvas(sampleState, {
       resolvedQuotesByBlockId: { b1: "雪落在旧站台的钟面上。" },
-      etchingLabelsById: { owl: "夜枭" },
     });
     expect(exported.ok).toBe(true);
     if (!exported.ok) return;
 
-    expect(exported.document.nodes).toHaveLength(3);
+    expect(exported.document.nodes).toHaveLength(2);
     expect(exported.document.nodes[0]).toMatchObject({
       id: "b1",
       type: "text",
@@ -389,11 +391,6 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
       color: "1",
     });
     expect(exported.document.nodes[1]).toMatchObject({
-      id: "b2",
-      type: "text",
-      text: "[铜版题饰 · 夜枭]",
-    });
-    expect(exported.document.nodes[2]).toMatchObject({
       id: "b3",
       type: "text",
       text: "风从纸边吹过",

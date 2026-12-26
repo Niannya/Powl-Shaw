@@ -47,7 +47,7 @@
 ### 1.2 绝对禁区（严禁创建、修改、格式化或删除）
 
 - **严禁触碰 6.2 Sol 专属破防红队资产**：`tests/sol-redteam/**` 与 `tests/fixtures/sol-redteam-*.json`（永远只读！若返工单要求修通红队测试，只能改业务代码，绝对禁止改红队断言）。
-- **严禁触碰 UI 领地**：`apps/web/src/app/(prologue)/**`、`apps/web/src/app/(editorial)/**`、`apps/web/src/app/(book)/**`、`apps/web/src/app/bindery/**`、`apps/web/src/app/{layout.tsx,not-found.tsx,error.tsx,global-error.tsx,forbidden.tsx,robots.ts,sitemap.ts,%5Fforbidden/**}`、`apps/web/src/components/**`、`apps/web/src/styles/**`、`apps/web/src/lib/ui/**`、`apps/web/src/config/{site-copy.ts,zone-tokens.ts}`、`apps/web/assets/**`、`apps/web/public/**`、`apps/web/scripts/{build-fonts.mjs,etching-process.mjs,build-paper-grain.mjs,verify-tokens-contrast.mjs}`。
+- **严禁触碰 UI 领地**：`apps/web/src/app/(prologue)/**`、`apps/web/src/app/(editorial)/**`、`apps/web/src/app/(book)/**`、`apps/web/src/app/bindery/**`、`apps/web/src/app/{layout.tsx,not-found.tsx,error.tsx,global-error.tsx,forbidden.tsx,robots.ts,sitemap.ts,%5Fforbidden/**}`、`apps/web/src/components/**`、`apps/web/src/styles/**`、`apps/web/src/lib/ui/**`、`apps/web/src/config/{site-copy.ts,zone-tokens.ts}`、`apps/web/assets/**`、`apps/web/public/**`、`apps/web/scripts/{build-fonts.mjs,build-tower-plates.mjs,build-paper-grain.mjs,verify-tokens-contrast.mjs}`。
 - **严禁私改冻结契约与锁文件**：`packages/contracts/**`、根与子包 `package.json`、`pnpm-lock.yaml`、`apps/web/next.config.ts`、`apps/web/scripts/phase0-csp.mjs` 只读。
 - **严禁污染历史源目录**：`E:\Tzimtzum\通向无地\破晓相关` 100% 只读（严禁写临时文件、解压落盘或改名）。
 - **严禁越权更新 `docs/handoff/state-core.md`**：该跨端最终指针仅由第二棒 `6.2 Sol` 终审封板后更新。
@@ -81,7 +81,7 @@
 
 - **必读规格**：`docs/superpowers/specs/v6/01-platform.md`（全文）、`00-master.md`（§4–§6）、`03`–`09` 各篇 `§5 数据`。
 - **完整 V6.0 P1 终态验收范围**：
-  1. `packages/db` 全部 50 张表（42 活跃 + 8 张 D73 休眠表）含全部 V6 增量列与约束、`PRAGMA foreign_keys = ON; WAL`、`db-fk-check.ts`、`seed-local.ts`（含 `prologue.audio_asset_key = null`、`wander.etching_pool` 默认清单，无 `lore.mode` 与 `wander.almanac_seed`）；
+  1. `packages/db` 全部 50 张表（42 活跃 + 8 张 D73 休眠表）含全部 V6 增量列与约束、`PRAGMA foreign_keys = ON; WAL`、`db-fk-check.ts`、`seed-local.ts`（含 `prologue.audio_asset_key = null`，无 `lore.mode`、`wander.almanac_seed` 与退役的 `wander.etching_pool`）；
   2. 双列保序 FTS5 分词器（`_s_` 哨兵）+ 单字/纯符号真实参数化 LIKE 检索（与主检索共用 ACL）+ `/api/health`；
   3. 双模三桶存储 + `upload_jobs` 资源级写授权、`330s` 租约、Fencing Token 与安全清理 + 媒体路由（`/api/media/works/[workRef]/[file]`、`/api/media/prologue/audio`、`/api/private/media/books/[bookId]/[file]`、`/api/private/media/drawer/[userId]/[file]`，私有 GET 固定 `response-cache-control=private, no-store`）；
   4. `src/proxy.ts` 首字节门禁（`app/%5Fforbidden/` 5s HMAC、V6 `308` 重定向、双清 Cookie、Fail-Closed 503）+ `/api/internal/revalidate` + `cache.pending_tags`；
@@ -106,9 +106,9 @@
   2. **微任务 3.4 — 门廊、首页、空房间候选池、`/search` 高级筛选、RSS、Sitemap 与管理配置 Action**：
      - `getPrologueCachedData()`（遵守 I-04，仅返回 `epigraphPool` + `audioAssetKey`，无总篇数）；
      - `getHomePageData()`（无总篇数/总字数，含 `bulletins.detail_html` 手风琴与 `works.motif_tag`）；
-     - `getWanderPoolData()`（`cacheTag('wander')`，仅纳 `published` 且 `is_revealed = 1` 片段 + `site_settings['wander.etching_pool']`，无黄历）；
+     - `getWanderPoolData()`（`cacheTag('wander')`，仅纳 `published` 且 `is_revealed = 1` 纯文字片段，无黄历与铜版图库）；
      - `getSearchDirectoryWorks(filter)`（承接原 `/archive` 全部 AO3 `include/exclude` 筛选 + `motifTag` 筛选；`exclude_author` 强制 `NOT EXISTS (... AND wa.is_revealed = 1)` 防隐名差值反推；支持 `?track=` 兼容）；
-     - `GET /api/literary-clock`、`/api/feed/{works,salon,authors/[slug]}`、`getSitemapEntries()`（D05 五白名单 + `allow_robots_index = 1`）、文案/短句池/音轨/铜版图库/公告保存 Actions。
+     - `GET /api/literary-clock`、`/api/feed/{works,salon,authors/[slug]}`、`getSitemapEntries()`（D05 五白名单 + `allow_robots_index = 1`）、文案/短句池/音轨/公告保存 Actions。
   3. **微任务 3.5 — `GET /api/search`（6+1 分组）与 `GET /api/og`**：
      - `GET /api/search`：返回 **6 个公开/受控分组**（`works` / `authors` / `reviews` / `essays` / `salon` / `book_chapters`，**无 `lore`**）+ 登录态 `my_bubbles` 私有分组，严滤未揭面真名、隔离马甲与共读剧透；
      - `GET /api/og`：Satori `1200×630` 宣白月晕 `#F9F8F5` 迷你封面 + 冷僻字分片兜底 + 私有/封存素笺 `withPrivateNoStore()`（注意遵循 `cacheComponents` 兼容规范，不违规导 `runtime` 导致 `pnpm build` 失败）。

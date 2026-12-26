@@ -1,0 +1,29 @@
+/* Preset 1: classic_book — Default V6 single-column golden folio (`04 §4 R1`) */
+
+.work-skin-canvas[data-layout-preset="classic_book"] .ps-work-body {
+  font-family: var(--ws-body-font, var(--font-body-serif));
+  line-height: var(--lh);
+}
+
+.work-skin-canvas[data-layout-preset="classic_book"] .ps-work-body h2 {
+  margin-block: calc(1.6 * var(--lh)) calc(0.75 * var(--lh));
+  font-family: var(--ws-display-font, var(--font-display-serif));
+  font-size: 1.32em;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--ws-ink);
+}
+
+.work-skin-canvas[data-layout-preset="classic_book"] .ps-work-body h3 {
+  margin-block: calc(1.2 * var(--lh)) calc(0.5 * var(--lh));
+  font-family: var(--ws-display-font, var(--font-display-serif));
+  font-size: 1.12em;
+  font-weight: 500;
+  color: var(--ws-ink);
+}
+
+.work-skin-canvas[data-layout-preset="classic_book"] .ps-work-body hr {
+  margin-block: calc(1.5 * var(--lh));
+  border: 0;
+  border-top: 1px solid var(--ws-hair);
+}

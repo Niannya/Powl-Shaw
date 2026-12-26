@@ -48,6 +48,9 @@ const csp = [
 const config: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  outputFileTracingExcludes: {
+    "/**": ["./scripts/migrations/**"],
+  },
   // Keep Next build type-checking in a worker thread rather than spawning the tsc CLI.
   experimental: { useTypeScriptCli: false, workerThreads: true },
   poweredByHeader: false,
@@ -68,10 +71,41 @@ const config: NextConfig = {
             : []),
         ],
       },
-      ...["fonts", "etchings", "textures", "audio"].map((directory) => ({
+      ...["fonts", "plates", "textures", "audio", "brand"].map((directory) => ({
         source: "/" + directory + "/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       })),
+      ...[
+        "favicon.ico",
+        "favicon.svg",
+        "apple-touch-icon.png",
+        "brand-mark.svg",
+        "manifest.webmanifest",
+      ].map((asset) => ({
+        source: "/" + asset,
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800",
+          },
+        ],
+      })),
+      ...["offline-shell.html", "offline-shell.js"].map((asset) => ({
+        source: "/" + asset,
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+          },
+        ],
+      })),
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
     ];
   },
   async rewrites() {

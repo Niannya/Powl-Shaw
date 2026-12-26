@@ -39,8 +39,6 @@ export interface JsonCanvasDocument {
 export interface EmptyRoomCanvasExportOptions {
   /** Resolved public quote text keyed by `block.id` (for `quote_ref` blocks). */
   readonly resolvedQuotesByBlockId?: Readonly<Record<string, string>> | undefined;
-  /** Optional display captions keyed by `etchingId` (for `etching_ref` blocks). */
-  readonly etchingLabelsById?: Readonly<Record<string, string>> | undefined;
 }
 
 const SCALE_TO_WIDTH: Readonly<Record<EmptyRoomBlock["scale"], number>> = Object.freeze({
@@ -54,9 +52,6 @@ function estimateNodeDimensions(
   text: string,
 ): { readonly width: number; readonly height: number } {
   const charCount = Array.from(text).length;
-  if (block.kind === "etching_ref") {
-    return { width: 180, height: 120 };
-  }
   if (block.orientation === "vertical") {
     const columns = Math.max(1, Math.ceil(charCount / 14));
     return {
@@ -76,12 +71,6 @@ function estimateNodeDimensions(
 function resolveNodeText(block: EmptyRoomBlock, options: EmptyRoomCanvasExportOptions): string {
   if (block.kind === "user_note") {
     return block.text;
-  }
-  if (block.kind === "etching_ref") {
-    const caption = options.etchingLabelsById?.[block.etchingId]?.trim();
-    return caption && caption.length > 0
-      ? `[铜版题饰 · ${caption}]`
-      : `[铜版题饰 · ${block.etchingId}]`;
   }
   const resolved = options.resolvedQuotesByBlockId?.[block.id]?.trim();
   return resolved && resolved.length > 0 ? resolved : "[馆藏摘句]";

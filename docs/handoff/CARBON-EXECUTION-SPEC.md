@@ -1,6 +1,10 @@
-# CARBON-EXECUTION-SPEC — 破晓（PowlShaw）V6.0 视觉系统、排印工程与交互前端执行总契约
+# CARBON-EXECUTION-SPEC — 破晓（PowlShaw）V6.0+ 前端治理与执行基线
 
-> **目标执行体**：Google Antigravity × **`Gemini 4 Neon`（或当前可用的 Antigravity 高阶模型，不再锁死 Carbon；本文件名保留 `CARBON-EXECUTION-SPEC.md` 保持跨文档引用兼容）** + 内置 `flash` 子代理（Tier-B 机械表单分流）
+> **2026-12-16 现网退役与演进说明**：
+> - 原 P1–P7 分阶段初建与双工作树（`powlshaw-core` / `powlshaw-ui`）物理隔离**已全部完工退役**；现网（`https://powlshaw.vercel.app`）已进入 `main` 单主线全栈演进阶段，不再要求切 `feat/ui` 分支或禁止触碰后端/契约文件。
+> - **唯一现网基线**：以 `AGENTS.md`、`docs/superpowers/specs/v6/00-master.md`（含 `D76–D91`）及当前线上页面实态为准；以下 P1–P7 分阶段施工清单保留作历史参考，**视觉治理三层白名单、Layer 0 对比度/字体/图标/无障碍底线、四案素纸 × 5 色区及真实浏览器截屏门禁继续长期生效**。
+
+> **目标执行体**：Google Antigravity 高阶模型 + 按需 `flash` 子代理（机械表单/浏览器巡检）
 > **规格唯一真源**：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（**V6.0 终审定稿**，含 `D68–D75`；冲突以 `00-master.md` 为准）及仓库根目录 `AGENTS.md`。
 > **延后禁建红线（`D73` / `D75`）**：`docs/superpowers/specs/v6/deferred/lab-deferred.md` 与 `docs/superpowers/specs/v6/deferred/v6.1-roadmap.md` **严禁在 V6.0 实施**——全站只建 `/lab` 不可点击静态总厅，绝不建 `/lab/*` 子页、世界观双链编辑器、危机合约算分器、Web Worker 探针或双阵营 BP 对决展板。
 > **核心定位**：当代东亚独立文学季刊排印总设计师 + 三层白名单策展治理执行官 + 沉浸动效与真实浏览器验收主控。
@@ -17,8 +21,8 @@
 2. **前置专业技能按序激活**：
    - 首选激活 **`powlshaw-frontend`**，并按任务需要加载 **`modern-web-guidance`**（必先查现代 CSS/DOM API）、**`refactoring-ui`**（视觉层级/间距/空态/对比度）、**`frontend-developer`**、**`tailwind-patterns`**（Tailwind v4 `@theme inline`）、**`ui-states`**（空态、400ms 延迟纯排印加载态、离线态、越权态）与 **`ui-a11y`**。
 3. **强制 Tier-A / Tier-B 双档算力分流（严禁主脑手写机械 CRUD 表单）**：
-   - **Tier-A（高阶主脑亲自精雕）**：四案素纸 `tokens.css` 与 5 色区 `zone-tokens.ts`、`ArictiaButton` 与星日/弦月 Popover、`58px` 单层顶栏与移动纸面抽屉、门廊 `/`（双墨阶 12 句 + 隐藏羽毛音轨 + 飞鸟归位）、季刊 `/home`、空房间 `/wander`（素铅银灰白立方 + 四轴积木 + 竖排逐字 PNG 明信片 + `#room=` 分享）、`8+2` 装帧预设（表层 4 套皮肤分组）与 Tiptap 6 斜杠块 + 文末四向回链、正赛/活动 `CycleWheel` 循环转轮与纯白连卷、独立 `/reviews` 2D 悬链红丝展卷与书评读本 + 原位自由署名写评、单栏浮层共读室与 `20px` 无框微红圆滴气泡、讨论室纯白青瓷 `NOTES / THREADS` 双子页、合订本前端拼版工坊（`/bindery/print`）。
-   - **Tier-B（强制通过 `invoke_subagent` 委托 `Model: "flash"` 子代理拼装）**：`/login`、`/register`、`/reset-password`、`/inbox` 列表页、`/desk/drawer`、`/desk/admin/**` 全套管理表单（含文案覆写/短句池/音轨/铜版图库/公告编辑）、`/desk/curator/**` 编务表单、常规评论区表单与批量 `SITE_COPY` 键绑定。
+   - **Tier-A（高阶主脑亲自精雕）**：四案素纸 `tokens.css` 与 5 色区 `zone-tokens.ts`、`ArictiaButton`、`GateFrameButton`（门廊 `/` 保留方案 B 错位双框与 `❖` 旋转 `45°`）与星日/弦月 Popover、`58px` 单层顶栏与移动纸面抽屉、门廊 `/`（双墨阶 12 句 + 隐藏羽毛音轨 + 飞鸟归位）、季刊 `/home`、空房间 `/wander`（素铅银灰白立方 + 四轴积木 + 竖排逐字 PNG 明信片 + `#room=` 分享）、`8+2` 装帧预设（表层 4 套皮肤分组）与 Tiptap 6 斜杠块 + 文末四向回链、正赛/活动 `CycleWheel` 循环转轮与纯白连卷、独立 `/reviews` 2D 悬链红丝展卷与书评读本 + 原位自由署名写评、单栏浮层共读室与 `20px` 无框微红圆滴气泡、讨论室纯白青瓷 `NOTES / THREADS` 双子页、合订本前端拼版工坊（`/bindery/print`）。
+   - **Tier-B（强制通过 `invoke_subagent` 委托 `Model: "flash"` 子代理拼装）**：`/login`、`/register`、`/reset-password`、`/inbox` 列表页、`/desk/drawer`、`/desk/admin/**` 全套管理表单（含文案覆写/短句池/音轨/公告编辑）、`/desk/curator/**` 编务表单、常规评论区表单与批量 `SITE_COPY` 键绑定。
    - **派发标准**：调用 `invoke_subagent(TypeName: "self", Model: "flash", Role: "<模块> UI Builder", Prompt: "...")`，明确传入文件白名单、必须复用的 `src/components/primitives/*`（禁止裸引 `lucide-react`、禁止彩色 Emoji、禁止实心红按钮）、对接的 `@/server/actions/*` 与 `SITE_COPY` 键名，禁止子代理执行 `git commit`。主脑审查 `git diff`。
 4. **内置 `browser` 子代理四视口实机截屏与几何断言（P1–P7 必跑）**：
    - 启动本地开发服务后，派发 `invoke_subagent(TypeName: "browser", Model: "flash", Role: "Viewport & CLS Verifier", Prompt: "...")` 检验以下 **4 组 V6 必检矩阵（已全面清除 `768px` 孤立断点，D74）**，主脑核对 `BROWSER_HOST_FACTS` 与真实截图：
@@ -45,7 +49,7 @@
 - `apps/web/src/lib/ui/**`（`view-transition.tsx`、`book-anthology-epub.ts`、`saddle-stitch-pdf.ts`、`empty-room-export.ts`、`custom-highlight.ts` 等）
 - `apps/web/src/config/{site-copy.ts,zone-tokens.ts}`
 - `apps/web/assets/**`、`apps/web/public/**`
-- `apps/web/scripts/{build-fonts.mjs,etching-process.mjs,build-paper-grain.mjs,verify-tokens-contrast.mjs}`
+- `apps/web/scripts/{build-fonts.mjs,build-tower-plates.mjs,build-paper-grain.mjs,verify-tokens-contrast.mjs}`
 - `docs/handoff/state-ui.md`
 
 ### 1.2 绝对禁区（严禁修改）
@@ -58,11 +62,11 @@
 
 1. **Layer 0 · 对比度与三阶窑红纪律**：正文 WCAG AA `>= 4.5:1`，大字、状态图形与 `--border-control`（昼 `#807B73` / 夜 `#7E786E`）`>= 3.0:1`；**夜间第三阶窑红 `#9E3E37` 仅限静态纯装饰细框与未激活背景丝线，严禁用于输入框边框或承载选中/激活状态图形**（激活状态图形统一用 `#CC6258`，小字文本用 `#F09F95`）；所有半透明状态底色与纸晕统一收口于 `tokens.css` 并经 `culori` alpha 合成对比度校验（严禁组件现场裸写 `rgba`）。
 2. **Layer 0 · 色彩运算、色盲双编码与字重禁令**：全站 `color-mix()` **强制锁死 `in oklab`**（严禁 `in oklch`）；快照词级 Diff 强制 `<del>` 删除线 + `<ins>` 底划线形色双编码；衬线栈首位显式纳入 `"Noto Serif SC"`；**严禁 `font-weight: 800`**（仅用 `300`〔`>= 24px` 装饰数〕/`400`/`500`/`600`）。
-3. **Layer 0 · 中文字号清晰度硬规**：`--font-mono` **严格仅限纯数字、拉丁代码、日期与坐标**；凡 `<= 13px` 含中文的辅助控制标签（开关、状态栏、密集表头、微徽签、索引签）一律强制 **`>= 12px` + `--font-ui` `font-weight: 500`**（仪式按钮 `ArictiaButton` 允许衬线 `14px / 500`）。
+3. **Layer 0 · 中文字号清晰度硬规**：`--font-mono` **严格仅限纯数字、拉丁代码、日期与坐标**；凡 `<= 13px` 含中文的辅助控制标签（开关、状态栏、密集表头、微徽签、索引签）一律强制 **`>= 12px` + `--font-ui` `font-weight: 500`**（仪式按钮 `ArictiaButton` / `GateFrameButton` 允许衬线 `14px / 500`）。
 4. **Layer 0 · 图标、空态与反 SaaS 纪律**：严禁 SaaS 大红实心按钮、彩色圆头像与系统彩色 Emoji 图标；**业务组件严禁直接裸引 `lucide-react`**，必须经 `<Icon />` 包装组件统一覆写 `strokeWidth={1.35}`、`strokeLinecap="square"`、`strokeLinejoin="miter"`；全站所有新增页面必须落地 `EmptyState`（`refactoring-ui §8.4`）并在空态隐藏无效筛选条；延迟 `> 400ms` 仅用纯排印提示 `「正在取卷……」`，零旋转 Spinner。
 5. **Layer 0 · 触控、断点与零溢出**：Tailwind v4 必须用 `@theme inline` 显式锁定 `640px / 1024px / 1280px` 断点并清除默认 `md: 768px`（静态扫描严禁业务代码出现 `/\b(?:max-)?md:/` 失效类名前缀）；`--measure-book: min(100%, clamp(32em, 40em, 720px))`；`pointer: coarse` 与移动端触控热区 `>= 44×44px`（桌面弹层项 `>= 24×24px`）；`prefers-reduced-motion: reduce` 动效清零；跨路由与上收 `CLS <= 0.01`。
 6. **Layer 1 · 一纸四案素纸骨相（废止发黄和纸）**：全站共享四套极淡素纸（`washi #F9F8F5` 默认 / `porcelain #F6F6F4` / `dawn #F4F6F6` / `gallery #FAFAFA` + 各自夜间温润墨砚双阶，首次昼夜默认跟随 `prefers-color-scheme`，由 `<head>` `THEME_INIT_SCRIPT` 同步写 `data-theme` 与 `data-paper` 防 FOUC），核心内容栏抬升至 `#FFFFFF`（夜 `#1A1918`/`#1C1A18`）建立 3–4% 白阶浮沉；**严禁再使用 `#ECE8DF` / `#E9E4D8` / `#F2EDE3` / `#EEE9DD` 作大底色**。
-7. **Layer 1 · `arictia` 动效控件与单层顶栏**：高仪式主操作采用 `ArictiaButton`（复刻 `.button1` 十字外延 `6px` 线框、`0.58s cubic-bezier(0.22, 1, 0.36, 1)` 收拢 + 4%/8% 纸晕 + `:focus-visible` `2px` 外焦点环）；昼夜与 4 套素纸收进 `arictia` 12 芒双环星日/弦月按钮 Popover；外刊统一 `58px` 单层轻透顶栏（废除 `28+64=92px` 双层厚报头），内书沉浸页保留精度分流眉栏并以 `position: sticky + transform: translateY(...)` 合成层上收同步维护 `--shell-visible-h`。
+7. **Layer 1 · `arictia` 动效控件、门廊 `GateFrameButton` 与单层顶栏**：站内高仪式主操作采用 `ArictiaButton`（复刻 `.button1` 十字外延 `6px` 线框、`0.58s cubic-bezier(0.22, 1, 0.36, 1)` 收拢 + 4%/8% 纸晕 + `:focus-visible` `2px` 外焦点环）；**门廊 `/` 双门保留方案 B `GateFrameButton`（`1px` 错位 `6px × 5px` 双框 `220ms` 收拢对齐 + 前导 `❖` 旋转 `45°` 转朱砂/窑红，夜间禁取 `#9E3E37` 作边框，`prefers-reduced-motion` 下禁位移与旋转）**；昼夜与 4 套素纸收进 `arictia` 12 芒双环星日/弦月按钮 Popover；外刊统一 `58px` 单层轻透顶栏（废除 `28+64=92px` 双层厚报头），内书沉浸页保留精度分流眉栏并以 `position: sticky + transform: translateY(...)` 合成层上收同步维护 `--shell-visible-h`。
 8. **Layer 2 · `zone-tokens.ts` 五色区白名单**：全站 96% 保持素纸与纸墨，4% 印色与分区表现力严格登记于 `apps/web/src/config/zone-tokens.ts` 的 **5 个色区**（`core` 朱砂/三阶窑红〔许可 `CycleWheel` / `SilkLayer` / `MarginBubbleDrop`〕、`prologue`、`salon` 青瓷绿 `#2B665B / #82C2B5`、`wander` 素铅银灰 `#4F545C / #AEB6C2`、`works` `--ws-*` 7 变量），构建脚本拦截越界覆盖。
 9. **D67 全站微文案零硬编码 & 缓存边界**：全站微文案 100% 源自 `apps/web/src/config/site-copy.ts`；顶层 Layout 严禁调 `headers()` / `cookies()`；`个人ID▾` 与个人主页私密抽屉以 `useSyncExternalStore` 读 `ps_logged_in=1` 实现访客零私有请求。
 
@@ -72,11 +76,11 @@
 
 ### 【P1】V6.0 设计系统、四案素纸、5 色区注册表、`arictia` 原语与视觉定调样张
 
-> **现有 `feat/ui`（`52f5239`）P1-V6 增量升级指令**：`feat/ui` 已完成 5 款开源字体分片与 `PS-CJK-Punct-*`、17 枚博物铜版题饰 SVG 与 `CREDITS.md`、飞鸟 `brand-mark.svg` 与 Favicon 套件——**这批重资产产物全部保留复用**！`git rebase main`（冲突时 `site-copy.ts` 以 `main` V6 版为准）后，集中完成下列 V6 增量升级：
+> **现有 `feat/ui` P1-V6 资产升级基线**：`feat/ui` 已完成 5 款开源字体分片与 `PS-CJK-Punct-*`、5 档红调完整倒悬东京塔预烘焙管线（`build-tower-plates.mjs` + `TowerPlate`）与 `CREDITS.md`、飞鸟 `brand-mark.svg` 与 Favicon 套件（旧 16 枚公版铜版与 `etching-process.mjs` 已退役）——**这批重资产产物全部保留复用**！`git rebase main`（冲突时 `site-copy.ts` 以 `main` V6 版为准）后，集中完成下列 V6 增量升级：
 > 1. **重构 `tokens.css` & `verify-tokens-contrast.mjs`**：废止发黄和纸色值，全面落地 4 套 `data-paper` 素纸 × 昼夜温润墨砚 + 3 大分区印色（含夜间三阶窑红）+ 半透明状态/纸晕令牌；`@theme inline` 显式锁定 `640 / 1024 / 1280` 断点清除 `768px`；`--measure-book: min(100%, clamp(32em, 40em, 720px))`；`"Noto Serif SC"` 置入衬线栈首位；`verify-tokens-contrast.mjs` 升级为 4 素纸 × 昼夜 × 3 印色及半透明令牌 alpha 合成全组合 `culori` 断言 + 全仓源码静态扫描（零 `in oklch`、零 `font-weight: 800`、零裸引 `lucide-react`、零 `768px`、**零 `/\b(?:max-)?md:/` 失效断点前缀**、零彩色 Emoji 图标，**且 `#9E3E37` 严禁现于任何交互边框/输入控件/激活态样式声明**，`D75`）；
 > 2. **新增 `apps/web/src/config/zone-tokens.ts`**：实现 `@powlshaw/contracts` `ZoneTokenSpec` 5 色区注册表（`core / prologue / salon / wander / works`）并接入校验断言；
-> 3. **升级共享原语与壳层**：移除 D73 延后的 `FactionGlyph`、`TrackGlyph` 兼容新增 `'literary'`；实装 `ArictiaButton`、12 芒双环星日/弦月 `DayNightPaperPopover`、强制覆写方头尖角 `1.35px` 的 `<Icon />`、`EmptyState`、`CycleWheel` 与 `EditionStrip` 基础原语；外刊壳层升级为 **`58px` 单层吸顶顶栏**（6 主频道 + 独立 `空房间` + `检索 · 消息 · 昼夜/素纸 Popover · 个人ID▾`）与 `< 1024px` 纯白纸面抽屉；内书壳层仅服务 `/works/*` 与共读章节并实装 `sticky + transform` 上收与 `--shell-visible-h`；
-> 4. **三大高危前端组件样张先行（Prototype-First，`D75`）与四视口验收**：在定调样张页同屏展示 4 案素纸昼夜、5 色区印色、`ArictiaButton`、柔和 `28px` 点格子、`20px` 圆滴气泡、`EmptyState`、`Noto Serif SC + PS-CJK-Punct` 与铜版题饰，并**提前独立打样签收三大高危原语**——① `CycleWheel`（吸顶竖排 + 首尾接缝标）⇄ `EditionStrip` 切换（并试测 `>= 1024px` 封面巨数 `10` `<ViewTransition>`，确保两端不在挂起 `<Suspense>` 内、设 `width: fit-content` 且结束路由无障碍焦点，若重影即标降级）、② `SilkLayer` 纯文档流 `<svg>`（一次性缓存相对 `offsetTop/Left` + `ResizeObserver` `SILK_LAYER_RESIZE_DEBOUNCE_MS = 120ms` 防抖，零全高 `2x` `<canvas>` 防 Safari `16.77MP` 白屏且零滚动 `getBoundingClientRect` 回流）、③ 空房间 Canvas 2D 竖排 CJK 标点渲染器（直调 `@powlshaw/contracts` `layoutVerticalCjkText`）；跑通 `390 / 1024 / 1280([A+ 21px]) / 1440` 四视口截屏 + `verify-tokens-contrast.mjs` + `pnpm verify` + `pnpm build` 后提交并更新 `docs/handoff/state-ui.md`。
+> 3. **升级共享原语与壳层**：移除 D73 延后的 `FactionGlyph`、`TrackGlyph` 兼容新增 `'literary'`；**保留并按 V6 Layer 0 精修门廊 `GateFrameButton`（`1px` 错位双框 + `❖` 旋转 `45°`，字阶 `14px/500` 衬线与合成层 `translate`/`rotate`）**，实装 `ArictiaButton`、12 芒双环星日/弦月 `DayNightPaperPopover`、强制覆写方头尖角 `1.35px` 的 `<Icon />`、`EmptyState`、`CycleWheel` 与 `EditionStrip` 基础原语；外刊壳层升级为 **`58px` 单层吸顶顶栏**（6 主频道 + 独立 `空房间` + `检索 · 消息 · 昼夜/素纸 Popover · 个人ID▾`）与 `< 1024px` 纯白纸面抽屉；内书壳层仅服务 `/works/*` 与共读章节并实装 `sticky + transform` 上收与 `--shell-visible-h`；
+> 4. **三大高危前端组件样张先行（Prototype-First，`D75`）与四视口验收**：在定调样张页同屏展示 4 案素纸昼夜、5 色区印色、`ArictiaButton`、`GateFrameButton`、柔和 `28px` 点格子、`20px` 圆滴气泡、`EmptyState`、`Noto Serif SC + PS-CJK-Punct` 与 5 档红调 `<TowerPlate />`，并**提前独立打样签收三大高危原语**——① `CycleWheel`（吸顶竖排 + 首尾接缝标）⇄ `EditionStrip` 切换（并试测 `>= 1024px` 封面巨数 `10` `<ViewTransition>`，确保两端不在挂起 `<Suspense>` 内、设 `width: fit-content` 且结束路由无障碍焦点，若重影即标降级）、② `SilkLayer` 纯文档流 `<svg>`（一次性缓存相对 `offsetTop/Left` + `ResizeObserver` `SILK_LAYER_RESIZE_DEBOUNCE_MS = 120ms` 防抖，零全高 `2x` `<canvas>` 防 Safari `16.77MP` 白屏且零滚动 `getBoundingClientRect` 回流）、③ 空房间 Canvas 2D 竖排 CJK 标点渲染器（直调 `@powlshaw/contracts` `layoutVerticalCjkText`）；跑通 `390 / 1024 / 1280([A+ 21px]) / 1440` 四视口截屏 + `verify-tokens-contrast.mjs` + `pnpm verify` + `pnpm build` 后提交并更新 `docs/handoff/state-ui.md`。
 
 - **必读规格**：`v6/02-design-system.md`（全文）、`v6/00-master.md`（§1.4, §3, §4.2）。
 
@@ -93,11 +97,11 @@
 
 - **必读规格**：`v6/09-home-archive-discovery.md`（全文）、`v6/02-design-system.md`（飞鸟归位）。
 - **Tier-A 主脑攻坚清单**：
-  1. **门廊扉页 `/` 与「飞鸟归位」**：四案素纸全屏纯净态 + 右上 `arictia` 昼夜/素纸 Popover + `POWLSHAW · EST. 2017`（无总篇数/总字数）+ 12 句 `「哦，对了，……」` 双墨阶霞鹜文楷（SSR 直出 `pool[0]` + `PROLOGUE_EPIGRAPH_INIT_SCRIPT` 首帧前同步替换 + 水合接管 `240ms` 淡入轻点切句，零空白零 CLS）+ `ArictiaButton` 双门（`进入质明集` / `空房间` + `<ViewTransition>` 飞鸟归位）+ 角落极细单色矢量羽毛隐藏音轨《白鸟过河滩》（`audioAssetKey` 为 `null` 时静默不渲染，默认音量 `PROLOGUE_AUDIO_DEFAULT_VOLUME` + `800ms` 渐入淡出，播放柔化为双声波细线、切页淡出即停，`D75`）。
+  1. **门廊扉页 `/` 与「飞鸟归位」**：四案素纸全屏纯净态 + 右上 `arictia` 昼夜/素纸 Popover + `POWLSHAW · EST. 2017`（无总篇数/总字数）+ 12 句 `「哦，对了，……」` 双墨阶霞鹜文楷（SSR 直出 `pool[0]` + `PROLOGUE_EPIGRAPH_INIT_SCRIPT` 首帧前同步替换 + 水合接管 `240ms` 淡入轻点切句，零空白零 CLS）+ `GateFrameButton` 双门（`1px` 错位双框收拢 + `❖` 旋转 `45°` 变色：`进入质明集` / `空房间` + `<ViewTransition>` 飞鸟归位）+ 角落极细单色矢量羽毛隐藏音轨《白鸟过河滩》（`audioAssetKey` 为 `null` 时静默不渲染，默认音量 `PROLOGUE_AUDIO_DEFAULT_VOLUME` + `800ms` 渐入淡出，播放柔化为双声波细线、切页淡出即停，`D75`）。
   2. **季刊首页 `/home`**：保留黄金开本封面（预留 `H-02` 主图槽；桌面 `>= 1024px` 可按 P1 样张结论条件挂载 `10` `<ViewTransition>`，严禁嵌于挂起 `<Suspense>` 且设 `width: fit-content` 与焦点路由）、「关键词」、**去四字标签且宽屏 100% 纯净留白文学时钟**、「近期新作」行尾 `motif_tag`、「历年破晓」、「公告」手风琴展开、以及 `Colophon`（`EST. 2017`、`S-03` 三段可调文案、仅此一处放「关于破晓」与 `[ 返扉页 ]`）。
-  3. **空房间 `/wander`（素铅银灰白立方实验舱 + V6 创新 ② + `D75`）**：无黄历/练笔抽签/背景白噪音；`ArictiaButton` 三钮（`✥ 抽取` 银灰 + 轻量池子过滤 `全站/作品/评议/铜版` / `打乱房间` 主墨 / `布置房间` 次墨）+ 显式 `+ 落字` 按钮 + `导出明信片 PNG` + `导出 .canvas` + `复制分享链接`；四轴正交调节条（单击稳态锁定，`< 1024px` 收为底抽屉；桌面 `pointer: fine` 选中块同步提供**边角拖拽直接旋转微柄**与滑块双向联动）；`4:3` 锁定白立方画布（窄屏等比缩放、微点阵与裁切刻痕、房内严格零出处、满 `EMPTY_ROOM_MAX_BLOCKS = 24` 块即时温和提示、支持 `Tab` + 方向键微移/`Delete`/`Esc`、桌面 `pointer: fine` 支持空白拖拽框选多块微移）；底部虚线放置匣留出处与 `展读原文 ↗`；单色线描铜版图库随昼夜反色；**`await document.fonts.ready` + `@powlshaw/contracts` `layoutVerticalCjkText` 导出 `2x` 明信片 PNG**，调用 `serializeEmptyRoomJsonCanvas` 导出标准 `.canvas`，调用 `encodeEmptyRoomHash`/`decodeEmptyRoomHash` 实现 `<= 2000` 字符 `#room=` 无库分享与 1:1 复原。
+  3. **空房间 `/wander`（素铅银灰纯文字白立方实验舱 + V6 创新 ② + `D75`）**：无黄历/练笔抽签/背景白噪音/铜版小图；`ArictiaButton` 三钮（`✥ 抽取` 银灰 + 轻量池子过滤 `全站/作品/评议` / `打乱房间` 主墨 / `布置房间` 次墨）+ 显式 `+ 落字` 按钮 + `导出明信片 PNG` + `导出 .canvas` + `复制分享链接`；四轴正交调节条（单击稳态锁定，`< 1024px` 收为底抽屉；桌面 `pointer: fine` 选中块同步提供**边角拖拽直接旋转微柄**与滑块双向联动）；`4:3` 锁定白立方画布（窄屏等比缩放、微点阵与裁切刻痕、房内严格零出处、满 `EMPTY_ROOM_MAX_BLOCKS = 24` 块即时温和提示、支持 `Tab` + 方向键微移/`Delete`/`Esc`、桌面 `pointer: fine` 支持空白拖拽框选多块微移）；底部虚线放置匣留出处与 `展读原文 ↗`；**`await document.fonts.ready` + `@powlshaw/contracts` `layoutVerticalCjkText` 导出 `2x` 明信片 PNG**，调用 `serializeEmptyRoomJsonCanvas` 导出标准 `.canvas`，调用 `encodeEmptyRoomHash`/`decodeEmptyRoomHash` 实现 `<= 2000` 字符 `#room=` 无库分享与 1:1 复原。
   4. **全站检索 `/search`（吸收原 `/archive`）与 `⌘K` / `Ctrl K` 弹窗 & `/about`**：顶部检索按平台显示 `⌘K` / `Ctrl K`，结果呈现 6 公开分组 + 登录专属 `我的气泡与笔记`；`/search` 承接 AO3 包含/排除筛选 + `motifTag` 筛选 + 免登录建书篮底部槽（空篮隐藏，避让 `safe-area-inset-bottom`）；`/about` 平面案内图与《破晓旧制》；`404` & `%5Fforbidden` 异常页。
-- **Tier-B `flash` 子代理派发清单**：`/desk/admin/copy`（文案覆写/12 句短句库/门廊音轨/空房间铜版图库）、`/desk/admin/bulletins`（公告手风琴与《破晓旧制》编辑）。
+- **Tier-B `flash` 子代理派发清单**：`/desk/admin/copy`（文案覆写/12 句短句库/门廊音轨）、`/desk/admin/bulletins`（公告手风琴与《破晓旧制》编辑）。
 
 ### 【P4】正赛与活动循环转轮、独立评议 `/reviews`（悬链红丝 ⇄ 书评读本 + 自由署名写评）与提问箱
 

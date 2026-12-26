@@ -1,0 +1,253 @@
+/* ─────────────────────────────────────────────────────────────
+   评议详情 · 风羽线轴 × 四态审稿（本模块新增样式唯一登记处）
+   颜色全部取自 tokens.css；允许 color-mix()，禁止裸 rgba / 手工 hex。
+   ───────────────────────────────────────────────────────────── */
+
+.ps-reviews-scope {
+  container-type: inline-size;
+}
+
+/* ── 风羽线轴舞台 ─────────────────────────────────────────── */
+
+.ps-silk-stage {
+  position: relative;
+  width: 100%;
+  height: 410px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border-hair);
+  background: var(--bg-sheet);
+}
+@media (min-width: 640px) {
+  .ps-silk-stage {
+    height: 470px;
+  }
+}
+@media (min-width: 1024px) {
+  .ps-silk-stage {
+    height: 520px;
+  }
+}
+
+.ps-silk-canvas {
+  position: relative;
+  margin-inline: auto;
+}
+
+.ps-silk-wind {
+  pointer-events: none;
+}
+.ps-silk-wind path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.ps-silk-thread {
+  fill: none;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  transition:
+    stroke 160ms ease-out,
+    stroke-width 160ms ease-out;
+}
+
+.ps-silk-thread-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+  vector-effect: non-scaling-stroke;
+}
+/* Keep the full hit area transparent even on coarse pointers. */
+.ps-silk-canvas g:has(> .ps-silk-thread-hit:focus-visible) > .ps-silk-thread {
+  stroke: var(--accent-vermilion);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+@media (pointer: coarse) {
+  .ps-silk-thread-hit {
+    stroke-width: 44;
+  }
+}
+
+/* 羽印：悬浮的呼吸与轻摆 */
+@keyframes ps-silk-featherfloat {
+  0% {
+    transform: translateY(0px) rotate(-3deg);
+  }
+  35% {
+    transform: translateY(-3px) rotate(2.5deg);
+  }
+  70% {
+    transform: translateY(2px) rotate(-1.2deg);
+  }
+  100% {
+    transform: translateY(0px) rotate(-3deg);
+  }
+}
+.ps-silk-featherfloat {
+  animation: ps-silk-featherfloat var(--float-dur, 7s) ease-in-out infinite;
+  animation-delay: var(--float-delay, 0s);
+}
+
+/* 选中丝线的单道流光（不追踪文字，只走线） */
+@keyframes ps-silk-pulse {
+  from {
+    stroke-dashoffset: 240;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.ps-silk-pulse {
+  fill: none;
+  animation: ps-silk-pulse 3.2s linear infinite;
+}
+
+.ps-silk-stage[data-paused="true"] :is(.ps-silk-featherfloat, .ps-silk-pulse) {
+  animation-play-state: paused;
+}
+
+.ps-silk-node[data-dimmed="true"] > :not(.ps-silk-node-label) {
+  opacity: 0.3;
+}
+.ps-silk-node[data-dimmed="true"] .ps-silk-node-label {
+  color: var(--ink-muted);
+}
+.ps-silk-node[data-dragging="true"] {
+  cursor: grabbing;
+}
+.ps-silk-node[data-dragging="true"] .ps-silk-featherfloat {
+  animation: none;
+}
+.ps-silk-node-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--bg-sheet);
+  padding-inline: 0.25rem;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-silk-featherfloat,
+  .ps-silk-pulse,
+  .ps-silk-node,
+  .ps-silk-thread {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* ── 四态交叉点阵 ─────────────────────────────────────────── */
+
+.ps-reviews-scope .ps-matrix-wrap {
+  max-height: min(560px, 72vh);
+  overflow: auto;
+  border: 1px solid var(--border-control);
+}
+.ps-reviews-scope .ps-matrix-table {
+  min-width: 100%;
+  width: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--font-ui);
+}
+.ps-reviews-scope .ps-matrix-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-sheet);
+  border-bottom: 1px solid var(--border-control);
+}
+.ps-reviews-scope .ps-matrix-table th.ps-matrix-corner {
+  left: 0;
+  z-index: 4;
+}
+.ps-reviews-scope .ps-matrix-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg-sheet);
+  border-right: 1px solid var(--border-hair);
+}
+.ps-reviews-scope .ps-matrix-table tbody tr:is(:hover, :focus-within) > * {
+  background: var(--bg-whisper);
+}
+.ps-reviews-scope .ps-matrix-table .ps-matrix-cell {
+  min-height: 36px;
+  min-width: 36px;
+}
+.ps-reviews-scope .ps-matrix-cell--unreviewed {
+  color: var(--border-control);
+}
+.ps-reviews-scope .ps-matrix-cell--reviewed {
+  color: var(--ink-secondary);
+}
+.ps-reviews-scope .ps-matrix-cell--pass {
+  color: var(--zone-salon-ink);
+}
+.ps-reviews-scope .ps-matrix-cell--fail {
+  color: var(--accent-vermilion-ink);
+}
+.ps-reviews-scope .ps-matrix-col--active {
+  background: var(--surface-review-selected);
+}
+.ps-reviews-scope .ps-matrix-colhead--active {
+  box-shadow: inset 0 -2px 0 var(--accent-vermilion);
+  color: var(--ink-primary);
+}
+.ps-reviews-scope button.ps-matrix-cell:is(:hover, :focus-visible) {
+  outline: 2px solid var(--accent-vermilion);
+  outline-offset: -2px;
+  background: var(--surface-review-selected);
+}
+@media (pointer: coarse) {
+  .ps-reviews-scope .ps-matrix-table .ps-matrix-cell {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ── 读本：刊头双细线与细滚动条 ───────────────────────────── */
+
+.ps-reader-masthead {
+  position: relative;
+  margin: 0 0 20px;
+  padding: 4px 0 16px;
+  border-bottom: 1px solid var(--border-hair);
+}
+.ps-reader-masthead::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -3px;
+  height: 1px;
+  background: color-mix(in oklab, var(--border-hair) 70%, transparent);
+}
+
+.ps-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink-muted) 45%, transparent) transparent;
+}
+
+/* ── 读本：模式切换（线轴 / 读本）与执笔入口 ───────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-action-btn.ps-motion-toggle {
+    display: none;
+  }
+}
+
+.ps-mode-silk > span,
+.ps-mode-reader > span,
+.ps-arictia-btn > span:has(svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+}

@@ -1,0 +1,23 @@
+/* Preset 3: quiet_poetry — Narrow poetic measure, ruby annotation grace, clean stanza breathing (`04 §4 R1`) */
+
+[data-standard-paper="false"] .work-skin-canvas[data-layout-preset="quiet_poetry"] .ps-work-body {
+  max-width: min(100%, 30em);
+  margin-inline: auto;
+  font-family: var(--ws-body-font, var(--font-marginalia));
+  line-height: 2.1;
+  letter-spacing: 0.04em;
+}
+
+[data-standard-paper="false"] .work-skin-canvas[data-layout-preset="quiet_poetry"] .ps-work-body p {
+  text-indent: 0;
+  margin-block: 0 1.25em;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="quiet_poetry"]
+  .ps-work-body
+  ruby
+  rt {
+  font-size: 0.62em;
+  color: var(--ws-muted);
+}

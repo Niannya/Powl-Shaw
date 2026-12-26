@@ -2,7 +2,13 @@
 export type ReviewPassVote = "pass" | "fail" | "abstain";
 export type AskboxScopeType = "event_talk" | "author_room";
 export type AskboxStatus =
-  "pending_private" | "answered_held" | "answered_public" | "archived_hidden" | "reported";
+  | "pending_private"
+  | "answered_private"
+  | "withdrawn"
+  | "answered_held"
+  | "answered_public"
+  | "archived_hidden"
+  | "reported";
 
 /**
  * `reviews` (`06 §5.1`, `D71`, `D72`):
@@ -13,6 +19,9 @@ export type AskboxStatus =
  *   serialized into any public/member DTO, HTML, `.xlsx`, or sovereign backup.
  */
 export interface ReviewRow {
+  edit_history_json?: string;
+  as_self?: 0 | 1;
+  last_editor_id?: string | null;
   id: string;
   event_id: string;
   track_id: string;
@@ -23,7 +32,6 @@ export interface ReviewRow {
   body_markdown: string;
   body_html: string;
   pass_vote: ReviewPassVote | null;
-  is_long_review: 0 | 1;
   import_dedup_hash: string | null;
   version: number;
   deleted_at: string | null;
@@ -47,6 +55,7 @@ export interface ReviewCitationRow {
 export interface ReviewPostscriptRow {
   id: string;
   review_id: string;
+  parent_postscript_id?: string | null;
   user_id: string | null;
   author_id: string | null;
   display_alias: string;
@@ -57,6 +66,16 @@ export interface ReviewPostscriptRow {
 
 /** askbox_items */
 export interface AskboxItemRow {
+  group_ref?: string | null;
+  recipient_user_id?: string | null;
+  allow_public?: 0 | 1;
+  is_listed?: 0 | 1;
+  archived_at?: string | null;
+  request_version?: number | null;
+  answer_byline?: string | null;
+  edited_at?: string | null;
+  send_key?: string | null;
+  sender_author_id?: string | null;
   id: string;
   scope_type: AskboxScopeType;
   target_event_id: string | null;
@@ -82,9 +101,10 @@ export interface ReviewSecondRow {
   created_at: string;
 }
 
-/** askbox_mutes — strictly internal, composite key (author_id, muted_user_id). */
+/** askbox_mutes — strictly internal, legacy pen or account and muted user. */
 export interface AskboxMuteRow {
-  author_id: string;
+  owner_user_id?: string | null;
+  author_id: string | null;
   muted_user_id: string;
   created_at: string;
 }

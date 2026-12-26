@@ -1,5 +1,12 @@
-# 破晓（PowlShaw）V6.0 三模型协同总控实操手册（人类指挥官专用 · Phase 0c → P7 版）
+# 破晓（PowlShaw）历史阶段协同总控手册（已完工归档 · 原 Phase 0c → P7）
 
+> **【2026-12-16 状态：已完工归档，仅供历史参考】**
+> - 原 Phase 0c → P7 双工作树（`powlshaw-core` / `powlshaw-ui`）与三模型交替剧本已随 V6.0 上线完结退役。
+> - **当前日常修复、优化与新增功能请直接在主仓 `main` 分支全栈开发**，以 `AGENTS.md`（含 `2026-12-16` 现网基线与 `D76–D91`）及 `https://powlshaw.vercel.app` 实态为准，推送 `main` 前跑通 `pnpm verify`（含 `verify-tokens-contrast.mjs`）与 `pnpm build` 即可自动触发 Vercel 线上部署。
+
+---
+
+> **以下为原 P1–P7 建站期历史剧本快照（只读归档）**
 > **本手册只给你本人看，不需要发给模型。**
 > **当前仓库真实进度**：
 > - `main`：已完成 **V6.0 全套 11 篇规格定稿**（`docs/superpowers/specs/v6/`）与本轮 **Phase 0c 契约同步**（`packages/contracts/`、`AGENTS.md`、`site-copy.ts`、`next.config.ts`/`phase0-csp.mjs`、4 份执行手册）；
@@ -94,7 +101,7 @@ git rebase main
 /goal 当前位于 powlshaw-ui（feat/ui），已完成 git rebase main 同步 V6.0 Phase 0c 契约与 site-copy.ts。此前 P1 已构建的字体 WOFF2/PS-CJK-Punct、17 枚铜版题饰 SVG 与 CREDITS.md、brand-mark.svg 与 Favicon 全部保留复用。请先激活 powlshaw-frontend、modern-web-guidance、refactoring-ui 与 tailwind-patterns 技能，按 @docs/handoff/CARBON-EXECUTION-SPEC.md 的【P1】V6 增量升级指令执行：
 1. 重构 src/styles/tokens.css（四案可切换素纸 washi/porcelain/dawn/gallery × 夜间温润墨砚 + 3 分区 4% 印色含夜间三阶窑红 #F09F95/#CC6258/#9E3E37 + @theme inline 显式锁定 640/1024/1280 断点清除 768px + --measure-book: min(100%, clamp(32em,40em,720px)) + "Noto Serif SC" 首位衬线栈）并新增 src/config/zone-tokens.ts（5 色区白名单）。
 2. 升级 scripts/verify-tokens-contrast.mjs：用 culori 验算 4 素纸 × 昼夜 × 3 印色及全部半透明状态令牌 alpha 合成后的对比度，并扫描源码拦截 color-mix(in oklch)、font-weight: 800、裸引 lucide-react、768px 孤立断点、/\b(?:max-)?md:/ 失效断点前缀、彩色 Emoji 图标，以及夜间 #9E3E37 误用于交互边框/激活态样式声明（D75）。
-3. 升级共享原语与壳层：移除 FactionGlyph、TrackGlyph 兼容 'literary'；实装 ArictiaButton、12 芒星日/弦月 DayNightPaperPopover、覆写 1.35px 方头尖角的 <Icon />、EmptyState、CycleWheel 与 EditionStrip 原语；将 (editorial) 升级为 58px 单层轻透顶栏 + <1024px 纯白纸面抽屉；(book) 仅服务 /works/* 与共读章节并实装 sticky+transform 上收与 --shell-visible-h。
+3. 升级共享原语与壳层：移除 FactionGlyph、TrackGlyph 兼容 'literary'；保留并按 V6 Layer 0 精修门廊 GateFrameButton（1px 错位双框 + ❖ 旋转 45°），实装 ArictiaButton、12 芒星日/弦月 DayNightPaperPopover、覆写 1.35px 方头尖角的 <Icon />、EmptyState、CycleWheel 与 EditionStrip 原语；将 (editorial) 升级为 58px 单层轻透顶栏 + <1024px 纯白纸面抽屉；(book) 仅服务 /works/* 与共读章节并实装 sticky+transform 上收与 --shell-visible-h。
 4. 更新定调样张页并执行「三大高危前端组件样张先行（Prototype-First，D75）」：除基础令牌与原语外，提前隔离打样并验收 CycleWheel⇄EditionStrip（含 >=1024px 封面 10 条件 <ViewTransition> 试测，两端禁嵌挂起 <Suspense>、设 width: fit-content 且结束路由焦点）、SilkLayer 纯文档流 <svg>（一次性缓存相对 offsetTop/Left + ResizeObserver 120ms 防抖，零 <canvas> 防 Safari 16.77MP 白屏且零滚动回流）及空房间 Canvas 2D 竖排 CJK 标点导出（调 layoutVerticalCjkText）；派发内置 browser 子代理完成 390×844 / 1024×768 / 1280×800([A+ 21px]) / 1440×900 四视口 × 4 素纸昼夜截屏与零溢出/CLS <= 0.01 断言，跑通 verify-tokens-contrast.mjs + pnpm verify + pnpm build 后提交并更新 docs/handoff/state-ui.md。
 ```
 
@@ -125,7 +132,7 @@ pnpm build; if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
 # 3. 合入 UI V6 设计系统并打 v6.0.0-p1 标签，同步回 powlshaw-core
 Set-Location "e:\Tzimtzum\powlshaw"
-git merge --no-ff feat/ui -m "feat(ui): complete V6.0 P1 4-paper tokens, 5-zone registry, ArictiaButton and 58px shell"
+git merge --no-ff feat/ui -m "feat(ui): complete V6.0 P1 4-paper tokens, 5-zone registry, GateFrameButton/ArictiaButton and 58px shell"
 git tag v6.0.0-p1
 
 Set-Location "e:\Tzimtzum\powlshaw-core"
@@ -212,7 +219,7 @@ Set-Location "e:\Tzimtzum\powlshaw-core"; git rebase main
 ```text
 当前位于 powlshaw-core（feat/core），请启用 ff-develop 与 ff-perf，严格按 @docs/handoff/DS41FLASH-EXECUTION-SPEC.md 的【P3】微任务详单执行：
 1. 拆解 tasks-flash-p3.md，开发 tools/legacy-migration 三阶段离线管线与 import-bundle.ts --phase=works（100% 只读扫描 E:\Tzimtzum\通向无地\破晓相关，跳过第 9 届词频表与 D73 规则/地图表、node-unrar-js GB18030 解包第 4 届 .rar、OOXML 文本框/公式/脚注、外文段 lang、PII 高低危零残留、第 10 届兼容 'literary'、motif_tag=''、网站残骸.xml 重定向与拍平旧评及独存公告入 salon_posts(channel='threads')、literary-clock.json 确定性 workId），并在本地连跑两轮直至 verify-migration.ts 全绿且高危 PII === 0。
-2. 实现门廊（I-04 无 Math.random 与总篇数）、首页（含 detail_html 手风琴与 motif_tag）、空房间候选池（published+revealed 与 wander.etching_pool）、/search 高级筛选（吸收原 /archive AO3 过滤 + motifTag + exclude_author NOT EXISTS 防隐名差值）、GET /api/search（6 公开组 + 1 私有气泡组，无 lore）、GET /api/literary-clock、GET /api/og（宣白月晕 #F9F8F5 + 冷僻字兜底 + 私有素笺）、RSS、Sitemap、文案/音轨/铜版图库/公告 Actions，以及 anthology-normalizer.ts 合订本归一化取稿接口。
+2. 实现门廊（I-04 无 Math.random 与总篇数）、首页（含 detail_html 手风琴与 motif_tag）、空房间纯文字候选池（published+revealed）、/search 高级筛选（吸收原 /archive AO3 过滤 + motifTag + exclude_author NOT EXISTS 防隐名差值）、GET /api/search（6 公开组 + 1 私有气泡组，无 lore）、GET /api/literary-clock、GET /api/og（宣白月晕 #F9F8F5 + 冷僻字兜底 + 私有素笺）、RSS、Sitemap、文案/音轨/公告 Actions，以及 anthology-normalizer.ts 合订本归一化取稿接口。
 3. 构建 ≥ 85 条堆量测试网，跑通 pnpm verify、pnpm build 与 verify-migration.ts 全绿，完成自检后提交并覆写 docs/handoff/relay-flash-to-sol.md。
 ```
 
@@ -237,8 +244,8 @@ Set-Location "e:\Tzimtzum\powlshaw-ui"; git rebase main
 - **Prompt**：
 ```text
 /goal 本地数据库已导入十年破晓真实历史作品与活动骨架（详见 @docs/handoff/state-core.md）。请激活 powlshaw-frontend、modern-web-guidance、refactoring-ui 与 ui-states 技能，按 @docs/handoff/CARBON-EXECUTION-SPEC.md 的【P3】章节执行：
-1. Tier-B 派发 flash 子代理拼装 /desk/admin/copy（全站文案覆写、12 句短句库、门廊音轨、空房间铜版图库管理台）与 /desk/admin/bulletins（公告手风琴与《破晓旧制》编辑台）。
-2. Tier-A 主脑精雕：门廊 /（四案素纸零跳变、EST. 2017、12 句「哦，对了，……」双墨阶 SSR pool[0]+PROLOGUE_EPIGRAPH_INIT_SCRIPT 零空白替换与 240ms 淡入切句、ArictiaButton 双门与飞鸟归位 <ViewTransition>、角落羽毛隐藏音轨《白鸟过河滩》默认音量 0.25–0.3 与 800ms 渐入淡出）；季刊首页 /home（黄金开本 + H-02 槽 + 桌面 >=1024px 条件 10 <ViewTransition>〔禁嵌挂起 Suspense 且设 fit-content 与焦点路由〕、纯净留白无标签文学时钟、近期新作 motif_tag、历年破晓、手风琴公告、S-03 奥付）；空房间 /wander（素铅银灰 4:3 白立方、满 24 块即时提示、抽取池过滤〔全站/作品/评议/铜版〕、四轴正交调节条/窄屏底抽屉 + 桌面选中块边角拖拽直接旋转微柄、房内零出处/底部放置匣跳原文、+ 落字、桌面空白拖拽框选多移与键盘微移、await document.fonts.ready + layoutVerticalCjkText 竖排逐字 PNG 明信片导出 + serializeEmptyRoomJsonCanvas .canvas 导出 + <=2000 字符 #room= 引用式分享复原）；全站检索 /search（吸收 /archive AO3 筛选 + 建书篮）与按平台显示 ⌘K/Ctrl K 检索弹窗；/about 与异常页。
+1. Tier-B 派发 flash 子代理拼装 /desk/admin/copy（全站文案覆写、12 句短句库、门廊音轨管理台）与 /desk/admin/bulletins（公告手风琴与《破晓旧制》编辑台）。
+2. Tier-A 主脑精雕：门廊 /（四案素纸零跳变、EST. 2017、12 句「哦，对了，……」双墨阶 SSR pool[0]+PROLOGUE_EPIGRAPH_INIT_SCRIPT 零空白替换与 240ms 淡入切句、GateFrameButton 双门〔1px 错位双框收拢 + ❖ 旋转 45° 变色〕与飞鸟归位 <ViewTransition>、角落羽毛隐藏音轨《白鸟过河滩》默认音量 0.25–0.3 与 800ms 渐入淡出）；季刊首页 /home（黄金开本 + H-02 槽 + 桌面 >=1024px 条件 10 <ViewTransition>〔禁嵌挂起 Suspense 且设 fit-content 与焦点路由〕、纯净留白无标签文学时钟、近期新作 motif_tag、历年破晓、手风琴公告、S-03 奥付）；空房间 /wander（素铅银灰 4:3 纯文字白立方、满 24 块即时提示、抽取池过滤〔全站/作品/评议〕、四轴正交调节条/窄屏底抽屉 + 桌面选中块边角拖拽直接旋转微柄、房内零出处/底部放置匣跳原文、+ 落字、桌面空白拖拽框选多移与键盘微移、await document.fonts.ready + layoutVerticalCjkText 竖排逐字 PNG 明信片导出 + serializeEmptyRoomJsonCanvas .canvas 导出 + <=2000 字符 #room= 引用式分享复原）；全站检索 /search（吸收 /archive AO3 筛选 + 建书篮）与按平台显示 ⌘K/Ctrl K 检索弹窗；/about 与异常页。
 3. 驱动内置 browser 子代理对真实历史稿件验证四视口（390/1024/1280/1440）零溢出、CLS <= 0.01、PNG 导出与 #room= 往返复原，跑通 pnpm verify 与 pnpm build 后提交并更新 docs/handoff/state-ui.md。
 ```
 
@@ -390,6 +397,22 @@ Set-Location "e:\Tzimtzum\powlshaw-core"; git rebase main
 ### 阶段 P7：云端真环境切换、四项破坏性终审演练与全站视觉/无障碍收口
 
 配置好真实 **Turso Cloud（`hkg1`/`sin1`）**、**Cloudflare R2 三私有桶**与**成都轻量节点**凭证后：
+
+#### 第 0 步：云端空库首启（一次性）
+
+```powershell
+Set-Location "e:\Tzimtzum\powlshaw"
+# 1) 只读门禁：迁移是否齐、是否已有在用管理员、是否混入 seed-local 演示数据；有阻塞项即非零退出
+node --import ./scripts/ts-run.mjs apps/web/scripts/db-bootstrap.ts
+# 2) 首次开通：自动补齐迁移；仅在库中没有任何在用管理员时建号，既有行永不覆盖
+$env:POWLSHAW_ADMIN_USERNAME="<首个管理员用户名>"
+$env:POWLSHAW_ADMIN_PASSWORD="<至少 12 位，建号后立即清空>"
+$env:POWLSHAW_BOOTSTRAP_CONFIRM="1"
+node --import ./scripts/ts-run.mjs apps/web/scripts/db-bootstrap.ts --apply
+Remove-Item Env:POWLSHAW_ADMIN_PASSWORD
+```
+
+门禁报 `demo_rows` 时不要上线：该库混入了 `seed-local` 固定夹具行，应按「空库 → 迁移 → 导入」重建，而不是带着演示数据修补。迁移与建号完成后再进入下面的导入与演练。
 
 1. **P7-Flash（DSH 切 `ds4.1flash` 新会话）**：
 ```text

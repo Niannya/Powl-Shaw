@@ -1,0 +1,104 @@
+[workspace]
+resolver = "3"
+members = ["crates/ps_db", "crates/ps_migration", "crates/ps_importer", "crates/ps_reader_host", "crates/ps_sync_byos", "crates/ps_keystore", "crates/ps_api_client"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+ps_importer = { path = "crates/ps_importer" }
+ps_db = { path = "crates/ps_db" }
+ps_migration = { path = "crates/ps_migration" }
+ps_reader_host = { path = "crates/ps_reader_host" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tempfile = "3"
+sha2 = "0.10"
+hmac = "0.12"
+time = { version = "0.3", features = ["formatting", "macros"] }
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+uuid = { version = "1", features = ["v4"] }
+ammonia = "4"
+unicode-normalization = "0.1"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+encoding_rs = "0.8"
+encoding_rs_io = "0.1"
+natord = "1"
+percent-encoding = "2"
+regex = "1"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[package]
+name = "powlshaw-client"
+version = "3.0.3"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "powlshaw_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+percent-encoding.workspace = true
+tauri = { version = "2", features = [] }
+ps_db.workspace = true
+ps_migration.workspace = true
+ps_reader_host.workspace = true
+ps_importer.workspace = true
+ps_keystore = { path = "crates/ps_keystore" }
+ps_sync_byos = { path = "crates/ps_sync_byos" }
+ps_api_client = { path = "crates/ps_api_client" }
+anyhow.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
+sha2.workspace = true
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+
+[dependencies.tungstenite]
+version = "0.28"
+features = ["rustls-tls-webpki-roots"]
+
+[dependencies.base64]
+version = "0.22"
+
+[dependencies.scraper]
+version = "0.25"
+
+[dependencies.zip]
+workspace = true
+
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+tauri-utils = { version = "2", features = ["build"] }

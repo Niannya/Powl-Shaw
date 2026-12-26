@@ -19,8 +19,11 @@ const fixedLife = Object.freeze({
   wander: "hours",
   feed: "minutes",
   "events-index": "hours",
+  "reading-index": "minutes",
   "reviews-index": "minutes",
+  "public-profiles": "minutes",
   salon: "minutes",
+  "salon:folios": "minutes",
   "salon:notes": "minutes",
   "salon:threads": "minutes",
   lab: "days",
@@ -30,6 +33,7 @@ const fixedLife = Object.freeze({
 const scopedLife = Object.freeze({
   work: "hours",
   author: "hours",
+  user: "minutes",
   event: "minutes",
   reviews: "minutes",
   reading: "hours",
@@ -44,7 +48,7 @@ export const SITE_COPY_NAMESPACES = [
   "errors",
 ] as const;
 export type SiteCopyNamespace = (typeof SITE_COPY_NAMESPACES)[number];
-export type SalonCacheChannel = "notes" | "threads";
+export type SalonCacheChannel = "folios" | "notes" | "threads";
 type ScopedKey = keyof typeof scopedLife;
 export type CacheTag = keyof typeof fixedLife | `${ScopedKey}:${string}`;
 export type CacheLife = "minutes" | "hours" | "days";
@@ -89,10 +93,12 @@ export const cacheTag = Object.freeze({
   wander: () => "wander" as const,
   feed: () => "feed" as const,
   eventsIndex: () => "events-index" as const,
+  readingIndex: () => "reading-index" as const,
   reviewsIndex: () => "reviews-index" as const,
+  publicProfiles: () => "public-profiles" as const,
   salon: (channel?: SalonCacheChannel): "salon" | `salon:${SalonCacheChannel}` => {
     if (channel === undefined) return "salon";
-    if (channel !== "notes" && channel !== "threads") {
+    if (channel !== "folios" && channel !== "notes" && channel !== "threads") {
       throw new TypeError("Invalid salon cache channel");
     }
     return `salon:${channel}`;
@@ -101,6 +107,7 @@ export const cacheTag = Object.freeze({
   legacyRedirects: () => "legacy-redirects" as const,
   work: scope("work"),
   author: scope("author"),
+  user: scope("user"),
   event: scope("event"),
   reviews: scope("reviews"),
   reading: scope("reading"),

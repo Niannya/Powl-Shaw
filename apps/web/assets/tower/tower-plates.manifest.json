@@ -1,0 +1,46 @@
+{
+  "masterDay": "tower-v6-3d-day-4x.png",
+  "masterNight": "tower-v6-3d-night-4x.png",
+  "tiers": {
+    "1xHeight": 220,
+    "2xHeight": 440,
+    "3xHeight": 660
+  },
+  "tones": [
+    {
+      "name": "vermilion",
+      "labelZh": "正朱砂",
+      "defaultChannel": "/home 主图 · /powlshaw 正赛总馆",
+      "dayGrade": { "hueDeg": 0, "satMul": 1.0, "lightDelta": 0, "neutralWarmth": 0 },
+      "nightGrade": { "hueDeg": 0, "satMul": 1.0, "lightDelta": 0, "neutralWarmth": 0 }
+    },
+    {
+      "name": "lacquer",
+      "labelZh": "沉漆红",
+      "defaultChannel": "/reading 共读总厅 · /search 全站检索",
+      "dayGrade": { "hueDeg": -5, "satMul": 0.78, "lightDelta": -0.075, "neutralWarmth": -0.02 },
+      "nightGrade": { "hueDeg": -5, "satMul": 0.82, "lightDelta": -0.055, "neutralWarmth": -0.02 }
+    },
+    {
+      "name": "mist",
+      "labelZh": "素绯浅朱",
+      "defaultChannel": "/salon 讨论室（青瓷区） · 404 / 403 异常页",
+      "dayGrade": { "hueDeg": -4, "satMul": 0.62, "lightDelta": 0.08, "neutralWarmth": -0.03 },
+      "nightGrade": { "hueDeg": -3, "satMul": 0.68, "lightDelta": 0.02, "neutralWarmth": -0.03 }
+    },
+    {
+      "name": "amber",
+      "labelZh": "暖丹朱",
+      "defaultChannel": "/events 夏活与暖色系特活",
+      "dayGrade": { "hueDeg": 7.5, "satMul": 1.05, "lightDelta": 0.02, "neutralWarmth": 0.03 },
+      "nightGrade": { "hueDeg": 7, "satMul": 1.04, "lightDelta": 0.015, "neutralWarmth": 0.025 }
+    },
+    {
+      "name": "crimson",
+      "labelZh": "冷绛红",
+      "defaultChannel": "/events 冬活与冷色系特活",
+      "dayGrade": { "hueDeg": -16, "satMul": 0.94, "lightDelta": -0.035, "neutralWarmth": -0.04 },
+      "nightGrade": { "hueDeg": -15, "satMul": 0.96, "lightDelta": -0.015, "neutralWarmth": -0.04 }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "ps_api_client"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ps_reader_host.workspace = true
+ps_db.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

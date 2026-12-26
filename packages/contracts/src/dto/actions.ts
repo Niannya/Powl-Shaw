@@ -1,17 +1,19 @@
+import { GRANT_KEYS } from "../entities/identity.ts";
 import { z } from "zod";
 import {
   CHAPTER_NOTE_PARAGRAPH_INDEX,
   EVENT_EMBLEM_ASSET_KEYS,
   LAYOUT_PRESETS,
+  isTrackVariant,
+  type TrackVariant,
   MULTIMODAL_LAYOUTS,
+  PASSWORD_MAX_LENGTH,
+  PEN_NAME_MAX_CHARS,
   ROLES,
   WORK_VISIBILITIES,
 } from "../constants.ts";
-import {
-  copyOverridesSchema,
-  prologueAudioAssetKeySchema,
-  wanderEtchingPoolItemSchema,
-} from "../site-settings.ts";
+import { copyOverridesSchema, prologueAudioAssetKeySchema } from "../site-settings.ts";
+import { DISALLOWED_NAME_CHAR_RE, hasVisibleText, isValidDisplayName } from "../text-validation.ts";
 import {
   eventCapabilitiesConfigSchema,
   workTypographyConfigSchema,
@@ -65,9 +67,18 @@ export function normalizeSafeNextPath(next: string | null | undefined, fallback 
 // 03 · Auth, Pen Names, Claims & Admin User Governance Schemas
 // ---------------------------------------------------------------------------
 
+export const penNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (value) => isValidDisplayName(value, PEN_NAME_MAX_CHARS),
+    `Pen name must be 1-${PEN_NAME_MAX_CHARS} visible characters without control or invisible characters`,
+  );
+
 export const loginInputSchema = z.object({
   username: z.string().min(2).max(64),
-  password: z.string().min(8).max(256),
+  password: z.string().min(8).max(PASSWORD_MAX_LENGTH),
   nextPath: z.string().optional(),
 });
 export type LoginInput = z.input<typeof loginInputSchema>;
@@ -79,8 +90,8 @@ export const registerWithInviteInputSchema = z.object({
     .min(2)
     .max(32)
     .regex(/^[a-z0-9_-]+$/, "Username must be lowercase alphanumeric, underscore, or hyphen"),
-  password: z.string().min(8).max(256),
-  initialDisplayName: z.string().min(1).max(48),
+  password: z.string().min(8).max(PASSWORD_MAX_LENGTH),
+  initialDisplayName: penNameSchema,
   initialAuthorSlug: z
     .string()
     .min(2)
@@ -92,19 +103,19 @@ export type RegisterWithInviteInput = z.input<typeof registerWithInviteInputSche
 export const resetPasswordInputSchema = z.object({
   username: z.string().min(2).max(64),
   resetToken: z.string().min(8).max(64),
-  newPassword: z.string().min(8).max(256),
+  newPassword: z.string().min(8).max(PASSWORD_MAX_LENGTH),
 });
 export type ResetPasswordInput = z.input<typeof resetPasswordInputSchema>;
 
 export const changePasswordInputSchema = z.object({
-  currentPassword: z.string().min(1).max(256),
-  newPassword: z.string().min(8).max(256),
+  currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+  newPassword: z.string().min(8).max(PASSWORD_MAX_LENGTH),
 });
 export type ChangePasswordInput = z.input<typeof changePasswordInputSchema>;
 
 export const upsertAuthorProfileInputSchema = z.object({
   authorSlug: z.string().min(2).max(64),
-  displayName: z.string().min(1).max(48),
+  displayName: penNameSchema,
   bioMarkdown: z.string().max(4000),
   linkVisibility: z.enum(["public_grouped", "strictly_isolated"]),
   allowRobotsIndex: z.boolean(),
@@ -113,18 +124,34 @@ export const upsertAuthorProfileInputSchema = z.object({
 });
 export type UpsertAuthorProfileInput = z.input<typeof upsertAuthorProfileInputSchema>;
 
-export const submitPenNameClaimInputSchema = z.object({
-  authorSlug: z.string().min(1).max(64),
-  targetWorkSlugs: z.array(z.string().min(1)).max(100),
-  requestedLinkVisibility: z
-    .enum(["public_grouped", "strictly_isolated"])
-    .default("public_grouped"),
-  proofNote: z.string().min(1).max(2000),
-});
+export const submitPenNameClaimInputSchema = z
+  .object({
+    authorSlug: z.string().min(1).max(64).optional(),
+    targetWorkSlugs: z.array(z.string().min(1).max(200)).max(100).default([]),
+    requestedLinkVisibility: z
+      .enum(["public_grouped", "strictly_isolated"])
+      .default("public_grouped"),
+    preferredPenName: penNameSchema.optional(),
+    targetAuthorSlug: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .refine(
+        (v) => !DISALLOWED_NAME_CHAR_RE.test(v) && hasVisibleText(v),
+        "Invalid target author slug",
+      )
+      .optional(),
+    proofNote: z.string().trim().max(2000).optional().default(""),
+  })
+  .refine((value) => value.authorSlug !== undefined || value.targetWorkSlugs.length > 0, {
+    message: "Provide a pen-name slug or at least one work to claim.",
+    path: ["targetWorkSlugs"],
+  });
 export type SubmitPenNameClaimInput = z.input<typeof submitPenNameClaimInputSchema>;
 
 export const adminIssueInviteInputSchema = z.object({
-  batchLabel: z.string().min(1).max(64),
+  batchLabel: z.string().trim().min(1).max(64).refine(hasVisibleText, "Batch label required"),
   maxUses: z.number().int().min(1).max(500),
   expiresAt: z.iso.datetime({ precision: 3 }).nullable(),
 });
@@ -156,36 +183,89 @@ export const saveWorkDraftInputSchema = z.object({
 });
 export type SaveWorkDraftInput = z.input<typeof saveWorkDraftInputSchema>;
 
-export const publishWorkInputSchema = z.object({
-  workId: z.string().min(1).optional(),
-  expectedVersion: z.number().int().min(1).optional(),
+export const publishWorkChapterInputSchema = z.object({
+  id: z.string().min(1).max(128).optional(),
   slug: z
     .string()
-    .min(2)
+    .trim()
+    .min(1)
     .max(80)
     .regex(/^[a-z0-9-]+$/)
-    .refine((value) => !ulidPattern.test(value), "Work slug cannot be a raw ULID")
     .optional(),
-  title: z.string().min(1).max(200),
-  subtitleHook: z.string().max(240).default(""),
-  /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`). */
-  motifTag: z.string().trim().max(WORK_MOTIF_TAG_MAX_LENGTH).default(""),
-  structureMode: z.enum(["single", "multi_chapter"]).default("single"),
-  contentDocJson: z.string().nullable(),
+  title: z.string().trim().min(1).max(200).refine(hasVisibleText, "Chapter title required"),
   contentHtml: z.string(),
-  rawCustomCss: z.string().max(WORK_CUSTOM_CSS_MAX_BYTES).default(""),
-  layoutPreset: z.enum(ALL_WORK_LAYOUTS).default("classic_book"),
-  typographyConfig: workTypographyConfigSchema,
-  colorSchemePolicy: z.enum(["follow_site", "light_only", "custom_only"]).default("follow_site"),
-  visibility: z.enum(WORK_VISIBILITIES),
-  allowRobotsIndex: z.boolean().default(false),
-  authorSlugs: z.array(z.string().min(1)).min(1).max(12),
-  eventSlug: z.string().min(1).nullable().optional(),
-  trackSlug: z.string().min(1).nullable().optional(),
-  isMilestone: z.boolean().default(false),
-  changeNote: z.string().max(500).default(""),
+  contentDocJson: z.string().nullable().default(null),
+  sidenotesJson: z.string().default("[]"),
+  visibility: z.enum(["draft", "published", "members_only"]).default("published"),
 });
-export type PublishWorkInput = z.input<typeof publishWorkInputSchema>;
+export type PublishWorkChapterInput = z.input<typeof publishWorkChapterInputSchema>;
+
+export const publishWorkInputSchema = z
+  .object({
+    workId: z.string().min(1).optional(),
+    expectedVersion: z.number().int().min(1).optional(),
+    slug: z
+      .string()
+      .min(2)
+      .max(80)
+      .regex(/^[a-z0-9-]+$/)
+      .refine((value) => !ulidPattern.test(value), "Work slug cannot be a raw ULID")
+      .optional(),
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .refine(hasVisibleText, "Title must contain visible text"),
+    subtitleHook: z.string().trim().max(240).default(""),
+    /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`). */
+    motifTag: z.string().trim().max(WORK_MOTIF_TAG_MAX_LENGTH).default(""),
+    structureMode: z.enum(["single", "multi_chapter"]).default("single"),
+    privateDraftDocJson: z.string().optional(),
+    sidenotesJson: z.string().optional(),
+    bgm: z
+      .object({ title: z.string(), artist: z.string(), lyricQuote: z.string() })
+      .nullable()
+      .optional(),
+    chapters: z.array(publishWorkChapterInputSchema).max(200).optional(),
+    contentDocJson: z.string().nullable(),
+    contentHtml: z.string(),
+    rawCustomCss: z.string().max(WORK_CUSTOM_CSS_MAX_BYTES).default(""),
+    layoutPreset: z.enum(ALL_WORK_LAYOUTS).default("classic_book"),
+    typographyConfig: workTypographyConfigSchema,
+    colorSchemePolicy: z.enum(["follow_site", "light_only", "custom_only"]).default("follow_site"),
+    visibility: z.enum(WORK_VISIBILITIES),
+    allowRobotsIndex: z.boolean().default(false),
+    authorSlugs: z.array(z.string().min(1)).max(12).default([]),
+    bylines: z
+      .array(z.object({ penName: penNameSchema }))
+      .max(12)
+      .optional(),
+    submissions: z
+      .array(z.object({ eventSlug: z.string().min(1), trackSlug: z.string().nullable() }))
+      .optional(),
+    withdrawEventSlugs: z.array(z.string().min(1)).optional(),
+    /** A display name, not a lookup key for somebody else's author profile. */
+    newPenName: penNameSchema.optional(),
+    folioListed: z.boolean().optional(),
+    folioStatus: z.enum(["completed", "serializing", "wip"]).optional(),
+    eventSlug: z.string().min(1).nullable().optional(),
+    trackSlug: z.string().min(1).nullable().optional(),
+    isMilestone: z.boolean().default(false),
+    changeNote: z.string().max(500).default(""),
+  })
+  .refine(
+    (work) => {
+      if (work.visibility === "draft") return true;
+      const credits =
+        (work.bylines?.length ?? 0) +
+        work.authorSlugs.length +
+        (work.newPenName === undefined ? 0 : 1);
+      return credits >= 1 && credits <= 12;
+    },
+    { path: ["authorSlugs"], message: "Choose between one and twelve bylines" },
+  );
+export type PublishWorkInput = z.input<typeof publishWorkInputSchema> & { authorSlugs: string[] };
 
 export interface PublishWorkResultDto {
   readonly workSlug: string;
@@ -194,6 +274,13 @@ export interface PublishWorkResultDto {
   readonly isFirstEventSubmission: boolean;
   readonly assignedOutOfComp: boolean;
   readonly cssWarnings: readonly CssSandboxWarningDto[];
+  readonly chapters?: readonly {
+    readonly id: string;
+    readonly slug: string;
+    readonly title: string;
+    readonly sortOrder: number;
+    readonly visibility: "draft" | "published" | "members_only";
+  }[];
 }
 export type PublishWorkResultDTO = PublishWorkResultDto;
 
@@ -203,9 +290,18 @@ export const upsertWorkMarkInputSchema = z.object({
   authorSlug: z.string().min(1).nullable(),
   liked: z.boolean(),
   readStatus: z.enum(["wish", "reading", "done"]).nullable(),
-  tags: z.array(z.string().min(1).max(WORK_MARK_MAX_TAG_LENGTH)).max(WORK_MARK_MAX_TAGS),
+  tags: z
+    .array(z.string().trim().min(1).max(WORK_MARK_MAX_TAG_LENGTH).refine(hasVisibleText))
+    .max(WORK_MARK_MAX_TAGS),
   shortMemo: z.string().max(WORK_MARK_MAX_MEMO_LENGTH),
   isPublic: z.boolean(),
+  /**
+   * Keep the stored tags, memo, liked flag and pen-name attribution when this
+   * upsert only flips `read_status`/`is_public` (e.g. publishing a private
+   * progress mark to the reading wall). Off by default so existing callers keep
+   * the full overwrite semantics.
+   */
+  preserveMarkMetadata: z.boolean().optional(),
 });
 export type UpsertWorkMarkInput = z.input<typeof upsertWorkMarkInputSchema>;
 
@@ -214,7 +310,7 @@ export const createWorkCommentInputSchema = z.object({
   parentCommentRef: z.string().min(1).nullable(),
   authorSlug: z.string().min(1).nullable(),
   asAnonymousWorkAuthor: z.boolean().default(false),
-  contentMarkdown: z.string().min(1).max(4000),
+  contentMarkdown: z.string().trim().min(1).max(4000).refine(hasVisibleText, "Comment required"),
 });
 export type CreateWorkCommentInput = z.input<typeof createWorkCommentInputSchema>;
 
@@ -223,6 +319,32 @@ export type CreateWorkCommentInput = z.input<typeof createWorkCommentInputSchema
 // ---------------------------------------------------------------------------
 
 export const upsertEventInputSchema = z.object({
+  status: z.enum(["prep", "writing", "review", "talk", "archived"]).optional(),
+  acceptingSubmissions: z.boolean().optional(),
+  reviewOpen: z.boolean().optional(),
+  additionalRounds: z.array(z.string().trim().min(1).max(32)).optional(),
+  tracks: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        slug: z.string().trim().min(1).max(80),
+        name: z.string().trim().min(1).max(100),
+        trackVariant: z.custom<TrackVariant>(isTrackVariant).optional(),
+        isOutOfCompBucket: z.boolean().optional(),
+        isTeaRoom: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  judges: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        userId: z.string().nullable().optional(),
+        authorId: z.string().nullable().optional(),
+        judgePersonaAlias: z.string().trim().min(1).max(80),
+      }),
+    )
+    .optional(),
   eventId: z.string().min(1).optional(),
   expectedVersion: z.number().int().min(1).optional(),
   parentEventSlug: z.string().min(1).nullable(),
@@ -231,7 +353,7 @@ export const upsertEventInputSchema = z.object({
     .min(2)
     .max(80)
     .regex(/^[a-z0-9-]+$/),
-  title: z.string().min(1).max(160),
+  title: z.string().trim().min(1).max(160).refine(hasVisibleText, "Event title required"),
   category: z.enum(["powlshaw_main", "special_event"]),
   editionNumber: z.number().int().min(1).max(999).nullable(),
   roundCode: z.string().max(32).nullable(),
@@ -250,8 +372,8 @@ export type UpsertEventInput = z.input<typeof upsertEventInputSchema>;
 export const appendEventErratumInputSchema = z.object({
   eventSlug: z.string().min(1),
   expectedVersion: z.number().int().min(1),
-  reason: z.string().min(2).max(500),
-  changesSummary: z.string().min(2).max(1000),
+  reason: z.string().trim().min(2).max(500).refine(hasVisibleText),
+  changesSummary: z.string().trim().min(2).max(1000).refine(hasVisibleText),
 });
 export type AppendEventErratumInput = z.input<typeof appendEventErratumInputSchema>;
 
@@ -272,7 +394,15 @@ export const upsertReviewInputSchema = z
     workSlug: z.string().min(1).nullable(),
     reviewRef: z.string().min(1).optional(),
     expectedVersion: z.number().int().min(1).optional(),
-    judgeDisplayName: z.string().trim().min(1).max(REVIEW_DISPLAY_NAME_MAX_LENGTH),
+    judgeDisplayName: z
+      .string()
+      .trim()
+      .min(1)
+      .refine(
+        (value) => isValidDisplayName(value, REVIEW_DISPLAY_NAME_MAX_LENGTH),
+        `Display name must be 1-${REVIEW_DISPLAY_NAME_MAX_LENGTH} visible characters`,
+      ),
+    asSelf: z.boolean().optional(),
     bindPublicJudgeProfile: z.boolean().default(false),
     /** Required when `bindPublicJudgeProfile === true` so multi-pen-name accounts never infer identity from `user_id` (`03 §4 R2`). */
     bindAuthorSlug: z.string().min(1).nullable().optional(),
@@ -292,6 +422,8 @@ export const upsertReviewInputSchema = z
       .default([]),
   })
   .superRefine((val, ctx) => {
+    if (val.asSelf && val.bindPublicJudgeProfile)
+      ctx.addIssue({ code: "custom", path: ["asSelf"], message: "Choose one identity" });
     if (val.bindPublicJudgeProfile && !val.bindAuthorSlug) {
       ctx.addIssue({
         code: "custom",
@@ -310,9 +442,10 @@ export type ToggleReviewSecondInput = z.input<typeof toggleReviewSecondInputSche
 
 export const createReviewPostscriptInputSchema = z.object({
   reviewRef: z.string().min(1),
+  parentPostscriptRef: z.string().min(1).nullable().optional(),
   authorSlug: z.string().min(1).nullable(),
   asAnonymousWorkAuthor: z.boolean().default(false),
-  contentText: z.string().min(1).max(1500),
+  contentText: z.string().trim().min(1).max(1500).refine(hasVisibleText),
 });
 export type CreateReviewPostscriptInput = z.input<typeof createReviewPostscriptInputSchema>;
 
@@ -327,7 +460,7 @@ export const submitAskboxQuestionInputSchema = z
     targetWorkSlug: z.string().min(1).nullable(),
     senderAuthorSlug: z.string().min(1).nullable(),
     isAnonymous: z.boolean(),
-    questionText: z.string().min(1).max(ASKBOX_MAX_QUESTION_LENGTH),
+    questionText: z.string().trim().min(1).max(ASKBOX_MAX_QUESTION_LENGTH).refine(hasVisibleText),
   })
   .superRefine((val, ctx) => {
     if (
@@ -354,7 +487,7 @@ export type SubmitAskboxQuestionInput = z.input<typeof submitAskboxQuestionInput
 export const answerAskboxItemInputSchema = z.object({
   itemRef: z.string().min(1),
   expectedVersion: z.number().int().min(1),
-  answerMarkdown: z.string().min(1).max(20_000),
+  answerMarkdown: z.string().trim().min(1).max(20_000).refine(hasVisibleText),
 });
 export type AnswerAskboxItemInput = z.input<typeof answerAskboxItemInputSchema>;
 
@@ -365,15 +498,38 @@ export type AnswerAskboxItemInput = z.input<typeof answerAskboxItemInputSchema>;
 export const enrollReadingBookInputSchema = z.object({
   bookSlug: z.string().min(1),
   authorSlug: z.string().min(1).nullable(),
-  spoilerLockEnabled: z.boolean().default(true),
+  spoilerLockEnabled: z.boolean().default(false),
 });
 export type EnrollReadingBookInput = z.input<typeof enrollReadingBookInputSchema>;
+
+export const readingTimeIntervalSchema = z
+  .object({
+    startEpochSec: z.number().int().min(1_577_836_800),
+    endEpochSec: z.number().int().min(1_577_836_800),
+  })
+  .refine(
+    (val) => val.endEpochSec > val.startEpochSec && val.endEpochSec - val.startEpochSec <= 900,
+    {
+      message: "Reading interval must be positive and at most 900 seconds",
+    },
+  );
+export type ReadingTimeIntervalInput = z.input<typeof readingTimeIntervalSchema>;
 
 export const syncReadingProgressInputSchema = z.object({
   bookSlug: z.string().min(1),
   lastChapterIndex: z.number().int().min(1),
   lastScrollParagraph: z.number().int().min(0),
+  currentChapterIndex: z.number().int().min(1).optional(),
+  currentScrollParagraph: z.number().int().min(0).optional(),
+  currentScrollRatio: z.number().min(0).max(1).optional(),
+  /** True when the reading room is recording an active reading position (may move backward when re-reading). */
+  updatePosition: z.boolean().optional(),
+  /** True when the payload only flushes foreground reading time without overwriting position timestamps. */
+  timeOnly: z.boolean().optional(),
+  /** Bounded foreground active-reading intervals (Unix seconds) credited idempotently against reading_time_through. */
+  readingIntervals: z.array(readingTimeIntervalSchema).max(24).optional(),
   completedChapterIndices: z.array(z.number().int().min(1)).max(2000),
+  replaceCompleted: z.boolean().optional(),
   spoilerLockEnabled: z.boolean().optional(),
   clientRecordedAt: z.iso.datetime({ precision: 3 }).optional(),
 });
@@ -448,7 +604,7 @@ export const upsertReadingEssayInputSchema = z
   .object({
     bookSlug: z.string().min(1),
     authorSlug: z.string().min(1),
-    title: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(200).refine(hasVisibleText),
     contentDocJson: z.string(),
     contentHtml: z.string(),
     quotedOriginalWordsCount: z.number().int().min(0),
@@ -480,7 +636,7 @@ export const createSalonPostInputSchema = z
     authorSlug: z.string().min(1).nullable(),
     prefixTag: z.enum(["漫谈", "手账", "摘句", "提案"]).nullable().optional(),
     title: z.string().trim().max(160).nullable(),
-    bodyMarkdown: z.string().min(1).max(20_000),
+    bodyMarkdown: z.string().trim().min(1).max(20_000).refine(hasVisibleText),
     visibility: z.enum(["public", "members_only"]),
     quoteSource: z
       .object({
@@ -512,7 +668,7 @@ export const createSalonPostInputSchema = z
 export type CreateSalonPostInput = z.input<typeof createSalonPostInputSchema>;
 
 // ---------------------------------------------------------------------------
-// 01 / 09 · Admin Copy Overrides, Epigraph Pool, Audio, Etchings & Bulletins
+// 01 / 09 · Admin Copy Overrides, Epigraph Pool, Audio & Bulletins
 // ---------------------------------------------------------------------------
 
 export const updateSiteCopyOverridesInputSchema = z.object({
@@ -521,7 +677,7 @@ export const updateSiteCopyOverridesInputSchema = z.object({
 export type UpdateSiteCopyOverridesInput = z.input<typeof updateSiteCopyOverridesInputSchema>;
 
 export const updateEpigraphPoolInputSchema = z.object({
-  epigraphPool: z.array(z.string().min(1).max(200)).min(1).max(200),
+  epigraphPool: z.array(z.string().trim().min(1).max(200).refine(hasVisibleText)).min(1).max(200),
 });
 export type UpdateEpigraphPoolInput = z.input<typeof updateEpigraphPoolInputSchema>;
 
@@ -530,15 +686,62 @@ export const updatePrologueAudioInputSchema = z.object({
 });
 export type UpdatePrologueAudioInput = z.input<typeof updatePrologueAudioInputSchema>;
 
-export const updateWanderEtchingPoolInputSchema = z.object({
-  etchingPool: z.array(wanderEtchingPoolItemSchema).max(200),
-});
-export type UpdateWanderEtchingPoolInput = z.input<typeof updateWanderEtchingPoolInputSchema>;
-
 export const upsertBulletinInputSchema = z.object({
   bulletinId: z.string().min(1).optional(),
-  bodyMd: z.string().min(1).max(500),
+  bodyMd: z.string().trim().min(1).max(500).refine(hasVisibleText),
   detailMarkdown: z.string().max(20_000).nullable().optional(),
   isPinned: z.boolean().default(false),
 });
 export type UpsertBulletinInput = z.input<typeof upsertBulletinInputSchema>;
+
+export const grantInputSchema = z
+  .object({ userId: z.string().min(1), key: z.enum(GRANT_KEYS), enabled: z.boolean() })
+  .strict();
+export const updateProfileInputSchema = z.object({
+  expectedVersion: z.number().int().nonnegative(),
+  nickname: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((value) => isValidDisplayName(value, 24), "Nickname must be 1-24 visible characters"),
+  signature: z
+    .string()
+    .trim()
+    .max(60)
+    .refine(
+      (value) => value.length === 0 || !DISALLOWED_NAME_CHAR_RE.test(value),
+      "Signature contains invalid characters",
+    ),
+  profileSlug: z
+    .string()
+    .regex(/^[a-z0-9-]{3,32}$/)
+    .optional(),
+  bioMarkdown: z.string().max(800).optional(),
+  askboxAuthorId: z.string().nullable().optional(),
+  defaultMarkPublic: z.boolean().optional(),
+  askboxEnabled: z.boolean().optional(),
+  askboxAllowAnonymous: z.boolean().optional(),
+});
+export const proxyBatchSubmitInputSchema = z.object({
+  eventSlug: z.string().min(1),
+  rows: z
+    .array(
+      z.object({
+        idempotencyKey: z.string().min(1).max(128),
+        title: z.string().trim().min(1).max(200).refine(hasVisibleText),
+        penName: z
+          .string()
+          .trim()
+          .refine(
+            (value) => value.length === 0 || isValidDisplayName(value, PEN_NAME_MAX_CHARS),
+            "Invalid pen name",
+          )
+          .transform((value) => (value.length === 0 ? null : value))
+          .nullable(),
+        trackSlug: z.string().min(1),
+        contentHtml: z.string().min(1),
+        layoutPreset: z.enum(ALL_WORK_LAYOUTS),
+      }),
+    )
+    .min(1),
+});

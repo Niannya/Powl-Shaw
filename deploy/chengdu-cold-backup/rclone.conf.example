@@ -1,0 +1,9 @@
+# /etc/powlshaw/rclone.conf — read-only credentials for the Chengdu node.
+[r2backups]
+type = s3
+provider = Cloudflare
+access_key_id = REPLACE_WITH_READ_ONLY_KEY
+secret_access_key = REPLACE_WITH_READ_ONLY_SECRET
+endpoint = https://<account>.r2.cloudflarestorage.com
+acl = private
+no_check_bucket = true

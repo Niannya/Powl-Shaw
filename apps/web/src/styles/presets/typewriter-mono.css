@@ -1,0 +1,29 @@
+/* Preset 5: typewriter_mono — Monospace manuscript cadence (`04 §4 R1`) */
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="typewriter_mono"]
+  .ps-work-body {
+  font-family: var(--font-mono), var(--font-body-serif);
+  font-size: 0.94em;
+  line-height: 1.92;
+  letter-spacing: 0.02em;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="typewriter_mono"]
+  .ps-work-body
+  p {
+  text-indent: 0;
+  margin-block: 0 1.2em;
+}
+
+[data-standard-paper="false"]
+  .work-skin-canvas[data-layout-preset="typewriter_mono"]
+  .ps-work-body
+  h2 {
+  margin-block: 2em 0.8em;
+  font-size: 1.05em;
+  font-weight: 600;
+  border-bottom: 1px dashed var(--border-control);
+  padding-bottom: 0.3em;
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily PowlShaw cold backup pull at 04:00 Asia/Shanghai
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=300
+Unit=powlshaw-cold-backup.service
+
+[Install]
+WantedBy=timers.target

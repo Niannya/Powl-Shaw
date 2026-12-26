@@ -1,0 +1,9 @@
+{
+  "version": "3.0.1",
+  "highlights": [
+    "根治 v3.0.0 Android 正式包冷启动闪退：在 Android Release Gradle 构建中恢复标准 proguard-android-optimize.txt 并明确保留 Tauri 插件与 Jackson 枚举反射规则，新增 scripts/verify-android-release-apk.mjs 发版 DEX 自动化门禁杜绝 R8 误裁回归。",
+    "全平台安装包体积深度瘦身：Rust Release 启用 opt-level=\"s\"、Thin LTO 与符号剥离，Android 新增精简 arm64-v8a 正式签名安装包（由 156 MB 骤降至约 25 MB，保留四架构通用包与 AAB），macOS 拆分为 arm64 与 x64 独立安装包。",
+    "阅读器与 Android 16 原生交互深度打磨：升级真多栏横向分页与 1:1 跟手滑动翻页、Android WebView selectionchange 长按划词稳态适配、Android 16 预测性返回单一状态机、横屏刘海安全区避让与抽屉 1:1 下拉关闭手势。",
+    "全页面视觉与稳定性精修：恢复客户端 V3 温润圆角令牌并补齐 mobile-native 触控反馈与 12px 底导中文合规，修复共读卡片空编号/假零统计、展厅空虚线印章、文库空字段与原生双文件选择器冲突，启动水合改用 Promise.allSettled 容错加载。"
+  ]
+}

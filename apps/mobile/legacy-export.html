@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'none'"
+    />
+    <title>PowlShaw V1 Legacy Chunked Exporter</title>
+  </head>
+  <body>
+    <script>
+      (function () {
+        var CHUNK = 128 * 1024;
+        var DB_NAME = "powlshaw-offline-fonts";
+
+        function openCursorStream(requestOrigin, port) {
+          if (typeof indexedDB === "undefined") {
+            port.postMessage({ type: "done", cursor: null });
+            return;
+          }
+          var openReq = indexedDB.open(DB_NAME);
+          openReq.onerror = function () {
+            port.postMessage({ type: "done", cursor: null });
+          };
+          openReq.onsuccess = function () {
+            var db = openReq.result;
+            if (!db.objectStoreNames.length) {
+              db.close();
+              port.postMessage({ type: "done", cursor: null });
+              return;
+            }
+            var storeName = db.objectStoreNames[0];
+            var tx = db.transaction(storeName, "readonly");
+            var store = tx.objectStore(storeName);
+            var req = store.openCursor();
+            req.onerror = function () {
+              db.close();
+              port.postMessage({ type: "error", message: "cursor-failed" });
+            };
+            req.onsuccess = function () {
+              var cursor = req.result;
+              if (!cursor) {
+                db.close();
+                port.postMessage({ type: "done", cursor: null });
+                return;
+              }
+              var key = String(cursor.key);
+              var value = cursor.value;
+              var bytes;
+              if (value instanceof Uint8Array) {
+                bytes = value;
+              } else if (value instanceof ArrayBuffer) {
+                bytes = new Uint8Array(value);
+              } else {
+                bytes = new TextEncoder().encode(JSON.stringify(value));
+              }
+              var total = bytes.byteLength;
+              for (var offset = 0; offset < Math.max(1, total); offset += CHUNK) {
+                var slice = bytes.slice(offset, Math.min(total, offset + CHUNK));
+                port.postMessage({
+                  type: "chunk",
+                  key: key,
+                  kind:
+                    value instanceof Uint8Array || value instanceof ArrayBuffer ? "font" : "json",
+                  offset: offset,
+                  total: total,
+                  bytes: Array.from(slice),
+                });
+              }
+              cursor.continue();
+            };
+          };
+        }
+
+        window.addEventListener("message", function (event) {
+          if (event.origin !== window.location.origin || !event.ports || !event.ports[0]) return;
+          if (!event.data || event.data.type !== "export-legacy") return;
+          openCursorStream(event.origin, event.ports[0]);
+        });
+      })();
+    </script>
+  </body>
+</html>

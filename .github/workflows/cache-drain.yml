@@ -1,0 +1,44 @@
+name: cache-drain
+
+# Independent confirming pass for the durable `cache.pending_tags` queue.
+# The first pass only dispatches; this schedule performs the delayed second
+# pass even when no user write arrives. Requires repository secrets
+# REVALIDATE_URL (origin) and REVALIDATE_SECRET (same value as the deployment).
+# GitHub may disable a schedule after long repo inactivity; the runbook must
+# monitor this workflow and alert before the 2000-tag hard ceiling is reached.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-drain
+  cancel-in-progress: false
+
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Drain pending cache tags
+        env:
+          REVALIDATE_URL: ${{ secrets.REVALIDATE_URL }}
+          REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REVALIDATE_URL}" ] || [ -z "${REVALIDATE_SECRET}" ]; then
+            echo "::error::REVALIDATE_URL and REVALIDATE_SECRET must be configured"
+            exit 1
+          fi
+          response="$(curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --max-time 30 \
+            --request POST \
+            --header "Authorization: Bearer ${REVALIDATE_SECRET}" \
+            --header "Content-Type: application/json" \
+            --data '{}' \
+            "${REVALIDATE_URL%/}/api/internal/revalidate")"
+          printf '%s\n' "${response}"
+          echo "${response}" | jq -e '(.remaining | type == "array") and (((.remaining | length) + (.bulkRemaining // 0)) <= 1500)' >/dev/null \
+            || { echo "::error::pending tag queue plus durable overflow is above 1500 entries or response is invalid"; exit 1; }

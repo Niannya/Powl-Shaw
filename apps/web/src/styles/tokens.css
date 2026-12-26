@@ -1,69 +1,637 @@
 /*
- * PowlShaw V5.10.1 Phase 0b Base Tokens (`02-design-system.md` §R0–R2)
- * Warm Day (昼 · 清润和纸) & Lamp-lit Ink Night (夜 · 灯下墨纸)
- * Uses `@theme inline` + `--spacing-*` per Tailwind CSS v4 mandate.
+ * PowlShaw V6.0 Visual Design System Tokens (`docs/superpowers/specs/v6/02-design-system.md`)
+ * Layer 1: Four Switchable Papers (宣白月晕 / 冷素瓷白 / 破晓玉白 / 极白画廊) × Four Night Inkstones
+ * Layer 2: Five Registered Accent Zones (`src/config/zone-tokens.ts`: core / prologue / salon / wander / works)
+ *   - Core/Prologue: Day Vermilion (#B2342C / #9E2A22) | Night 3-Tier Kiln Red (#CC6258 / #F09F95 / #9E3E37 static hairline only)
+ *   - Salon: Celadon Green (#2B665B / #35786C) | Night Moon Celadon (#82C2B5 / #65A89B)
+ *   - Wander: Graphite Silver (#4F545C / #636973) | Night Moon Silver (#AEB6C2 / #949EAA)
+ * Strictly uses `@theme inline` + explicit 640/1024/1280 breakpoints (`--breakpoint-md: initial`) + `in oklab`.
  */
 
 :root {
   color-scheme: light dark;
 
-  /* Scale & Geometry (`02 §R0`) */
+  /* 1. Scale, Grid & Inner-Book Folio Geometry (`02 §2.2`, D74)
+   * Kept on plain `:root` (0,1,0) so responsive `@media` overrides below apply equally to all 4 papers, including `washi`. */
   --u: 1em;
   --lh: 1.92em;
   --lh-mobile: 1.78em;
-  --col-nav: 13.5rem;
-  --col-aside: 15.5rem;
-  --measure-book: clamp(32em, 40em, 720px);
+  --book-font-size: 1rem;
+  --measure-book: min(100%, clamp(32em, 40em, 720px));
   --font-marginalia-size: max(12.5px, 0.8em);
   --page-padding-top: calc(3 * var(--lh));
   --page-padding-bottom: calc(4 * var(--lh));
   --page-padding-inline: 4rem;
-  --washi-grain-opacity: 0.06;
+  /* Editorial vertical rhythm tokens (kept in :root so Tailwind v4 numeric `p-1..4`/`gap-1..4` stay intact) */
+  --spacing-q: calc(0.25 * var(--lh));
+  --spacing-h: calc(0.5 * var(--lh));
+  --spacing-1: var(--lh);
+  --spacing-2: calc(2 * var(--lh));
+  --spacing-3: calc(3 * var(--lh));
+  --spacing-4: calc(4 * var(--lh));
 
-  /* Shell Heights (`02 §R0 / §R6`) */
-  --header-eyebrow-h: 28px;
-  --header-main-h: 64px;
+  /* 2. Physical Shell Heights & Edge-to-Edge Safe Areas (`02 §2.1–2.2`, D70, D74, Mobile App Spec) */
+  --safe-area-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-area-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-area-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --safe-area-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --app-bottom-nav-h: 0px;
+  --header-main-h: 58px;
   --reader-eyebrow-h: 34px;
   --reader-mobile-bar-h: 48px;
-  --shell-total-h: calc(var(--header-eyebrow-h) + var(--header-main-h));
+  --shell-total-h: calc(var(--header-main-h) + var(--safe-area-top));
+  --shell-visible-h: var(--shell-total-h);
 
-  /* Typography Stacks (`00 §3.2`, `02 §R3`, zero non-self-hosted Inter) */
+  /* 3. Six-Tier Typography Stacks (`02 §4.1`, `"Noto Serif SC"` first-class, zero font-weight: 800, zero Inter) */
   --font-display-serif:
-    "PS-CJK-Punct-Display", "Newsreader", "GenRyuMin", "Source Han Serif SC", serif;
-  --font-body-serif: "PS-CJK-Punct-Body", "Newsreader", "Source Han Serif SC", serif;
-  --font-marginalia: "PS-CJK-Punct-Kai", "Newsreader Italic", "LXGW WenKai Screen", serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    "PS-CJK-Punct-Display", "Newsreader", "GenRyuMin", "GenRyuMin Fallback", "Noto Serif SC",
+    "Source Han Serif SC", "Source Han Serif SC Fallback", Georgia, serif;
+  --font-body-serif:
+    "PS-CJK-Punct-Body", "Newsreader", "Newsreader Fallback", "Noto Serif SC",
+    "Source Han Serif SC", "Source Han Serif SC Fallback", Georgia, serif;
+  --font-marginalia:
+    "PS-CJK-Punct-Fangsong", "Newsreader Italic", "Zhuque Fangsong", "Zhuque Fangsong Fallback",
+    "STFangsong", "FangSong", "Noto Serif SC", serif;
+  --font-en: "Newsreader", "Newsreader Fallback", Georgia, "Times New Roman", serif;
+  --font-edition-numeral: Georgia, "Newsreader", "Newsreader Fallback", "Times New Roman", serif;
+  --font-mono:
+    "JetBrains Mono", "JetBrains Mono Fallback", "Source Code Pro", ui-monospace, monospace;
   --font-ui:
     system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC",
     "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
 
-  /* Day · Warm Washi (`02 §R1.1`) */
-  --bg-editorial: #faf8f4;
-  --bg-washi-frame: #e9e4d8;
-  --bg-book-page: #fdfcf9;
-  --bg-subtle: #eee9dd;
-  --ink-primary: #1a1916;
-  --ink-secondary: #3d3a34;
-  --ink-muted: #5c5850;
-  --border-hair: #dcd7cc;
-  --border-control: #857f73;
-  --accent-vermilion: #b8332a;
-  --accent-vermilion-ink: #8c1d16;
+  /* 4. Motion & Ritual Timing (`02 §5–6`, D68, D75) */
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-hover: 140ms;
+  --dur-page-fade: 180ms;
+  --dur-gate-frame: 220ms;
+  --dur-stamp: 320ms;
+  --dur-bird-return: 370ms;
+  --dur-syzygy: 520ms;
+
+  /* 5. Centralized Stacking Ladder (`L0–L5`) & Reading Leading */
+  --z-sticky-header: 102;
+  --z-app-bottom-nav: 105;
+  --z-back-to-top: 120;
+  --z-hover-preview: 135;
+  --z-selection-bar: 140;
+  --z-offline-banner: 145;
+  --z-pull-pill: 150;
+  --z-toast: 160;
+  --z-nav-progress: 170;
+  --reading-leading: 1.92;
+  --reading-leading-mobile: 1.78;
+  --reading-font-family: var(--font-body-serif);
+  --reading-font-scale: 1;
+}
+
+:root {
+  /* 5. Day · Paper 1 Default: Washi 宣白月晕 (`02 §3.1`, S3-A airy soft paper white) */
+  --bg-page: #f7f6f3;
+  --bg-sheet: #fefdfb;
+  --bg-whisper: #f2efe8;
+  --bg-editorial: var(--bg-page);
+  --bg-book-page: var(--bg-sheet);
+  --bg-subtle: var(--bg-whisper);
+  --ink-primary: #1b1a18;
+  --ink-secondary: #504d47;
+  --ink-muted: #6a665e;
+  --border-hair: rgba(27, 26, 24, 0.12);
+  --border-control: #7d7870;
+
+  /* Core 4% Vermilion Accent (`02 §3.2`) — unified hue family across brand mark & core controls */
+  --accent-vermilion: #b2342c;
+  --accent-vermilion-ink: #9e2a22;
+  --accent-hair: #b2342c;
+  --brand-accent: var(--accent-vermilion);
+  --zone-accent: var(--accent-vermilion);
+  --zone-accent-ink: var(--accent-vermilion-ink);
   --accent-indigo: #264663;
+  --silk-thread-idle: color-mix(in oklab, var(--accent-indigo) 68%, transparent);
+  --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 80%, transparent);
+  --silk-dawn: color-mix(in oklab, var(--accent-vermilion) 58%, var(--accent-indigo));
+  --silk-thread-selected: color-mix(in oklab, var(--silk-dawn) 72%, transparent);
+  --silk-pulse-core: var(--accent-vermilion);
+  --silk-pulse-glow: color-mix(in oklab, var(--accent-vermilion) 20%, transparent);
+  --surface-review-selected: color-mix(in oklab, var(--silk-dawn) 5%, var(--bg-sheet));
   --accent-indigo-ink: #1d364d;
 
-  /* Track Dual-Coding Colors (`02 §R1.2`) */
-  --track-fantasy: #b8332a;
+  /* 6. Track & Zone Accents (`02 §3.2`, `05 §5`) */
+  --track-literary: var(--accent-vermilion);
+  --track-fantasy: #b2342c;
   --track-scifi: #264663;
   --track-out-of-comp: #69645c;
   --track-special: #7a5c38;
+  --zone-salon-accent: #35786c;
+  --zone-salon-ink: #2b665b;
+  --zone-wander-accent: #636973;
+  --zone-wander-ink: #4f545c;
 
-  /* Derived Interactive States (`02 §R1.4`) */
-  --sel-bg: color-mix(in oklab, var(--accent-indigo) 18%, transparent);
-  --hl-bg: color-mix(in oklab, #8c6200 22%, transparent);
+  /* 7. Six Special-Event Traditional Palettes (historical archive compatibility) */
+  --palette-shiqing: #1f5c78;
+  --palette-shiqing-ink: #1b526b;
+  --palette-tenghuang: #8c6200;
+  --palette-tenghuang-ink: #755100;
+  --palette-tuorong: #80603f;
+  --palette-tuorong-ink: #6b4f33;
+  --palette-canglv: #3b6649;
+  --palette-canglv-ink: #31583e;
+  --palette-jiangzi: #6a3858;
+  --palette-jiangzi-ink: #6a3858;
+  --palette-zheshi: #9a4520;
+  --palette-zheshi-ink: #873b1a;
 
-  /* Work-Scoped Token Defaults (`02 §R2`) */
-  --ws-paper: var(--bg-book-page);
+  --ev-accent: var(--palette-shiqing);
+  --ev-accent-ink: var(--palette-shiqing-ink);
+
+  /* 8. Centralized Semi-Transparent State & Halo Tokens (`02 §3.3`, strictly `in oklab`, culori-verified) */
+  --surface-mark-done: color-mix(in oklab, #2b665b 12%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, #2b665b 80%, var(--bg-sheet));
+  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
+  --border-mark-reading: var(--accent-vermilion);
+  --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
+  --border-mark-want: var(--border-control);
+  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
+  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
+  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
+  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+  --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
+  --bg-panel: var(--bg-whisper);
+  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
+  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
+  --halo-pct: 4%;
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+  --bg-header-frost: color-mix(in oklab, var(--bg-page) 96%, transparent);
+  --bg-backdrop: color-mix(in oklab, var(--ink-primary) 34%, transparent);
+  --shadow-popover: 0 10px 28px color-mix(in oklab, var(--ink-primary) 10%, transparent);
+  --heimu-bg: var(--ink-primary);
+  --heimu-revealed-bg: var(--bg-whisper);
+  --disabled-fg: var(--ink-muted);
+  --disabled-border: var(--border-control);
+
+  /* 9. Work-Scoped Color Contract Defaults (`D11`) */
+  --ws-paper: var(--bg-sheet);
+  --ws-ink: var(--ink-primary);
+  --ws-ink-soft: var(--ink-secondary);
+  --ws-muted: var(--ink-muted);
+  --ws-hair: var(--border-hair);
+  --ws-accent: var(--accent-vermilion-ink);
+  --ws-accent-alt: var(--accent-indigo-ink);
+
+  /* 10. Restrained Structure & Subtle Cross-Section Differentiation (`Wave 1-B`, S3-A Paper Elevation) */
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
+  --shadow-sheet-subtle:
+    inset 0 1px 0 color-mix(in oklab, #ffffff 88%, transparent),
+    0 1px 1px color-mix(in oklab, var(--ink-primary) 3.2%, transparent),
+    0 5px 14px -6px color-mix(in oklab, var(--ink-primary) 5.5%, transparent);
+
+  --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 3%, var(--bg-page));
+  --surface-salon-msg: var(--bg-sheet);
+  --surface-salon-reply: color-mix(in oklab, var(--ink-primary) 2.5%, var(--bg-whisper));
+  --surface-salon-cite: color-mix(in oklab, var(--ink-primary) 2%, var(--bg-page));
+  --border-salon-cite: color-mix(in oklab, var(--zone-salon-accent) 26%, var(--border-hair));
+
+  --surface-track-head: color-mix(in oklab, var(--ink-primary) 3.5%, var(--bg-page));
+  --surface-event-track-head: color-mix(in oklab, var(--ev-accent) 6%, var(--bg-sheet));
+  --border-event-accent-soft: color-mix(in oklab, var(--ev-accent) 28%, var(--border-hair));
+
+  --lab-accent-1: #5f6563;
+  --lab-accent-2: #606771;
+  --lab-accent-3: #69675f;
+  --lab-accent-4: #606568;
+  --lab-accent-5: #6a655e;
+  --lab-accent-6: var(--accent-vermilion);
+  --lab-wash-1: color-mix(in oklab, var(--lab-accent-1) 3%, var(--bg-sheet));
+  --lab-wash-2: color-mix(in oklab, var(--lab-accent-2) 3%, var(--bg-sheet));
+  --lab-wash-3: color-mix(in oklab, var(--lab-accent-3) 3%, var(--bg-sheet));
+  --lab-wash-4: color-mix(in oklab, var(--lab-accent-4) 3%, var(--bg-sheet));
+  --lab-wash-5: color-mix(in oklab, var(--lab-accent-5) 3%, var(--bg-sheet));
+  --lab-wash-6: color-mix(in oklab, var(--lab-accent-6) 5%, var(--bg-sheet));
+
+  --ink-stat-emphasis: #1d364d;
+  --surface-notes-fold: color-mix(in oklab, var(--ink-primary) 2.5%, var(--bg-sheet));
+
+  --wander-swatch-paper: color-mix(in oklab, #f4efe6 88%, var(--bg-sheet));
+  --wander-swatch-mist: color-mix(in oklab, #dcd6ca 78%, var(--bg-sheet));
+  --wander-swatch-stone: color-mix(in oklab, #9d968a 62%, var(--bg-sheet));
+  --wander-swatch-ink: var(--zone-wander-ink);
+  --wander-swatch-vermilion: color-mix(in oklab, var(--accent-vermilion) 78%, var(--bg-sheet));
+
+  --surface-admin-sidebar: color-mix(in oklab, var(--ink-primary) 3%, var(--bg-page));
+  --surface-admin-sticky: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
+
+  /* Home Right-Rail Recent Comments & Bulletin Changelog Tokens (`v0.2.11`, S3-A / N1 unified paper) */
+  --surface-home-comments: var(--bg-sheet);
+  --surface-home-comments-hover: var(--bg-whisper);
+  --border-home-comments-spine: var(--accent-vermilion);
+  --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 5%, var(--bg-sheet));
+  --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 34%, var(--border-hair));
+}
+
+/* Reflect `<meta name="color-scheme">` override per `modern-web-guidance` `dark-mode-toggle` */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+/* Day · Paper 2: Porcelain 冷素瓷白 (`02 §3.1`, S3-A) */
+:root[data-paper="porcelain"] {
+  --bg-page: #f4f4f2;
+  --bg-sheet: #fdfdfb;
+  --bg-whisper: #f0f0ed;
+  --ink-primary: #1b1b19;
+  --ink-secondary: #4f4e4a;
+  --ink-muted: #686660;
+}
+
+/* Day · Paper 3: Dawn 破晓玉白 (`02 §3.1`, S3-A) */
+:root[data-paper="dawn"] {
+  --bg-page: #f2f4f4;
+  --bg-sheet: #fbfdfd;
+  --bg-whisper: #edf1f1;
+  --ink-primary: #191c1d;
+  --ink-secondary: #4b5255;
+  --ink-muted: #61696c;
+}
+
+/* Day · Paper 4: Gallery 极白画廊 (`02 §3.1`, S3-A) */
+:root[data-paper="gallery"] {
+  --bg-page: #f6f6f5;
+  --bg-sheet: #ffffff;
+  --bg-whisper: #eff0ee;
+  --ink-primary: #1a1a1a;
+  --ink-secondary: #505050;
+  --ink-muted: #686868;
+}
+
+/* Native no-JS OS dark fallback when `data-theme="light"` is not pinned (N1 Velvet Inkstone) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg-page: #161412;
+    --bg-sheet: #221f1c;
+    --bg-whisper: #292521;
+    --ink-primary: #ebe6de;
+    --ink-secondary: #c2bbb0;
+    --ink-muted: #9e968a;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+    --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+    --bg-panel: color-mix(in oklab, var(--bg-whisper) 55%, var(--bg-sheet));
+    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-whisper));
+    --bg-header-frost: color-mix(in oklab, var(--bg-sheet) 96%, transparent);
+    --bg-backdrop: color-mix(in oklab, #000000 56%, transparent);
+    --heimu-bg: #52504c;
+    --shadow-sheet-subtle:
+      inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 9%, transparent),
+      0 0 0 1px color-mix(in oklab, var(--ink-primary) 8%, transparent),
+      0 5px 14px -5px color-mix(in oklab, #000000 42%, transparent);
+    --shadow-popover:
+      inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 14%, transparent),
+      0 0 0 1px color-mix(in oklab, var(--ink-primary) 16%, transparent),
+      0 12px 32px color-mix(in oklab, #000000 52%, transparent);
+    --surface-admin-sidebar: color-mix(in oklab, var(--bg-sheet) 55%, var(--bg-page));
+    --surface-admin-sticky: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-sheet));
+    --surface-salon-cite: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+    --surface-salon-reply: color-mix(in oklab, var(--zone-salon-accent) 5%, var(--bg-whisper));
+    --surface-notes-fold: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-sheet));
+    --border-control: #847d72;
+
+    /* V6 Night Three-Tier Kiln Red (`02 §3.2`, `D75`: `#9E3E37` static decorative hairline ONLY) */
+    --accent-vermilion: #cc6258;
+    --accent-vermilion-ink: #f09f95;
+    --accent-hair: #9e3e37;
+    --brand-accent: var(--accent-vermilion);
+    --accent-indigo: #86a3ba;
+    --silk-thread-idle: color-mix(in oklab, var(--ink-muted) 68%, transparent);
+    --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 65%, transparent);
+    --silk-dawn: color-mix(in oklab, var(--accent-vermilion) 64%, var(--ink-secondary));
+    --silk-thread-selected: color-mix(in oklab, var(--silk-dawn) 78%, transparent);
+    --silk-pulse-glow: color-mix(in oklab, var(--accent-vermilion) 26%, transparent);
+    --accent-indigo-ink: #afc6d8;
+
+    --track-literary: #cc6258;
+    --track-fantasy: #cc6258;
+    --track-scifi: #86a3ba;
+    --track-out-of-comp: #999184;
+    --track-special: #b8946a;
+    --zone-salon-accent: #65a89b;
+    --zone-salon-ink: #82c2b5;
+    --zone-wander-accent: #949eaa;
+    --zone-wander-ink: #aeb6c2;
+
+    --lab-wash-1: color-mix(in oklab, var(--lab-accent-1) 4%, var(--bg-sheet));
+    --lab-wash-2: color-mix(in oklab, var(--lab-accent-2) 4%, var(--bg-sheet));
+    --lab-wash-3: color-mix(in oklab, var(--lab-accent-3) 4%, var(--bg-sheet));
+    --lab-wash-4: color-mix(in oklab, var(--lab-accent-4) 4%, var(--bg-sheet));
+    --lab-wash-5: color-mix(in oklab, var(--lab-accent-5) 4%, var(--bg-sheet));
+    --lab-wash-6: color-mix(in oklab, var(--lab-accent-6) 5%, var(--bg-sheet));
+
+    --palette-shiqing: #7db0c8;
+    --palette-shiqing-ink: #86b8cf;
+    --palette-tenghuang: #ddb052;
+    --palette-tenghuang-ink: #e3b85f;
+    --palette-tuorong: #c9a47f;
+    --palette-tuorong-ink: #d1ae8b;
+    --palette-canglv: #8dbe9b;
+    --palette-canglv-ink: #94c4a2;
+    --palette-jiangzi: #c68fb3;
+    --palette-jiangzi-ink: #cc97ba;
+    --palette-zheshi: #de9268;
+    --palette-zheshi-ink: #e39a72;
+
+    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
+    --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
+    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
+    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
+    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
+    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
+    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
+    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
+    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
+    --halo-pct: 8%;
+    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+    --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
+    --lab-accent-1: #7db0c8;
+    --lab-accent-2: #de9268;
+    --lab-accent-3: #8dbe9b;
+    --lab-accent-4: #86a3ba;
+    --lab-accent-5: #c9a47f;
+    --lab-accent-6: var(--accent-vermilion);
+    --ink-stat-emphasis: #afc6d8;
+    --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
+    --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
+    --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
+    --surface-home-comments: var(--bg-sheet);
+    --surface-home-comments-hover: var(--bg-whisper);
+    --border-home-comments-spine: var(--accent-vermilion);
+    --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
+    --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
+  }
+
+  :root:not([data-theme="light"])[data-paper="porcelain"] {
+    --bg-page: #141517;
+    --bg-sheet: #202125;
+    --bg-whisper: #25272b;
+    --ink-primary: #e9e8e4;
+    --ink-secondary: #bfbdb8;
+    --ink-muted: #9c9a95;
+  }
+
+  :root:not([data-theme="light"])[data-paper="dawn"] {
+    --bg-page: #10151a;
+    --bg-sheet: #1b2229;
+    --bg-whisper: #202932;
+    --ink-primary: #e6ebef;
+    --ink-secondary: #bcc6cd;
+    --ink-muted: #98a4ad;
+  }
+
+  :root:not([data-theme="light"])[data-paper="gallery"] {
+    --bg-page: #0b0b0c;
+    --bg-sheet: #1d1d21;
+    --bg-whisper: #28282e;
+    --ink-primary: #e9e9eb;
+    --ink-secondary: #c0c0c4;
+    --ink-muted: #9d9da2;
+    --border-control: #8d8d94;
+    --bg-panel: #242429;
+    --bg-panel-hover: #303038;
+    --surface-admin-sidebar: #16161a;
+    --surface-admin-sticky: #242429;
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 15%, transparent);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+    --border-panel: color-mix(in oklab, var(--ink-primary) 26%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 30%, transparent);
+    --bg-backdrop: color-mix(in oklab, #000000 68%, transparent);
+    --heimu-bg: #56565e;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #161412;
+  --bg-sheet: #221f1c;
+  --bg-whisper: #292521;
+  --ink-primary: #ebe6de;
+  --ink-secondary: #c2bbb0;
+  --ink-muted: #9e968a;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+  --bg-panel: color-mix(in oklab, var(--bg-whisper) 55%, var(--bg-sheet));
+  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-whisper));
+  --bg-header-frost: color-mix(in oklab, var(--bg-sheet) 96%, transparent);
+  --bg-backdrop: color-mix(in oklab, #000000 56%, transparent);
+  --heimu-bg: #52504c;
+  --shadow-sheet-subtle:
+    inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 9%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--ink-primary) 8%, transparent),
+    0 5px 14px -5px color-mix(in oklab, #000000 42%, transparent);
+  --shadow-popover:
+    inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 14%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--ink-primary) 16%, transparent),
+    0 12px 32px color-mix(in oklab, #000000 52%, transparent);
+  --surface-admin-sidebar: color-mix(in oklab, var(--bg-sheet) 55%, var(--bg-page));
+  --surface-admin-sticky: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-sheet));
+  --surface-salon-cite: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+  --surface-salon-reply: color-mix(in oklab, var(--zone-salon-accent) 5%, var(--bg-whisper));
+  --surface-notes-fold: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-sheet));
+  --border-control: #847d72;
+
+  /* V6 Night Three-Tier Kiln Red (`02 §3.2`, `D75`: `#9E3E37` static decorative hairline ONLY) */
+  --accent-vermilion: #cc6258;
+  --accent-vermilion-ink: #f09f95;
+  --accent-hair: #9e3e37;
+  --brand-accent: var(--accent-vermilion);
+  --accent-indigo: #86a3ba;
+  --silk-thread-idle: color-mix(in oklab, var(--ink-muted) 68%, transparent);
+  --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 65%, transparent);
+  --silk-dawn: color-mix(in oklab, var(--accent-vermilion) 64%, var(--ink-secondary));
+  --silk-thread-selected: color-mix(in oklab, var(--silk-dawn) 78%, transparent);
+  --silk-pulse-glow: color-mix(in oklab, var(--accent-vermilion) 26%, transparent);
+  --accent-indigo-ink: #afc6d8;
+
+  --track-literary: #cc6258;
+  --track-fantasy: #cc6258;
+  --track-scifi: #86a3ba;
+  --track-out-of-comp: #999184;
+  --track-special: #b8946a;
+  --zone-salon-accent: #65a89b;
+  --zone-salon-ink: #82c2b5;
+  --zone-wander-accent: #949eaa;
+  --zone-wander-ink: #aeb6c2;
+
+  --lab-wash-1: color-mix(in oklab, var(--lab-accent-1) 4%, var(--bg-sheet));
+  --lab-wash-2: color-mix(in oklab, var(--lab-accent-2) 4%, var(--bg-sheet));
+  --lab-wash-3: color-mix(in oklab, var(--lab-accent-3) 4%, var(--bg-sheet));
+  --lab-wash-4: color-mix(in oklab, var(--lab-accent-4) 4%, var(--bg-sheet));
+  --lab-wash-5: color-mix(in oklab, var(--lab-accent-5) 4%, var(--bg-sheet));
+  --lab-wash-6: color-mix(in oklab, var(--lab-accent-6) 5%, var(--bg-sheet));
+
+  --palette-shiqing: #7db0c8;
+  --palette-shiqing-ink: #86b8cf;
+  --palette-tenghuang: #ddb052;
+  --palette-tenghuang-ink: #e3b85f;
+  --palette-tuorong: #c9a47f;
+  --palette-tuorong-ink: #d1ae8b;
+  --palette-canglv: #8dbe9b;
+  --palette-canglv-ink: #94c4a2;
+  --palette-jiangzi: #c68fb3;
+  --palette-jiangzi-ink: #cc97ba;
+  --palette-zheshi: #de9268;
+  --palette-zheshi-ink: #e39a72;
+
+  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
+  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
+  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
+  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
+  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
+  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
+  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
+  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
+  --halo-pct: 8%;
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+  --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
+  --lab-accent-1: #7db0c8;
+  --lab-accent-2: #de9268;
+  --lab-accent-3: #8dbe9b;
+  --lab-accent-4: #86a3ba;
+  --lab-accent-5: #c9a47f;
+  --lab-accent-6: var(--accent-vermilion);
+  --ink-stat-emphasis: #afc6d8;
+  --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
+  --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
+  --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
+  --surface-home-comments: var(--bg-sheet);
+  --surface-home-comments-hover: var(--bg-whisper);
+  --border-home-comments-spine: var(--accent-vermilion);
+  --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
+  --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
+}
+
+:root[data-theme="dark"][data-paper="porcelain"] {
+  --bg-page: #141517;
+  --bg-sheet: #202125;
+  --bg-whisper: #25272b;
+  --ink-primary: #e9e8e4;
+  --ink-secondary: #bfbdb8;
+  --ink-muted: #9c9a95;
+}
+
+:root[data-theme="dark"][data-paper="dawn"] {
+  --bg-page: #10151a;
+  --bg-sheet: #1b2229;
+  --bg-whisper: #202932;
+  --ink-primary: #e6ebef;
+  --ink-secondary: #bcc6cd;
+  --ink-muted: #98a4ad;
+}
+
+:root[data-theme="dark"][data-paper="gallery"] {
+  --bg-page: #0b0b0c;
+  --bg-sheet: #1d1d21;
+  --bg-whisper: #28282e;
+  --ink-primary: #e9e9eb;
+  --ink-secondary: #c0c0c4;
+  --ink-muted: #9d9da2;
+  --border-control: #8d8d94;
+  --bg-panel: #242429;
+  --bg-panel-hover: #303038;
+  --surface-admin-sidebar: #16161a;
+  --surface-admin-sticky: #242429;
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 15%, transparent);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+  --border-panel: color-mix(in oklab, var(--ink-primary) 26%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 30%, transparent);
+  --bg-backdrop: color-mix(in oklab, #000000 68%, transparent);
+  --heimu-bg: #56565e;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Layer 2 Five-Zone Accent Scoping (`src/config/zone-tokens.ts`, `02 §3.2`) */
+[data-zone="core"],
+[data-zone="prologue"],
+[data-zone="works"] {
+  --zone-accent: var(--accent-vermilion);
+  --zone-accent-ink: var(--accent-vermilion-ink);
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+}
+
+[data-zone="salon"] {
+  --zone-accent: var(--zone-salon-accent);
+  --zone-accent-ink: var(--zone-salon-ink);
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+}
+
+[data-zone="wander"] {
+  --zone-accent: var(--zone-wander-accent);
+  --zone-accent-ink: var(--zone-wander-ink);
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+}
+
+/*
+ * Dedicated Reading-Surface Paper Palettes (`[data-reading-surface="true"]`)
+ * Strictly scoped to reading folios (`/works/[slug]*`, `/reading/[slug]/[chapter]`, `/offline`);
+ * non-reading pages continue using global four-paper `--bg-page` / `--bg-sheet` unchanged.
+ * Day and Night choices are independent and verified by `verify-tokens-contrast.mjs` via culori.
+ */
+:root[data-theme="light"] [data-reading-surface="true"] {
+  --bg-sheet: #ffffff;
+  --bg-whisper: #f4f2ec;
+  --ink-primary: #1b1a18;
+  --ink-secondary: #53504a;
+  --ink-muted: #716d65;
+  --border-control: #807b73;
+  --accent-vermilion: #b2342c;
+  --accent-vermilion-ink: #9e2a22;
+  --accent-indigo-ink: #1d364d;
+  --zone-salon-ink: #2b665b;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+  --zone-accent: var(--accent-vermilion);
+  --zone-accent-ink: var(--accent-vermilion-ink);
+  --bg-book-page: var(--bg-sheet);
+  --bg-subtle: var(--bg-whisper);
+  --bg-panel: var(--bg-whisper);
+  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
+  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
+  --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 80%, var(--bg-sheet));
+  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
+  --border-mark-reading: var(--accent-vermilion);
+  --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
+  --border-mark-want: var(--border-control);
+  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
+  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
+  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
+  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+  --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+  --heimu-bg: var(--ink-primary);
+  --heimu-revealed-bg: var(--bg-whisper);
+  --disabled-fg: var(--ink-muted);
+  --disabled-border: var(--border-control);
+  --ws-paper: var(--bg-sheet);
   --ws-ink: var(--ink-primary);
   --ws-ink-soft: var(--ink-secondary);
   --ws-muted: var(--ink-muted);
@@ -72,82 +640,473 @@
   --ws-accent-alt: var(--accent-indigo-ink);
 }
 
-/* Native no-JS dark fallback when `data-theme="light"` is not explicitly pinned (`02 §R1.1`) */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --washi-grain-opacity: 0.04;
-    --bg-editorial: #14130f;
-    --bg-washi-frame: #080705;
-    --bg-book-page: #1f1d18;
-    --bg-subtle: #29261f;
-    --ink-primary: #ece6d9;
-    --ink-secondary: #c6beaf;
-    --ink-muted: #9c9486;
-    --border-hair: #36322a;
-    --border-control: #7e776b;
-    --accent-vermilion: #e07b70;
-    --accent-vermilion-ink: #f0a297;
-    --accent-indigo: #86a3ba;
-    --accent-indigo-ink: #afc6d8;
-    --track-fantasy: #e07b70;
-    --track-scifi: #86a3ba;
-    --track-out-of-comp: #999184;
-    --track-special: #b8946a;
-    --hl-bg: color-mix(in oklab, #ddb052 22%, transparent);
+:root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"] {
+  --bg-sheet: #faf5ea;
+  --bg-whisper: #f2ebdc;
+  --ink-primary: #221e17;
+  --ink-secondary: #52493d;
+  --ink-muted: #6a6052;
+  --border-control: #7a7061;
+  --accent-vermilion: #ad322a;
+  --accent-vermilion-ink: #992820;
+  --accent-indigo-ink: #1c344a;
+  --zone-salon-ink: #275e54;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+}
+
+:root[data-theme="light"][data-reading-paper-day="sage"] [data-reading-surface="true"] {
+  --bg-sheet: #eff6f1;
+  --bg-whisper: #e4efe7;
+  --ink-primary: #19231d;
+  --ink-secondary: #44534a;
+  --ink-muted: #5b6c62;
+  --border-control: #6e7f75;
+  --accent-vermilion: #ad322a;
+  --accent-vermilion-ink: #992820;
+  --accent-indigo-ink: #1b3349;
+  --zone-salon-ink: #255b51;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+}
+
+:root[data-theme="light"][data-reading-paper-day="mist"] [data-reading-surface="true"] {
+  --bg-sheet: #f1f2f3;
+  --bg-whisper: #e7e9eb;
+  --ink-primary: #1c1e1e;
+  --ink-secondary: #4c5050;
+  --ink-muted: #636767;
+  --border-control: #747979;
+  --accent-vermilion: #ad322a;
+  --accent-vermilion-ink: #992820;
+  --accent-indigo-ink: #1b3349;
+  --zone-salon-ink: #255b51;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+}
+
+:root[data-theme="light"][data-reading-paper-day="sepia"] [data-reading-surface="true"] {
+  --bg-sheet: #f5eee0;
+  --bg-whisper: #ece2cf;
+  --ink-primary: #272017;
+  --ink-secondary: #524536;
+  --ink-muted: #665847;
+  --border-control: #766756;
+  --accent-vermilion: #a52e26;
+  --accent-vermilion-ink: #93241d;
+  --accent-indigo-ink: #1a3146;
+  --zone-salon-ink: #24574e;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) [data-reading-surface="true"] {
+    --bg-sheet: #ffffff;
+    --bg-whisper: #f4f2ec;
+    --ink-primary: #1b1a18;
+    --ink-secondary: #53504a;
+    --ink-muted: #716d65;
+    --border-control: #807b73;
+    --accent-vermilion: #b2342c;
+    --accent-vermilion-ink: #9e2a22;
+    --accent-indigo-ink: #1d364d;
+    --zone-salon-ink: #2b665b;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+    --zone-accent: var(--accent-vermilion);
+    --zone-accent-ink: var(--accent-vermilion-ink);
+    --bg-book-page: var(--bg-sheet);
+    --bg-subtle: var(--bg-whisper);
+    --bg-panel: var(--bg-whisper);
+    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
+    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
+    --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
+    --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 80%, var(--bg-sheet));
+    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
+    --border-mark-reading: var(--accent-vermilion);
+    --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
+    --border-mark-want: var(--border-control);
+    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
+    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
+    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
+    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+    --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
+    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+    --heimu-bg: var(--ink-primary);
+    --heimu-revealed-bg: var(--bg-whisper);
+    --disabled-fg: var(--ink-muted);
+    --disabled-border: var(--border-control);
+    --ws-paper: var(--bg-sheet);
+    --ws-ink: var(--ink-primary);
+    --ws-ink-soft: var(--ink-secondary);
+    --ws-muted: var(--ink-muted);
+    --ws-hair: var(--border-hair);
+    --ws-accent: var(--accent-vermilion-ink);
+    --ws-accent-alt: var(--accent-indigo-ink);
+  }
+
+  :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
+    --bg-sheet: #faf5ea;
+    --bg-whisper: #f2ebdc;
+    --ink-primary: #221e17;
+    --ink-secondary: #52493d;
+    --ink-muted: #6a6052;
+    --border-control: #7a7061;
+    --accent-vermilion: #ad322a;
+    --accent-vermilion-ink: #992820;
+    --accent-indigo-ink: #1c344a;
+    --zone-salon-ink: #275e54;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+  }
+
+  :root:not([data-theme="dark"])[data-reading-paper-day="sage"] [data-reading-surface="true"] {
+    --bg-sheet: #eff6f1;
+    --bg-whisper: #e4efe7;
+    --ink-primary: #19231d;
+    --ink-secondary: #44534a;
+    --ink-muted: #5b6c62;
+    --border-control: #6e7f75;
+    --accent-vermilion: #ad322a;
+    --accent-vermilion-ink: #992820;
+    --accent-indigo-ink: #1b3349;
+    --zone-salon-ink: #255b51;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+  }
+
+  :root:not([data-theme="dark"])[data-reading-paper-day="mist"] [data-reading-surface="true"] {
+    --bg-sheet: #f1f2f3;
+    --bg-whisper: #e7e9eb;
+    --ink-primary: #1c1e1e;
+    --ink-secondary: #4c5050;
+    --ink-muted: #636767;
+    --border-control: #747979;
+    --accent-vermilion: #ad322a;
+    --accent-vermilion-ink: #992820;
+    --accent-indigo-ink: #1b3349;
+    --zone-salon-ink: #255b51;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
+  }
+
+  :root:not([data-theme="dark"])[data-reading-paper-day="sepia"] [data-reading-surface="true"] {
+    --bg-sheet: #f5eee0;
+    --bg-whisper: #ece2cf;
+    --ink-primary: #272017;
+    --ink-secondary: #524536;
+    --ink-muted: #665847;
+    --border-control: #766756;
+    --accent-vermilion: #a52e26;
+    --accent-vermilion-ink: #93241d;
+    --accent-indigo-ink: #1a3146;
+    --zone-salon-ink: #24574e;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
   }
 }
 
-/* Explicit dark theme override (`<html data-theme="dark">`) */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --washi-grain-opacity: 0.04;
-  --bg-editorial: #14130f;
-  --bg-washi-frame: #080705;
-  --bg-book-page: #1f1d18;
-  --bg-subtle: #29261f;
-  --ink-primary: #ece6d9;
-  --ink-secondary: #c6beaf;
-  --ink-muted: #9c9486;
-  --border-hair: #36322a;
-  --border-control: #7e776b;
-  --accent-vermilion: #e07b70;
-  --accent-vermilion-ink: #f0a297;
-  --accent-indigo: #86a3ba;
+:root[data-theme="dark"] [data-reading-surface="true"] {
+  --bg-sheet: #1c1a18;
+  --bg-whisper: #22201d;
+  --ink-primary: #e4dfd6;
+  --ink-secondary: #b8b1a5;
+  --ink-muted: #978f83;
+  --border-control: #7e786e;
+  --accent-vermilion: #cc6258;
+  --accent-vermilion-ink: #f09f95;
   --accent-indigo-ink: #afc6d8;
-  --track-fantasy: #e07b70;
-  --track-scifi: #86a3ba;
-  --track-out-of-comp: #999184;
-  --track-special: #b8946a;
-  --hl-bg: color-mix(in oklab, #ddb052 22%, transparent);
+  --zone-salon-ink: #82c2b5;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  --zone-accent: var(--accent-vermilion);
+  --zone-accent-ink: var(--accent-vermilion-ink);
+  --bg-book-page: var(--bg-sheet);
+  --bg-subtle: var(--bg-whisper);
+  --bg-panel: color-mix(in oklab, var(--bg-whisper) 50%, var(--bg-sheet));
+  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 2%, var(--bg-whisper));
+  --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
+  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
+  --border-mark-reading: var(--accent-vermilion);
+  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
+  --border-mark-want: var(--border-control);
+  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
+  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
+  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
+  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+  --heimu-bg: #52504c;
+  --heimu-revealed-bg: var(--bg-whisper);
+  --disabled-fg: var(--ink-muted);
+  --disabled-border: var(--border-control);
+  --ws-paper: var(--bg-sheet);
+  --ws-ink: var(--ink-primary);
+  --ws-ink-soft: var(--ink-secondary);
+  --ws-muted: var(--ink-muted);
+  --ws-hair: var(--border-hair);
+  --ws-accent: var(--accent-vermilion-ink);
+  --ws-accent-alt: var(--accent-indigo-ink);
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
+:root[data-theme="dark"][data-reading-paper-night="warm"] [data-reading-surface="true"] {
+  --bg-sheet: #221e19;
+  --bg-whisper: #29241e;
+  --ink-primary: #e4dbce;
+  --ink-secondary: #baaea0;
+  --ink-muted: #9d9180;
+  --border-control: #877b6b;
+  --accent-vermilion: #d1685e;
+  --accent-vermilion-ink: #f2a49a;
+  --accent-indigo-ink: #b3cadb;
+  --zone-salon-ink: #87c6b9;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
 }
 
+:root[data-theme="dark"][data-reading-paper-night="sage"] [data-reading-surface="true"] {
+  --bg-sheet: #1a211e;
+  --bg-whisper: #212a26;
+  --ink-primary: #dce5df;
+  --ink-secondary: #aebcb3;
+  --ink-muted: #90a095;
+  --border-control: #798a7f;
+  --accent-vermilion: #cc645a;
+  --accent-vermilion-ink: #f0a096;
+  --accent-indigo-ink: #aec6d8;
+  --zone-salon-ink: #84c5b8;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+}
+
+:root[data-theme="dark"][data-reading-paper-night="indigo"] [data-reading-surface="true"] {
+  --bg-sheet: #1d2024;
+  --bg-whisper: #24282e;
+  --ink-primary: #dce2e8;
+  --ink-secondary: #b0b9c3;
+  --ink-muted: #929da9;
+  --border-control: #7d8996;
+  --accent-vermilion: #cc645a;
+  --accent-vermilion-ink: #f0a096;
+  --accent-indigo-ink: #b2cade;
+  --zone-salon-ink: #84c5b8;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+}
+
+:root[data-theme="dark"][data-reading-paper-night="obsidian"] [data-reading-surface="true"] {
+  --heimu-bg: #56565e;
+  --bg-sheet: #151514;
+  --bg-whisper: #21211f;
+  --ink-primary: #dbd7cf;
+  --ink-secondary: #aaa59c;
+  --ink-muted: #928d84;
+  --border-control: #77736a;
+  --accent-vermilion: #ca6258;
+  --accent-vermilion-ink: #eea096;
+  --accent-indigo-ink: #abc3d5;
+  --zone-salon-ink: #7fc0b3;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 19%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-reading-surface="true"] {
+    --bg-sheet: #1c1a18;
+    --bg-whisper: #22201d;
+    --ink-primary: #e4dfd6;
+    --ink-secondary: #b8b1a5;
+    --ink-muted: #978f83;
+    --border-control: #7e786e;
+    --accent-vermilion: #cc6258;
+    --accent-vermilion-ink: #f09f95;
+    --accent-indigo-ink: #afc6d8;
+    --zone-salon-ink: #82c2b5;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+    --zone-accent: var(--accent-vermilion);
+    --zone-accent-ink: var(--accent-vermilion-ink);
+    --bg-book-page: var(--bg-sheet);
+    --bg-subtle: var(--bg-whisper);
+    --bg-panel: color-mix(in oklab, var(--bg-whisper) 50%, var(--bg-sheet));
+    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 2%, var(--bg-whisper));
+    --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
+    --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
+    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
+    --border-mark-reading: var(--accent-vermilion);
+    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
+    --border-mark-want: var(--border-control);
+    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
+    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
+    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
+    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
+    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
+    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+    --heimu-bg: #52504c;
+    --heimu-revealed-bg: var(--bg-whisper);
+    --disabled-fg: var(--ink-muted);
+    --disabled-border: var(--border-control);
+    --ws-paper: var(--bg-sheet);
+    --ws-ink: var(--ink-primary);
+    --ws-ink-soft: var(--ink-secondary);
+    --ws-muted: var(--ink-muted);
+    --ws-hair: var(--border-hair);
+    --ws-accent: var(--accent-vermilion-ink);
+    --ws-accent-alt: var(--accent-indigo-ink);
+  }
+
+  :root:not([data-theme="light"])[data-reading-paper-night="warm"] [data-reading-surface="true"] {
+    --bg-sheet: #221e19;
+    --bg-whisper: #29241e;
+    --ink-primary: #e4dbce;
+    --ink-secondary: #baaea0;
+    --ink-muted: #9d9180;
+    --border-control: #877b6b;
+    --accent-vermilion: #d1685e;
+    --accent-vermilion-ink: #f2a49a;
+    --accent-indigo-ink: #b3cadb;
+    --zone-salon-ink: #87c6b9;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  }
+
+  :root:not([data-theme="light"])[data-reading-paper-night="sage"] [data-reading-surface="true"] {
+    --bg-sheet: #1a211e;
+    --bg-whisper: #212a26;
+    --ink-primary: #dce5df;
+    --ink-secondary: #aebcb3;
+    --ink-muted: #90a095;
+    --border-control: #798a7f;
+    --accent-vermilion: #cc645a;
+    --accent-vermilion-ink: #f0a096;
+    --accent-indigo-ink: #aec6d8;
+    --zone-salon-ink: #84c5b8;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  }
+
+  :root:not([data-theme="light"])[data-reading-paper-night="indigo"] [data-reading-surface="true"] {
+    --bg-sheet: #1d2024;
+    --bg-whisper: #24282e;
+    --ink-primary: #dce2e8;
+    --ink-secondary: #b0b9c3;
+    --ink-muted: #929da9;
+    --border-control: #7d8996;
+    --accent-vermilion: #cc645a;
+    --accent-vermilion-ink: #f0a096;
+    --accent-indigo-ink: #b2cade;
+    --zone-salon-ink: #84c5b8;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  }
+
+  :root:not([data-theme="light"])[data-reading-paper-night="obsidian"]
+    [data-reading-surface="true"] {
+    --heimu-bg: #56565e;
+    --bg-sheet: #151514;
+    --bg-whisper: #21211f;
+    --ink-primary: #dbd7cf;
+    --ink-secondary: #aaa59c;
+    --ink-muted: #928d84;
+    --border-control: #77736a;
+    --accent-vermilion: #ca6258;
+    --accent-vermilion-ink: #eea096;
+    --accent-indigo-ink: #abc3d5;
+    --zone-salon-ink: #7fc0b3;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 19%, transparent);
+  }
+}
+
+/* Foreign-language passages remove `PS-CJK-Punct-*` to preserve native Latin punctuation */
+:lang(en),
+:lang(fr),
+:lang(de),
+:lang(la) {
+  --font-display-serif:
+    "Newsreader", "Newsreader Fallback", "GenRyuMin", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-body-serif:
+    "Newsreader", "Newsreader Fallback", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-marginalia: "Newsreader Italic", "Zhuque Fangsong", "STFangsong", "FangSong", serif;
+}
+
+/* Special Event Accent Scoping */
+[data-event-accent="shiqing"] {
+  --ev-accent: var(--palette-shiqing);
+  --ev-accent-ink: var(--palette-shiqing-ink);
+}
+[data-event-accent="tenghuang"] {
+  --ev-accent: var(--palette-tenghuang);
+  --ev-accent-ink: var(--palette-tenghuang-ink);
+}
+[data-event-accent="tuorong"] {
+  --ev-accent: var(--palette-tuorong);
+  --ev-accent-ink: var(--palette-tuorong-ink);
+}
+[data-event-accent="canglv"] {
+  --ev-accent: var(--palette-canglv);
+  --ev-accent-ink: var(--palette-canglv-ink);
+}
+[data-event-accent="jiangzi"] {
+  --ev-accent: var(--palette-jiangzi);
+  --ev-accent-ink: var(--palette-jiangzi-ink);
+}
+[data-event-accent="zheshi"] {
+  --ev-accent: var(--palette-zheshi);
+  --ev-accent-ink: var(--palette-zheshi-ink);
+}
+
+/* Shell & Responsive Folio Geometry Overrides (`02 §2.2`, D74) */
 [data-shell="prologue"] {
   --shell-total-h: 0px;
+  --shell-visible-h: 0px;
 }
 
 [data-shell="book"] {
-  --shell-total-h: calc(var(--reader-eyebrow-h) + var(--header-main-h));
+  --shell-total-h: var(--reader-eyebrow-h);
+  --shell-visible-h: var(--shell-total-h);
+}
+
+[data-shell="book"][data-header-collapsed="true"] {
+  --shell-visible-h: var(--reader-eyebrow-h);
+}
+
+[data-shell="book"][data-header-pinned-hidden="true"] {
+  --shell-visible-h: 0px;
 }
 
 @media (pointer: coarse) {
   :root {
     --reader-eyebrow-h: 44px;
   }
-}
-
-@media (max-width: 639px) {
-  [data-shell="book"] {
-    --shell-total-h: var(--reader-mobile-bar-h);
+  [data-shell="book"][data-header-collapsed="true"] {
+    --shell-visible-h: 0px;
   }
 }
 
+@media (max-width: 639px) {
+  :root {
+    --page-padding-inline: 1.25rem;
+    --page-padding-top: calc(1.5 * var(--lh-mobile));
+    --page-padding-bottom: calc(2.5 * var(--lh-mobile));
+  }
+  [data-shell="book"] {
+    --shell-total-h: calc(var(--reader-mobile-bar-h) + var(--safe-area-top));
+    --shell-visible-h: calc(var(--reader-mobile-bar-h) + var(--safe-area-top));
+  }
+  [data-shell="book"][data-header-collapsed="true"] {
+    --shell-visible-h: 0px;
+  }
+}
+
+/* Tailwind CSS v4 `@theme inline` — locks 640/1024/1280 breakpoints and erases default intermediate breakpoint (`02 §2.2`, D74) */
 @theme inline {
+  --breakpoint-sm: 640px;
+  --breakpoint-md: initial;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+
+  --color-page: var(--bg-page);
+  --color-sheet: var(--bg-sheet);
+  --color-whisper: var(--bg-whisper);
   --color-editorial: var(--bg-editorial);
-  --color-washi-frame: var(--bg-washi-frame);
   --color-book-page: var(--bg-book-page);
   --color-subtle: var(--bg-subtle);
   --color-ink-primary: var(--ink-primary);
@@ -157,13 +1116,95 @@
   --color-border-control: var(--border-control);
   --color-vermilion: var(--accent-vermilion);
   --color-vermilion-ink: var(--accent-vermilion-ink);
+  --color-zone-accent: var(--zone-accent);
+  --color-zone-accent-ink: var(--zone-accent-ink);
+  --color-salon-accent: var(--zone-salon-accent);
+  --color-salon-ink: var(--zone-salon-ink);
+  --color-wander-accent: var(--zone-wander-accent);
+  --color-wander-ink: var(--zone-wander-ink);
   --color-indigo: var(--accent-indigo);
   --color-indigo-ink: var(--accent-indigo-ink);
+  --color-track-literary: var(--track-literary);
+  --color-track-fantasy: var(--track-fantasy);
+  --color-track-scifi: var(--track-scifi);
+  --color-track-out-of-comp: var(--track-out-of-comp);
+  --color-track-special: var(--track-special);
+  --color-ev-accent: var(--ev-accent);
+  --color-ev-accent-ink: var(--ev-accent-ink);
 
-  --spacing-q: calc(0.25 * var(--lh));
-  --spacing-h: calc(0.5 * var(--lh));
-  --spacing-1: var(--lh);
-  --spacing-2: calc(2 * var(--lh));
-  --spacing-3: calc(3 * var(--lh));
-  --spacing-4: calc(4 * var(--lh));
+  --spacing-lh-q: calc(0.25 * var(--lh));
+  --spacing-lh-h: calc(0.5 * var(--lh));
+  --spacing-lh-1: var(--lh);
+  --spacing-lh-2: calc(2 * var(--lh));
+  --spacing-lh-3: calc(3 * var(--lh));
+  --spacing-lh-4: calc(4 * var(--lh));
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-full: 9999px;
+}
+
+/* Reader Leading Presets (`data-reading-leading`) */
+:root[data-reading-leading="compact"] {
+  --reading-leading: 1.68;
+  --reading-leading-mobile: 1.62;
+}
+:root[data-reading-leading="normal"] {
+  --reading-leading: 1.92;
+  --reading-leading-mobile: 1.78;
+  --reading-font-family: var(--font-body-serif);
+  --reading-font-scale: 1;
+}
+:root[data-reading-leading="relaxed"] {
+  --reading-leading: 2.16;
+  --reading-leading-mobile: 2.02;
+}
+
+/* Reader Font Presets (`data-reading-font`) — lazy-loaded OFL shards, system stacks, and local IndexedDB fonts */
+:root[data-reading-font="genryumin"] {
+  --reading-font-family:
+    "PS-CJK-Punct-Display", "Newsreader", "GenRyuMin", "GenRyuMin Fallback", "Source Han Serif SC",
+    Georgia, serif;
+  --reading-font-scale: 1.02;
+}
+:root[data-reading-font="fangsong"] {
+  --reading-font-family:
+    "PS-CJK-Punct-Fangsong", "Newsreader", "Zhuque Fangsong", "Zhuque Fangsong Fallback",
+    "STFangsong", "FangSong", serif;
+  --reading-font-scale: 1.05;
+}
+:root[data-reading-font="wenkai"] {
+  --reading-font-family:
+    "PS-CJK-Punct-Wenkai", "LXGW WenKai", "LXGW WenKai Fallback", "Kaiti SC", "STKaiti", "KaiTi",
+    serif;
+  --reading-font-scale: 1.03;
+}
+:root[data-reading-font="sans"] {
+  --reading-font-family:
+    "PS-CJK-Punct-Sans", "Source Han Sans SC", "Source Han Sans SC Fallback", "PingFang SC",
+    "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif;
+  --reading-font-scale: 0.97;
+}
+:root[data-reading-font="rounded"] {
+  --reading-font-family:
+    "PS-CJK-Punct-Rounded", "Resource Han Rounded CN", "Resource Han Rounded CN Fallback",
+    "PingFang SC", "YouYuan", "Microsoft YaHei UI", sans-serif;
+  --reading-font-scale: 0.98;
+}
+:root[data-reading-font="system_sans"] {
+  --reading-font-family: var(--font-ui);
+  --reading-font-scale: 0.97;
+}
+:root[data-reading-font="system_serif"] {
+  --reading-font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", Georgia, serif;
+  --reading-font-scale: 1;
+}
+:root[data-reading-font="custom"] {
+  --reading-font-family: var(--ps-custom-reading-font, var(--font-body-serif));
+  --reading-font-scale: 1;
 }

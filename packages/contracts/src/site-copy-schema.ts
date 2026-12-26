@@ -150,10 +150,12 @@ export interface SiteCopyCatalog {
       readonly title: string;
       readonly lead: string;
       readonly drawAction: string;
+      readonly trayHint: string;
+      readonly noteDialogSubmit: string;
+      readonly noteDialogCancel: string;
       readonly drawPoolAll: string;
       readonly drawPoolWorks: string;
       readonly drawPoolReviews: string;
-      readonly drawPoolEtchings: string;
       readonly shuffleRoomAction: string;
       readonly arrangeRoomAction: string;
       readonly addNoteAction: string;
@@ -321,6 +323,7 @@ export interface SiteCopyCatalog {
       readonly addEditionToBasket: string;
     };
     readonly events: {
+      readonly activitiesByEdition: string;
       readonly eyebrow: string;
       readonly title: string;
       readonly lead: string;
@@ -363,7 +366,6 @@ export interface SiteCopyCatalog {
       readonly matrixDrawerTrigger: string;
       readonly matrixStatsTemplate: string;
       readonly filterAll: string;
-      readonly filterLongOnly: string;
       readonly filterCitedOrSeconded: string;
       readonly filterUnreviewedByMe: string;
       readonly votePass: string;
@@ -430,6 +432,13 @@ export interface SiteCopyCatalog {
       readonly essayNotesDrawerTitle: string;
     };
     readonly salon: {
+      readonly publishFolioAction: string;
+      readonly readAction: string;
+      readonly clearFilters: string;
+      readonly newNoteAction: string;
+      readonly foliosHeading: string;
+      readonly foliosLead: string;
+      readonly enterFoliosAction: string;
       readonly eyebrow: string;
       readonly title: string;
       readonly lead: string;
@@ -533,6 +542,12 @@ export interface SiteCopyCatalog {
       readonly colorCustomOnly: string;
       readonly indentCjk: string;
       readonly indentModern: string;
+      readonly fleuronLabel: string;
+      readonly fleuronCjkRings: string;
+      readonly fleuronFeather: string;
+      readonly fleuronTwig: string;
+      readonly fleuronEclipsePhases: string;
+      readonly fleuronArchPortal: string;
       readonly saveDraftAction: string;
       readonly publishAction: string;
       readonly publishUpdateAction: string;
@@ -581,11 +596,28 @@ export interface SiteCopyCatalog {
       readonly copyOverridesHeading: string;
       readonly epigraphPoolHeading: string;
       readonly prologueAudioHeading: string;
-      readonly wanderEtchingPoolHeading: string;
       readonly bulletinsAndCharterHeading: string;
     };
   };
   readonly empty: {
+    readonly binderyNoEligible: string;
+    readonly inviteListEmpty: string;
+    readonly usersEmpty: string;
+    readonly worksEmpty: string;
+    readonly claimsHistoryEmpty: string;
+    readonly essayHighlightsEmpty: string;
+    readonly sidenotesEmpty: string;
+    readonly revisionsEmpty: string;
+    readonly penNamesEmpty: string;
+    readonly manageEmptyPending: string;
+    readonly manageEmptyHeld: string;
+    readonly manageEmptyPublic: string;
+    readonly notesCountEmpty: string;
+    readonly silkSelection: string;
+    readonly curatorEvents: string;
+    readonly reviewsPast: string;
+    readonly bookshelfFiltered: string;
+    readonly bookshelf: string;
     readonly authorProfilePreparing: string;
     readonly authorWorks: string;
     readonly authorReviews: string;
@@ -606,6 +638,11 @@ export interface SiteCopyCatalog {
     readonly readingBooks: string;
     readonly readingEssays: string;
     readonly readingChapterBubbles: string;
+    readonly currentPeriod: string;
+    readonly mainEvents: string;
+    readonly specialEvents: string;
+    readonly salonFolios: string;
+    readonly salonFoliosFiltered: string;
     readonly salonNotes: string;
     readonly salonThreads: string;
     readonly inboxNotifications: string;
@@ -805,10 +842,12 @@ const SITE_COPY_KEY_SHAPE = {
       title: true,
       lead: true,
       drawAction: true,
+      trayHint: true,
+      noteDialogSubmit: true,
+      noteDialogCancel: true,
       drawPoolAll: true,
       drawPoolWorks: true,
       drawPoolReviews: true,
-      drawPoolEtchings: true,
       shuffleRoomAction: true,
       arrangeRoomAction: true,
       addNoteAction: true,
@@ -976,6 +1015,7 @@ const SITE_COPY_KEY_SHAPE = {
       addEditionToBasket: true,
     },
     events: {
+      activitiesByEdition: true,
       eyebrow: true,
       title: true,
       lead: true,
@@ -1018,7 +1058,6 @@ const SITE_COPY_KEY_SHAPE = {
       matrixDrawerTrigger: true,
       matrixStatsTemplate: true,
       filterAll: true,
-      filterLongOnly: true,
       filterCitedOrSeconded: true,
       filterUnreviewedByMe: true,
       votePass: true,
@@ -1085,6 +1124,13 @@ const SITE_COPY_KEY_SHAPE = {
       essayNotesDrawerTitle: true,
     },
     salon: {
+      publishFolioAction: true,
+      readAction: true,
+      clearFilters: true,
+      newNoteAction: true,
+      foliosHeading: true,
+      foliosLead: true,
+      enterFoliosAction: true,
       eyebrow: true,
       title: true,
       lead: true,
@@ -1188,6 +1234,12 @@ const SITE_COPY_KEY_SHAPE = {
       colorCustomOnly: true,
       indentCjk: true,
       indentModern: true,
+      fleuronLabel: true,
+      fleuronCjkRings: true,
+      fleuronFeather: true,
+      fleuronTwig: true,
+      fleuronEclipsePhases: true,
+      fleuronArchPortal: true,
       saveDraftAction: true,
       publishAction: true,
       publishUpdateAction: true,
@@ -1236,11 +1288,28 @@ const SITE_COPY_KEY_SHAPE = {
       copyOverridesHeading: true,
       epigraphPoolHeading: true,
       prologueAudioHeading: true,
-      wanderEtchingPoolHeading: true,
       bulletinsAndCharterHeading: true,
     },
   },
   empty: {
+    binderyNoEligible: true,
+    inviteListEmpty: true,
+    usersEmpty: true,
+    worksEmpty: true,
+    claimsHistoryEmpty: true,
+    essayHighlightsEmpty: true,
+    sidenotesEmpty: true,
+    revisionsEmpty: true,
+    penNamesEmpty: true,
+    manageEmptyPending: true,
+    manageEmptyHeld: true,
+    manageEmptyPublic: true,
+    notesCountEmpty: true,
+    silkSelection: true,
+    curatorEvents: true,
+    reviewsPast: true,
+    bookshelfFiltered: true,
+    bookshelf: true,
     authorProfilePreparing: true,
     authorWorks: true,
     authorReviews: true,
@@ -1261,6 +1330,11 @@ const SITE_COPY_KEY_SHAPE = {
     readingBooks: true,
     readingEssays: true,
     readingChapterBubbles: true,
+    currentPeriod: true,
+    mainEvents: true,
+    specialEvents: true,
+    salonFolios: true,
+    salonFoliosFiltered: true,
     salonNotes: true,
     salonThreads: true,
     inboxNotifications: true,
@@ -1323,7 +1397,7 @@ const copyOverrideKeySet: ReadonlySet<string> = new Set<string>(COPY_OVERRIDE_KE
 
 export const MAX_COPY_OVERRIDE_LENGTH = 500;
 export const DEFAULT_EPIGRAPH_COUNT = 12;
-export const DEFAULT_EPIGRAPH_MIN_CHARS = 12;
+export const DEFAULT_EPIGRAPH_MIN_CHARS = 10;
 export const DEFAULT_EPIGRAPH_MAX_CHARS = 44;
 
 export function isCopyOverrideKey(value: unknown): value is CopyOverrideKey {
