@@ -49,6 +49,7 @@ describe("T-1.1 schema + migrations", () => {
       "0014_turso_indexes_and_reading_time.sql",
       "0015_mobile_reading_and_sync.sql",
       "0016_mobile_native_v3.sql",
+      "0017_mobile_read_paths.sql",
     ]);
   });
 
@@ -92,6 +93,7 @@ describe("T-1.1 schema + migrations", () => {
         "0014_turso_indexes_and_reading_time.sql",
         "0015_mobile_reading_and_sync.sql",
         "0016_mobile_native_v3.sql",
+        "0017_mobile_read_paths.sql",
       ]);
       const preserved = await legacy.client.execute(
         "SELECT visibility, version, folio_listed, folio_status FROM works WHERE id = 'existing'",

@@ -40,9 +40,9 @@ function insertBubble(visibility: "private_self" | "co_reading_shared" = "co_rea
 const share = `INSERT INTO local_reading_shares(id,user_id,book_identity,updated_at)
       VALUES ('l','u','identity','now')`;
 
-it("replays 0000–0016 once with 65 application tables and five WITHOUT ROWID tables", async () => {
-  expect(applied).toHaveLength(17);
-  expect(applied.at(-1)).toBe("0016_mobile_native_v3.sql");
+it("replays 0000–0017 once with 65 application tables and five WITHOUT ROWID tables", async () => {
+  expect(applied).toHaveLength(18);
+  expect(applied.at(-1)).toBe("0017_mobile_read_paths.sql");
   expect(await migrate(db)).toEqual([]);
   const { rows } = await db.execute(`SELECT name,sql FROM sqlite_master WHERE type='table'
     AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'search_documents_fts_*'

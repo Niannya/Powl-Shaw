@@ -56,6 +56,7 @@ describe("db-migrate CLI", () => {
       "0014_turso_indexes_and_reading_time.sql",
       "0015_mobile_reading_and_sync.sql",
       "0016_mobile_native_v3.sql",
+      "0017_mobile_read_paths.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -146,6 +147,7 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0014_turso_indexes_and_reading_time.sql",
       "0015_mobile_reading_and_sync.sql",
       "0016_mobile_native_v3.sql",
+      "0017_mobile_read_paths.sql",
     ]);
     expect(
       (await client.execute("SELECT session_kind,parent_session_id FROM sessions WHERE id='web'"))

@@ -120,6 +120,13 @@
       "when": 1798156800000,
       "tag": "0016_mobile_native_v3",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798243200000,
+      "tag": "0017_mobile_read_paths",
+      "breakpoints": true
     }
   ]
 }

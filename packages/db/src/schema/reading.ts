@@ -31,6 +31,7 @@ export const marginBubbles = sqliteTable(
   },
   (t) => [
     index("idx_bubbles_target").on(t.targetType, t.targetId, t.createdAt),
+    index("idx_margin_bubbles_target_created").on(t.targetType, t.targetId, t.createdAt, t.id),
     index("idx_bubbles_user").on(t.userId, t.visibility),
   ],
 );
@@ -158,6 +159,11 @@ export const readingEnrollments = sqliteTable(
   },
   (t) => [
     uniqueIndex("uniq_reading_enrollment").on(t.bookId, t.userId),
+    index("idx_reading_enrollments_book_progress").on(
+      t.bookId,
+      desc(t.lastChapterIndex),
+      desc(t.id),
+    ),
     index("idx_reading_enrollments_user").on(t.userId, t.bookId),
   ],
 );

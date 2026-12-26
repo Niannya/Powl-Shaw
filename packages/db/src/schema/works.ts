@@ -72,6 +72,18 @@ export const works = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [
+    index("idx_works_v3_catalog_sort")
+      .on(t.visibility, desc(sql`COALESCE(${t.initialPublishedAt},${t.createdAt})`), desc(t.slug))
+      .where(sql`${t.visibility} = 'published'`),
+    index("idx_works_v3_folio_sort")
+      .on(
+        t.folioListed,
+        t.visibility,
+        desc(t.folioPinned),
+        desc(sql`COALESCE(${t.initialPublishedAt},${t.createdAt})`),
+        desc(t.slug),
+      )
+      .where(sql`${t.folioListed} = 1`),
     index("idx_works_visibility_pub").on(t.visibility, desc(t.initialPublishedAt)),
     index("idx_works_recent_public")
       .on(desc(t.initialPublishedAt), desc(t.createdAt), asc(t.id))

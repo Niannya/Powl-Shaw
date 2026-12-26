@@ -51,7 +51,7 @@ it("upgrades a populated 0015 database once and keeps legacy sessions usable", a
   const legacy =
     "INSERT INTO sessions(id,user_id,token_hash,expires_at,created_at) VALUES (?,'u',?,'later','now')";
   await db.execute({ sql: legacy, args: ["old", "token"] });
-  expect(await migrate(db)).toEqual(["0016_mobile_native_v3.sql"]);
+  expect(await migrate(db)).toEqual(["0016_mobile_native_v3.sql", "0017_mobile_read_paths.sql"]);
   expect(await migrate(db)).toEqual([]);
   await db.execute({ sql: legacy, args: ["new", "another"] });
   const sessions = (await db.execute("SELECT * FROM sessions ORDER BY id DESC")).rows;
@@ -83,7 +83,7 @@ it("binds both foreign keys to one owner and enforces unique positions and casca
 });
 
 it("round-trips 65 tables with five WITHOUT ROWID tables and strips both list tables from the archive", async () => {
-  expect(await migrate(db)).toHaveLength(17);
+  expect(await migrate(db)).toHaveLength(18);
   const schema = (
     await db.execute(`SELECT name,sql FROM sqlite_master WHERE type='table'
     AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'search_documents_fts_*'
