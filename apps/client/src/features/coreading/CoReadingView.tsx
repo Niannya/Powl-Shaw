@@ -31,6 +31,8 @@ export interface CoReadingViewProps {
   readonly lobbyBooks: readonly CoReadingBookSummary[];
   readonly shelfBooks: readonly ShelfBook[];
   readonly circleFeed: readonly CircleFeedEntry[];
+  readonly circleHasMore?: boolean;
+  readonly onLoadOlderCircle?: () => Promise<void>;
   readonly onSavePng?: (filename: string, base64Png: string) => Promise<boolean | PngSaveResult>;
   readonly onOpenWishDrawer?: () => void;
   readonly wishCount?: number;

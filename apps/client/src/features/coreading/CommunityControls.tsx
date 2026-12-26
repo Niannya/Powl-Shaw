@@ -54,6 +54,32 @@ export function LoadingPlate({ children }: { children: ReactNode }) {
   );
 }
 
+/** 列表末尾的“加载更早的内容”；没有更早的内容时不显示。 */
+export function OlderEntries({
+  hasMore,
+  onLoad,
+}: {
+  hasMore?: boolean | undefined;
+  onLoad?: (() => Promise<void>) | undefined;
+}) {
+  const { pending, error, run } = usePendingAction();
+  if (!hasMore || !onLoad) return null;
+  return (
+    <div className="flex flex-col items-center">
+      <button
+        type="button"
+        className={control}
+        aria-busy={pending}
+        disabled={pending}
+        onClick={() => void run(onLoad, "没有加载成功，请重试。")}
+      >
+        {pending ? "加载中…" : "加载更早的内容"}
+      </button>
+      <Feedback error={error} />
+    </div>
+  );
+}
+
 export function Feedback({ error, children }: { error?: string; children?: ReactNode }) {
   if (error)
     return (

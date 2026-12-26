@@ -379,6 +379,12 @@ export interface CircleExcerptInput {
   readonly progressPercent?: number;
 }
 
+/** 只含已展开的页；hasMore 表示还有更早的内容。 */
+export interface Timeline<T> {
+  readonly items: readonly T[];
+  readonly hasMore: boolean;
+}
+
 export interface CircleFeedEntry {
   readonly visibility?: string;
   readonly id: string;

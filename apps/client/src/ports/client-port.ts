@@ -15,6 +15,7 @@ import type {
   ByosConnectionTestResult,
   CircleExcerptInput,
   CircleFeedEntry,
+  Timeline,
   CoReadingBookSummary,
   CoReadingBubbleInput,
   CoReadingBubbleItem,
@@ -234,7 +235,8 @@ export interface ClientPort {
   // Book circle
   listCircleFeed(
     filter: "all" | "coreading" | "excerpt" | "list",
-  ): Promise<readonly CircleFeedEntry[]>;
+    pages?: number,
+  ): Promise<Timeline<CircleFeedEntry>>;
   publishCircleExcerpt(input: CircleExcerptInput): Promise<CircleFeedEntry>;
   publishCircleBookList(input: {
     title: string;
@@ -249,7 +251,8 @@ export interface ClientPort {
   listSalonPosts(
     kind: "folio" | "note" | "thread",
     month?: string,
-  ): Promise<readonly SalonPostItem[]>;
+    pages?: number,
+  ): Promise<Timeline<SalonPostItem>>;
   publishSalonNote(input: {
     title: string;
     body: string;
@@ -1451,7 +1454,7 @@ function createZeroDemoWebAdapter(): ClientPort {
     },
 
     async listCircleFeed() {
-      return lsGet<CircleFeedEntry[]>("circle_local", []);
+      return { items: lsGet<CircleFeedEntry[]>("circle_local", []), hasMore: false };
     },
     async publishCircleExcerpt(submission) {
       const input = sharedExcerpt(submission);
@@ -1526,9 +1529,10 @@ function createZeroDemoWebAdapter(): ClientPort {
       return [];
     },
     async listSalonPosts(kind, month) {
-      return lsGet<SalonPostItem[]>("salon_outbox", []).filter(
+      const items = lsGet<SalonPostItem[]>("salon_outbox", []).filter(
         (p) => p.kind === kind && (!month || p.publishedMonth === month),
       );
+      return { items, hasMore: false };
     },
     async getSalonPostDetail(postId) {
       const post = lsGet<SalonPostItem[]>("salon_outbox", []).find((item) => item.id === postId);
@@ -2094,7 +2098,7 @@ function createTauriClientAdapter(): ClientPort {
       const { revision } = input;
       return submit("reading_save_essay", { input, revision });
     },
-    listCircleFeed: (filter) => tauriInvoke("circle_list_feed", { filter }),
+    listCircleFeed: (filter, pages) => tauriInvoke("circle_list_feed", { filter, pages }),
     publishCircleExcerpt: async (submission) => {
       const input = sharedExcerpt(submission);
       return submit("circle_publish_excerpt", { input });
@@ -2103,7 +2107,8 @@ function createTauriClientAdapter(): ClientPort {
     toggleCircleLike: (entryId) => submit("circle_toggle_like", { entryId }),
     replyCircleEntry: (entryId, body) => submit("circle_reply_entry", { entryId, body }),
     listBulletins: () => tauriInvoke("powlshaw_list_bulletins"),
-    listSalonPosts: (kind, month) => tauriInvoke("powlshaw_list_salon", { kind, month }),
+    listSalonPosts: (kind, month, pages) =>
+      tauriInvoke("powlshaw_list_salon", { kind, month, pages }),
     getSalonPostDetail: (postId, cursor) =>
       tauriInvoke("powlshaw_get_salon_detail", { postId, cursor }),
     publishSalonNote: (input) => submit("powlshaw_publish_salon_note", { input }),

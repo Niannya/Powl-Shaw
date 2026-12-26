@@ -13,6 +13,7 @@ import {
   control,
   Feedback,
   field,
+  OlderEntries,
   pill,
   quiet,
   usePendingAction,
@@ -239,6 +240,11 @@ export function SalonView({
           ))}
         </div>
       )}
+      <OlderEntries
+        key={kind}
+        hasMore={view.salonHasMore?.[kind]}
+        onLoad={view.onLoadOlderSalon && (() => view.onLoadOlderSalon!(kind))}
+      />
       {active && (
         <SalonDetailDrawer
           key={active.id}

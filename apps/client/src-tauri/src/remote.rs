@@ -217,18 +217,29 @@ fn request(api: &ApiClient, method: &str, path: &str, args: V) -> Result<V> {
     };
     response(req.send()?)
 }
-fn list(api: &ApiClient, path: &str, mut query: V) -> Result<Vec<V>> {
-    let mut result = Vec::new();
+fn list(api: &ApiClient, path: &str, query: V) -> Result<Vec<V>> {
+    let (rows, more) = first_pages(100, query, |query| request(api, "GET", path, query))?;
+    ensure!(!more, "page limit");
+    Ok(rows)
+}
+/// Community timelines grow without bound. Read only the pages on screen, and
+/// report whether older rows remain.
+fn first_pages(
+    pages: u64,
+    mut query: V,
+    mut fetch: impl FnMut(V) -> Result<V>,
+) -> Result<(Vec<V>, bool)> {
+    let mut rows = Vec::new();
     query["limit"] = json!(100);
-    for _ in 0..100 {
-        let mut v = request(api, "GET", path, query.clone())?;
-        result.append(v["items"].as_array_mut().context("page")?);
-        if v["nextCursor"].is_null() {
-            return Ok(result);
+    for _ in 0..pages.clamp(1, 100) {
+        let mut page = fetch(query.clone())?;
+        rows.append(page["items"].as_array_mut().context("page")?);
+        if page["nextCursor"].is_null() {
+            return Ok((rows, false));
         }
-        query["cursor"] = v["nextCursor"].take();
+        query["cursor"] = page["nextCursor"].take();
     }
-    anyhow::bail!("page limit")
+    Ok((rows, true))
 }
 
 pub(crate) type SharedAccess = Arc<std::sync::Mutex<ReadingAccess>>;
@@ -2010,6 +2021,8 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
     let post = |path: &str, body: V| write(&api, "POST", path, body, submission);
     let fetch = |path: &str, body: V| request(&api, "GET", path, body);
     let items = |path: &str, q: V| list(&api, path, q);
+    let pages = a["pages"].as_u64().unwrap_or(1);
+    let mut more = false;
     let mut result = vec![];
     let mut feed_book_refs: Vec<Option<String>> = Vec::new();
     match name {
@@ -2295,7 +2308,10 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
                 Some("excerpt" | "list") => a["filter"].clone(),
                 _ => V::Null,
             };
-            for row in items("circle/feed", json!({"kind":kind}))? {
+            let (rows, older) =
+                first_pages(pages, json!({"kind":kind}), |q| fetch("circle/feed", q))?;
+            more = older;
+            for row in rows {
                 let mut item = feed(&row);
                 if let Some(p) = uid {
                     let key = format!("liked:{}", text(&item, "id")?);
@@ -2377,10 +2393,12 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             }
         }
         "powlshaw_list_salon" => {
-            for b in items(
-                "powlshaw/salon/list",
-                json!({"kind":a["kind"],"month":a["month"]}),
-            )? {
+            let (rows, older) =
+                first_pages(pages, json!({"kind":a["kind"],"month":a["month"]}), |q| {
+                    fetch("powlshaw/salon/list", q)
+                })?;
+            more = older;
+            for b in rows {
                 let mut item = salon(&b);
                 if let Some(p) = uid {
                     let key = format!("liked:salon:{}", text(&item, "id")?);
@@ -2543,10 +2561,17 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             let reference = bubble_reference.as_deref().unwrap_or(book);
             ensure!(!denied.contains(book) && !gate.denied(book) && !gate.denied(reference));
         }
-        return Ok(V::Array(result));
+        return Ok(if name == "circle_list_feed" {
+            json!({"items":result,"hasMore":more})
+        } else {
+            V::Array(result)
+        });
     }
     if book_content && let Some(p) = uid {
         c.ensure_readable(p, book)?;
+    }
+    if matches!(name, "circle_list_feed" | "powlshaw_list_salon") {
+        return Ok(json!({"items":result,"hasMore":more}));
     }
     Ok(V::Array(result))
 }
@@ -2554,6 +2579,25 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
 #[cfg(test)]
 mod mapping_tests {
     use super::*;
+
+    #[test]
+    fn timelines_stop_at_the_requested_page_and_report_older_rows() -> Result<()> {
+        let mut seen = vec![];
+        let mut serve = |query: V| {
+            let page = query["cursor"].as_u64().unwrap_or(0);
+            seen.push(page);
+            let next = (page < 2).then_some(page + 1);
+            Ok(json!({"items":[page],"nextCursor":next}))
+        };
+        assert_eq!(
+            first_pages(1, json!({}), &mut serve)?,
+            (vec![json!(0)], true)
+        );
+        let (rows, more) = first_pages(3, json!({}), &mut serve)?;
+        assert_eq!((rows.len(), more), (3, false));
+        assert_eq!(seen, [0, 0, 1, 2]);
+        Ok(())
+    }
 
     #[test]
     fn edit_requires_a_consistent_revision() -> Result<()> {

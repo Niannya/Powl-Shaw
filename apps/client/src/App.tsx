@@ -323,6 +323,10 @@ export function App() {
     thread: null,
   });
   const salonGeneration = useRef({ folio: 0, note: 0, thread: 0 });
+  const salonPages = useRef({ folio: 1, note: 1, thread: 1 });
+  const [salonHasMore, setSalonHasMore] = useState<Partial<Record<SalonKind, boolean>>>({});
+  const circlePages = useRef(1);
+  const [circleHasMore, setCircleHasMore] = useState(false);
   const libraryQuery = useRef<Parameters<typeof port.listLibraryWorks>>([]);
   const [libraryEditions, setLibraryEditions] = useState<readonly LibraryEventEdition[]>([]);
   const [libraryWorks, setLibraryWorks] = useState<readonly LibraryWorkSummary[]>([]);
@@ -750,23 +754,29 @@ export function App() {
     [offerRetry, port, read, refreshPartition],
   );
 
-  const refreshCircle = useCallback(() => {
-    if (!currentSession.current?.authenticated || changingSession.current)
-      return Promise.resolve(true);
-    return read(
-      "circle",
-      "书友圈刷新失败",
-      () => port.listCircleFeed("all"),
-      (items) => {
-        setCircleFeed(
-          items.filter(
-            (entry) =>
-              !entry.coReadingSlug || !deniedBooks.current.has(readingKey(entry.coReadingSlug)),
-          ),
-        );
-      },
-    );
-  }, [port, read]);
+  // 刷新时保留已展开的页，点赞或回应后列表不会缩回第一页。
+  const refreshCircle = useCallback(
+    (pages = circlePages.current) => {
+      if (!currentSession.current?.authenticated || changingSession.current)
+        return Promise.resolve(true);
+      return read(
+        "circle",
+        "书友圈刷新失败",
+        () => port.listCircleFeed("all", pages),
+        ({ items, hasMore }) => {
+          circlePages.current = pages;
+          setCircleHasMore(hasMore);
+          setCircleFeed(
+            items.filter(
+              (entry) =>
+                !entry.coReadingSlug || !deniedBooks.current.has(readingKey(entry.coReadingSlug)),
+            ),
+          );
+        },
+      );
+    },
+    [port, read],
+  );
 
   const refreshLobby = useCallback(async () => {
     if (changingSession.current) return false;
@@ -804,16 +814,18 @@ export function App() {
   );
 
   const loadSalon = useCallback(
-    async (kind: SalonKind, refreshSpace = false) => {
+    async (kind: SalonKind, refreshSpace = false, pages = salonPages.current[kind]) => {
       if (changingSession.current) return false;
       const generation = ++salonGeneration.current[kind];
       setSalonLoadingByKind((prev) => ({ ...prev, [kind]: true }));
       setSalonErrorByKind((prev) => ({ ...prev, [kind]: null }));
       const posts = port
-        .listSalonPosts(kind)
+        .listSalonPosts(kind, undefined, pages)
         .then(
-          (items) => {
+          ({ items, hasMore }) => {
             if (generation === salonGeneration.current[kind]) {
+              salonPages.current[kind] = pages;
+              setSalonHasMore((prev) => ({ ...prev, [kind]: hasMore }));
               setSalonByKind((prev) => ({ ...prev, [kind]: items }));
             }
             return true;
@@ -936,12 +948,16 @@ export function App() {
       setInbox([]);
       setLobbyBooks([]);
       setCircleFeed([]);
+      circlePages.current = 1;
+      setCircleHasMore(false);
       setBulletins([]);
       setLibraryEditions([]);
       setLibraryWorks([]);
       libraryQuery.current = [];
       for (const kind of salonKinds) ++salonGeneration.current[kind];
       setSalonByKind({ folio: [], note: [], thread: [] });
+      salonPages.current = { folio: 1, note: 1, thread: 1 };
+      setSalonHasMore({});
       setSalonLoadingByKind({ folio: false, note: false, thread: false });
       setSalonErrorByKind({ folio: null, note: null, thread: null });
       setToasts((prev) =>
@@ -1789,6 +1805,8 @@ export function App() {
     lobbyBooks,
     shelfBooks: books,
     circleFeed,
+    circleHasMore,
+    onLoadOlderCircle: () => requireRefresh(refreshCircle(circlePages.current + 1)),
     onRequireLogin: () => setAuthModalOpen(true),
     onRefreshLobby: () => requireRefresh(refreshLobby()),
     onEnrollBook: async (bookId) => {
@@ -1855,6 +1873,9 @@ export function App() {
     libraryWorks,
     onRequireLogin: () => setAuthModalOpen(true),
     onSelectSalonKind: (kind) => requireRefresh(loadSalon(kind)),
+    salonHasMore,
+    onLoadOlderSalon: (kind) =>
+      requireRefresh(loadSalon(kind, false, salonPages.current[kind] + 1)),
     onPublishSalonNote: async (input) => {
       const kind = input.kind ?? "note";
       const created = await port.publishSalonNote({ ...input, kind });

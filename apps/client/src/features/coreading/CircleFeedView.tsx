@@ -21,6 +21,7 @@ import {
   control,
   Feedback,
   LoadingPlate,
+  OlderEntries,
   pill,
   quiet,
   ReplyForm,
@@ -222,8 +223,12 @@ export function CircleFeedView({
           ) : (
             <EmptyPlate
               illustration="circle"
-              title="暂无这类动态"
-              description="换个分类，看看书友们最近在读什么。"
+              title={view.circleHasMore ? "最近没有这类动态" : "暂无这类动态"}
+              description={
+                view.circleHasMore
+                  ? "可以继续加载更早的内容，或换个分类看看。"
+                  : "换个分类，看看书友们最近在读什么。"
+              }
               primaryAction={
                 <ArictiaButton onClick={() => onFilter("all")}>查看全部动态</ArictiaButton>
               }
@@ -241,6 +246,7 @@ export function CircleFeedView({
             onSavePng={view.onSavePng}
           />
         ))}
+        <OlderEntries hasMore={view.circleHasMore} onLoad={view.onLoadOlderCircle} />
       </div>
       {current && (
         <CoReadingDetailDrawer
